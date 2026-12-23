@@ -218,3 +218,69 @@ test('runEditorialPreanalysis blocks complete reading override on HTTP 403 and s
   assert.equal(heuristic.estado_lectura, 'incompleta');
   assert.ok(heuristic.puntos_critica.length >= 1);
 });
+
+test('runEditorialPreanalysis fails over to backup Gemini model when primary returns HTTP 503', async () => {
+  const prevGen = process.env.GEMINI_GENERADORA_API_KEY;
+  process.env.GEMINI_GENERADORA_API_KEY = 'synthetic-preanalyze-key';
+  const requestedUrls: string[] = [];
+  const recordedModels: Array<string | undefined> = [];
+  try {
+    const res = await runEditorialPreanalysis(
+      {
+        url: 'https://medio.example.org/entrevista-respaldo',
+        title: 'Flavia Liberona: "El acuerdo deja dudas"',
+        publisher: 'Medio Demo',
+      },
+      { VERCEL_ENV: 'production', EDITORIAL_GENERATION_ENABLED: 'true' },
+      {
+        sleeper: async () => undefined,
+        recordAttempt: (model) => { recordedModels.push(model); },
+        fetcher: async (input) => {
+          const url = String(input);
+          if (!url.includes('generativelanguage.googleapis.com')) {
+            return new Response(sampleInterviewHtml(), {
+              status: 200,
+              headers: { 'content-type': 'text/html; charset=utf-8' },
+            });
+          }
+          requestedUrls.push(url);
+          if (requestedUrls.length === 1) return new Response('model overloaded', { status: 503 });
+          return Response.json({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        estado_lectura: 'completa',
+                        genero: 'entrevista',
+                        confianza: 0.91,
+                        evidencia_clasificacion: 'Clasificada por entrevista.',
+                        actores_clave: ['Flavia Liberona'],
+                        puntos_critica: [
+                          {
+                            dimension: 'Repregunta',
+                            punto: 'Verificar repregunta sobre acusaciones.',
+                            por_que_importa: 'En entrevista no se exige otra voz.',
+                          },
+                        ],
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          });
+        },
+      },
+    );
+    assert.equal(res.analisis_modo, 'ia_y_lectura');
+    assert.equal(res.genero, 'entrevista');
+    assert.match(requestedUrls[0]!, /gemini-4-hydrogen/);
+    assert.match(requestedUrls[1]!, /gemini-2\.5-flash-lite/);
+    assert.deepEqual(recordedModels, ['gemini-4-hydrogen', 'gemini-2.5-flash-lite']);
+  } finally {
+    if (prevGen === undefined) delete process.env.GEMINI_GENERADORA_API_KEY;
+    else process.env.GEMINI_GENERADORA_API_KEY = prevGen;
+  }
+});

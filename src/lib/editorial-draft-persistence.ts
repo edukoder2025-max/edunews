@@ -128,7 +128,7 @@ export async function listRecentPublishedAperturas(limit = 30, excludeInformeId?
 }
 
 /** Records one initiated Gemini HTTP attempt in public.api_usage without secrets, prompts, or invented dollar costs. */
-export async function recordEditorialGeminiAttempt(attempt: EditorialAttemptRecord): Promise<void> {
+export async function recordEditorialGeminiAttempt(attempt: EditorialAttemptRecord, model?: string): Promise<void> {
   const { error } = await createAdminSupabaseClient()
     .from('api_usage')
     .insert({
@@ -141,13 +141,14 @@ export async function recordEditorialGeminiAttempt(attempt: EditorialAttemptReco
         role: attempt.role,
         attempt: attempt.totalAttempt,
         pass_attempt: attempt.passAttempt,
+        ...(model ? { model } : {}),
       },
     });
   if (error) throw new Error('editorial_usage_record_failed');
 }
 
-/** Best-effort usage log for the single Gemini call during pre-analysis of a selected coverage URL. */
-export async function recordPreanalysisGeminiAttempt(): Promise<void> {
+/** Best-effort usage log for Gemini calls during pre-analysis of a selected coverage URL. */
+export async function recordPreanalysisGeminiAttempt(model?: string): Promise<void> {
   try {
     await createAdminSupabaseClient()
       .from('api_usage')
@@ -160,6 +161,7 @@ export async function recordPreanalysisGeminiAttempt(): Promise<void> {
           operation: 'editorial_preanalysis',
           role: 'GENERADORA',
           attempt: 1,
+          ...(model ? { model } : {}),
         },
       });
   } catch {

@@ -306,3 +306,24 @@ test('buildGenerationPrompt tailors paragraph guidance to classified genre and r
   assert.deepEqual(roles, ['GENERADORA', 'EDITORA']);
   assert.equal(res.borrador.genero, 'entrevista');
 });
+
+test('editorial generator fails over from overloaded primary model to fallback model within per-pass budget', async () => {
+  await withSyntheticGeminiKeys({ generadora: 'synthetic-gen-key', editora: 'synthetic-ed-key' }, async () => {
+    const requestedUrls: string[] = [];
+    const recordedModels: Array<string | undefined> = [];
+    const result = await generateEditorialDraft(sampleNotas, {
+      sleeper: async () => undefined,
+      recordAttempt: (_record, model) => { recordedModels.push(model); },
+      fetcher: async (url) => {
+        requestedUrls.push(String(url));
+        if (requestedUrls.length === 1) return new Response('overloaded', { status: 503 });
+        return geminiOkResponse(validDraft());
+      },
+    });
+    assert.equal(result.state, 'pending');
+    assert.equal(requestedUrls.length, 2);
+    assert.match(requestedUrls[0]!, /models\/gemini-4-hydrogen:generateContent$/);
+    assert.match(requestedUrls[1]!, /models\/gemini-2\.5-flash-lite:generateContent$/);
+    assert.deepEqual(recordedModels, ['gemini-4-hydrogen', 'gemini-2.5-flash-lite']);
+  });
+});

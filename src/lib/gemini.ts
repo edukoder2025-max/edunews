@@ -4,12 +4,19 @@ export type GeminiRole = 'GENERADORA' | 'EDITORA';
 export type GeminiTextGenerator = (prompt: string, role: GeminiRole) => Promise<string>;
 export interface GeminiCallOptions {
   maxAttempts?: number;
-  onBeforeAttempt?: (role: GeminiRole) => Promise<void> | void;
+  onBeforeAttempt?: (role: GeminiRole, model: string) => Promise<void> | void;
   retryMalformedResponse?: boolean;
   baseDelayMs?: number;
+  model?: string;
+  models?: readonly string[];
 }
 
-const MODEL = 'gemini-2.5-flash';
+export const DEFAULT_GEMINI_MODELS: readonly string[] = [
+  'gemini-4-hydrogen',
+  'gemini-2.5-flash-lite',
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
+];
 const MAX_ATTEMPTS = 4;
 const BASE_DELAY_MS = 350;
 const MAX_DELAY_MS = 5_000;
@@ -36,6 +43,32 @@ function retryable(status: number): boolean {
   return status === 408 || status === 429 || status >= 500;
 }
 
+/** Builds an ordered, deduplicated Gemini fallback chain from options/env + active default models. */
+export function resolveGeminiModels(options?: Pick<GeminiCallOptions, 'model' | 'models'>): string[] {
+  const rawList: string[] = [];
+  if (Array.isArray(options?.models) && options.models.length > 0) {
+    rawList.push(...options.models);
+  } else {
+    if (options?.model) rawList.push(options.model);
+    if (process.env.GEMINI_MODEL?.trim()) rawList.push(process.env.GEMINI_MODEL.trim());
+    const envFallbacks = process.env.GEMINI_FALLBACK_MODELS
+      ?.split(',')
+      .map((m) => m.trim())
+      .filter(Boolean);
+    if (envFallbacks?.length) rawList.push(...envFallbacks);
+    rawList.push(...DEFAULT_GEMINI_MODELS);
+  }
+  const seen = new Set<string>();
+  const resolved: string[] = [];
+  for (const item of rawList) {
+    const clean = item.trim();
+    if (!clean || !/^[a-zA-Z0-9._-]+$/.test(clean) || seen.has(clean)) continue;
+    seen.add(clean);
+    resolved.push(clean);
+  }
+  return resolved.length > 0 ? resolved : [...DEFAULT_GEMINI_MODELS];
+}
+
 export function assertGeminiRolesConfigured(roles: readonly GeminiRole[]): void {
   for (const role of roles) apiKey(role);
 }
@@ -49,16 +82,21 @@ export async function callGemini(
   options?: GeminiCallOptions,
 ): Promise<string> {
   const key = apiKey(role);
+  const models = resolveGeminiModels(options);
   const maxAttempts = options?.maxAttempts ?? MAX_ATTEMPTS;
   const retryMalformedResponse = options?.retryMalformedResponse ?? true;
   const baseDelayMs = options?.baseDelayMs ?? BASE_DELAY_MS;
   let lastError: Error = new GeminiResponseError('Gemini request failed');
   let retryAfterMs = 0;
+  let immediateModelSwitch = false;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     retryAfterMs = 0;
-    await options?.onBeforeAttempt?.(role);
+    immediateModelSwitch = false;
+    const modelIdx = Math.min(attempt, models.length - 1);
+    const activeModel = models[modelIdx]!;
+    await options?.onBeforeAttempt?.(role, activeModel);
     try {
-      const response = await fetcher(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
+      const response = await fetcher(`https://generativelanguage.googleapis.com/v1beta/models/${activeModel}:generateContent`, {
         method: 'POST',
         cache: 'no-store',
         signal: AbortSignal.timeout(20_000),
@@ -81,8 +119,13 @@ export async function callGemini(
       if (Number.isFinite(retryAfterSec) && retryAfterSec > 0) {
         retryAfterMs = Math.min(Math.round(retryAfterSec * 1000), MAX_DELAY_MS);
       }
-      lastError = new GeminiResponseError(`Gemini returned HTTP ${response.status}`);
-      if (!retryable(response.status)) break;
+      lastError = new GeminiResponseError(`Gemini returned HTTP ${response.status} (modelo ${activeModel})`);
+      const hasFallbackModel = modelIdx + 1 < models.length;
+      if (response.status === 404 && hasFallbackModel) {
+        immediateModelSwitch = true;
+      } else if (!retryable(response.status)) {
+        break;
+      }
     } catch (error) {
       lastError = error instanceof Error ? error : new GeminiResponseError('Gemini request failed');
       if (error instanceof GeminiConfigurationError) throw error;
@@ -90,6 +133,7 @@ export async function callGemini(
       if (attempt === maxAttempts - 1) break;
     }
     if (attempt < maxAttempts - 1) {
+      if (immediateModelSwitch) continue;
       const expDelay = Math.min(baseDelayMs * (2 ** attempt), MAX_DELAY_MS);
       await sleeper(Math.max(expDelay, retryAfterMs));
     }

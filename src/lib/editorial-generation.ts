@@ -41,7 +41,7 @@ export interface EditorialAttemptRecord {
   totalAttempt: number;
   passAttempt: number;
 }
-export type EditorialAttemptRecorder = (attempt: EditorialAttemptRecord) => Promise<void> | void;
+export type EditorialAttemptRecorder = (attempt: EditorialAttemptRecord, model?: string) => Promise<void> | void;
 
 export interface EditorialRequestBudget {
   readonly maxTotal: number;
@@ -102,9 +102,9 @@ export function createEditorialGeminiGenerator(options?: Omit<EditorialGeneratio
     maxAttempts: budget.maxPerPass,
     retryMalformedResponse: false,
     baseDelayMs: 2_000,
-    onBeforeAttempt: async (attemptRole) => {
+    onBeforeAttempt: async (attemptRole, model) => {
       const record = budget.reserve(attemptRole);
-      await options?.recordAttempt?.(record);
+      await options?.recordAttempt?.(record, model);
     },
   });
 }

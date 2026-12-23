@@ -184,3 +184,31 @@ test('job projection supplies only exact title and source URL; unknown body fiel
   assert.equal(resultText.includes(fixtureHeadline.title), false);
   assert.equal(ClickbaitHeadlineSchema.safeParse({ ...fixtureHeadline, articleBody: 'Never allowed' }).success, false);
 });
+
+test('callGemini rotates through active default and fallback models on 503 and 404', async () => {
+  const oldGenerator = process.env.GEMINI_GENERADORA_API_KEY;
+  process.env.GEMINI_GENERADORA_API_KEY = 'synthetic-test-key-never-sent-to-google';
+  const urls: string[] = [];
+  const delays: number[] = [];
+  try {
+    const out = await callGemini('synthetic fallback prompt', 'GENERADORA', async (input) => {
+      urls.push(String(input));
+      if (urls.length === 1) return new Response('not found', { status: 404 });
+      if (urls.length === 2) return new Response('overloaded', { status: 503 });
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(fixtureAnalysis) }] } }] });
+    }, async (ms) => {
+      delays.push(ms);
+    });
+    assert.equal(JSON.parse(out).criterios.length, 5);
+    assert.deepEqual(urls, [
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent',
+    ]);
+    // 404 advances immediately (0 delay recorded), 503 sleeps 700ms (attempt index 1 -> 350 * 2).
+    assert.deepEqual(delays, [700]);
+  } finally {
+    if (oldGenerator === undefined) delete process.env.GEMINI_GENERADORA_API_KEY;
+    else process.env.GEMINI_GENERADORA_API_KEY = oldGenerator;
+  }
+});

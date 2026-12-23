@@ -30,7 +30,7 @@ export interface PreanalysisDependencies {
   fetcher?: typeof fetch;
   generator?: GeminiTextGenerator;
   sleeper?: (ms: number) => Promise<void>;
-  recordAttempt?: () => Promise<void> | void;
+  recordAttempt?: (model?: string) => Promise<void> | void;
   lookupHost?: typeof dnsLookup;
 }
 
@@ -724,10 +724,11 @@ export async function runEditorialPreanalysis(
     const generator: GeminiTextGenerator = deps.generator ?? (() => {
       assertGeminiRolesConfigured(['GENERADORA']);
       return (prompt, role) => callGemini(prompt, role, deps.fetcher, deps.sleeper, {
-        maxAttempts: 1,
+        maxAttempts: 3,
+        baseDelayMs: 1_000,
         retryMalformedResponse: false,
-        onBeforeAttempt: async () => {
-          await deps.recordAttempt?.();
+        onBeforeAttempt: async (_attemptRole, model) => {
+          await deps.recordAttempt?.(model);
         },
       });
     })();
