@@ -277,8 +277,8 @@ test('runEditorialPreanalysis fails over to backup Gemini model when primary ret
     assert.equal(res.analisis_modo, 'ia_y_lectura');
     assert.equal(res.genero, 'entrevista');
     assert.match(requestedUrls[0]!, /gemini-2\.5-flash/);
-    assert.match(requestedUrls[1]!, /gemini-2\.5-pro/);
-    assert.deepEqual(recordedModels, ['gemini-2.5-flash', 'gemini-2.5-pro']);
+    assert.match(requestedUrls[1]!, /gemini-2\.0-flash/);
+    assert.deepEqual(recordedModels, ['gemini-2.5-flash', 'gemini-2.0-flash']);
   } finally {
     if (prevGen === undefined) delete process.env.GEMINI_GENERADORA_API_KEY;
     else process.env.GEMINI_GENERADORA_API_KEY = prevGen;

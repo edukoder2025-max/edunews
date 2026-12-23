@@ -103,7 +103,7 @@ function mapUnavailableError(error: unknown): { status: number; body: Record<str
       status: 504,
       body: {
         error: 'gemini_timeout',
-        detail: 'Gemini excedió el límite de 20 s para responder. Reintentá o reducí observaciones.',
+        detail: 'Gemini excedió el tiempo máximo de respuesta (26 s). Reintentá o reducí observaciones.',
       },
     };
   }

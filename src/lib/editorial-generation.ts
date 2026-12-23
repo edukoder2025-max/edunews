@@ -101,7 +101,8 @@ export function createEditorialGeminiGenerator(options?: Omit<EditorialGeneratio
   return (prompt, role) => callGemini(prompt, role, options?.fetcher, options?.sleeper, {
     maxAttempts: budget.maxPerPass,
     retryMalformedResponse: false,
-    baseDelayMs: 2_000,
+    baseDelayMs: 1_500,
+    timeoutMs: 26_000,
     onBeforeAttempt: async (attemptRole, model) => {
       const record = budget.reserve(attemptRole);
       await options?.recordAttempt?.(record, model);

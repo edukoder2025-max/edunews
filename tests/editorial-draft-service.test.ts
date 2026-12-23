@@ -200,9 +200,17 @@ test('disabled generation or missing Gemini keys never call provider, record att
   const prevGen = process.env.GEMINI_GENERADORA_API_KEY;
   const prevEd = process.env.GEMINI_EDITORA_API_KEY;
   const prevShared = process.env.GEMINI_API_KEY;
+  const prevBackup = process.env.GEMINI_BACKUP_API_KEY;
+  const prevFallback = process.env.GEMINI_FALLBACK_API_KEY;
+  const prevGoogleGen = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+  const prevGoogle = process.env.GOOGLE_API_KEY;
   delete process.env.GEMINI_GENERADORA_API_KEY;
   delete process.env.GEMINI_EDITORA_API_KEY;
   delete process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_BACKUP_API_KEY;
+  delete process.env.GEMINI_FALLBACK_API_KEY;
+  delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+  delete process.env.GOOGLE_API_KEY;
   const writes: unknown[] = [];
   const attempts: EditorialAttemptRecord[] = [];
   let httpCalls = 0;
@@ -227,6 +235,14 @@ test('disabled generation or missing Gemini keys never call provider, record att
     else process.env.GEMINI_EDITORA_API_KEY = prevEd;
     if (prevShared === undefined) delete process.env.GEMINI_API_KEY;
     else process.env.GEMINI_API_KEY = prevShared;
+    if (prevBackup === undefined) delete process.env.GEMINI_BACKUP_API_KEY;
+    else process.env.GEMINI_BACKUP_API_KEY = prevBackup;
+    if (prevFallback === undefined) delete process.env.GEMINI_FALLBACK_API_KEY;
+    else process.env.GEMINI_FALLBACK_API_KEY = prevFallback;
+    if (prevGoogleGen === undefined) delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+    else process.env.GOOGLE_GENERATIVE_AI_API_KEY = prevGoogleGen;
+    if (prevGoogle === undefined) delete process.env.GOOGLE_API_KEY;
+    else process.env.GOOGLE_API_KEY = prevGoogle;
   }
 });
 

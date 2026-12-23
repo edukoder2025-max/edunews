@@ -202,14 +202,54 @@ test('callGemini rotates through active default and fallback models on 503 and 4
     assert.equal(JSON.parse(out).criterios.length, 5);
     assert.deepEqual(urls, [
       'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent',
       'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-lite:generateContent',
     ]);
     // 404 advances immediately (0 delay recorded), 503 sleeps 700ms (attempt index 1 -> 350 * 2).
     assert.deepEqual(delays, [700]);
   } finally {
     if (oldGenerator === undefined) delete process.env.GEMINI_GENERADORA_API_KEY;
     else process.env.GEMINI_GENERADORA_API_KEY = oldGenerator;
+  }
+});
+
+test('callGemini rotates to distinct backup API key on 429/TimeoutError and scopes thinkingBudget only to 2.5-flash', async () => {
+  const prevGen = process.env.GEMINI_GENERADORA_API_KEY;
+  const prevBackup = process.env.GEMINI_BACKUP_API_KEY;
+  process.env.GEMINI_GENERADORA_API_KEY = 'primary-key-test';
+  process.env.GEMINI_BACKUP_API_KEY = 'backup-key-test';
+  const usedKeys: string[] = [];
+  const usedModels: string[] = [];
+  const seenThinkingConfig: Array<unknown> = [];
+  try {
+    const out = await callGemini(
+      'synthetic backup key prompt',
+      'GENERADORA',
+      async (input, init) => {
+        const url = String(input);
+        const match = /models\/([^:]+):generateContent/.exec(url);
+        usedModels.push(match?.[1] ?? '');
+        usedKeys.push(new Headers(init?.headers).get('x-goog-api-key') ?? '');
+        const parsedBody = JSON.parse(String(init?.body ?? '{}')) as {
+          generationConfig?: { thinkingConfig?: unknown };
+        };
+        seenThinkingConfig.push(parsedBody.generationConfig?.thinkingConfig ?? null);
+        if (usedKeys.length === 1) {
+          return new Response('rate limit', { status: 429 });
+        }
+        return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(fixtureAnalysis) }] } }] });
+      },
+      async () => undefined,
+    );
+    assert.equal(JSON.parse(out).criterios.length, 5);
+    assert.deepEqual(usedKeys, ['primary-key-test', 'backup-key-test']);
+    assert.deepEqual(usedModels, ['gemini-2.5-flash', 'gemini-2.0-flash']);
+    assert.deepEqual(seenThinkingConfig, [{ thinkingBudget: 512 }, null]);
+  } finally {
+    if (prevGen === undefined) delete process.env.GEMINI_GENERADORA_API_KEY;
+    else process.env.GEMINI_GENERADORA_API_KEY = prevGen;
+    if (prevBackup === undefined) delete process.env.GEMINI_BACKUP_API_KEY;
+    else process.env.GEMINI_BACKUP_API_KEY = prevBackup;
   }
 });
 

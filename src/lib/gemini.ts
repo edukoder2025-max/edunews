@@ -16,9 +16,9 @@ export interface GeminiCallOptions {
 
 export const DEFAULT_GEMINI_MODELS: readonly string[] = [
   'gemini-2.5-flash',
-  'gemini-2.5-pro',
   'gemini-2.0-flash',
   'gemini-2.0-flash-lite',
+  'gemini-2.5-pro',
 ];
 const MAX_ATTEMPTS = 4;
 const BASE_DELAY_MS = 350;
@@ -31,13 +31,32 @@ export class GeminiConfigurationError extends Error {}
 export class GeminiQuotaError extends Error {}
 export class GeminiResponseError extends Error {}
 
-function apiKey(role: GeminiRole): string {
+/** Returns primary role API key plus any distinct backup API keys configured in env. */
+export function resolveGeminiKeyPool(role: GeminiRole): string[] {
   const primaryName = role === 'GENERADORA' ? 'GEMINI_GENERADORA_API_KEY' : 'GEMINI_EDITORA_API_KEY';
   const primaryValue = process.env[primaryName]?.trim();
-  if (primaryValue) return primaryValue;
-  const sharedValue = process.env.GEMINI_GENERADORA_API_KEY?.trim() || process.env.GEMINI_API_KEY?.trim();
-  if (sharedValue) return sharedValue;
-  throw new GeminiConfigurationError(`Missing ${primaryName}`);
+  const candidates = [
+    primaryValue,
+    ...(!primaryValue && role === 'EDITORA' ? [process.env.GEMINI_GENERADORA_API_KEY?.trim()] : []),
+    process.env.GEMINI_API_KEY?.trim(),
+    process.env.GEMINI_BACKUP_API_KEY?.trim(),
+    process.env.GEMINI_FALLBACK_API_KEY?.trim(),
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim(),
+    process.env.GOOGLE_API_KEY?.trim(),
+  ];
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const val of candidates) {
+    if (!val || seen.has(val)) continue;
+    seen.add(val);
+    unique.push(val);
+  }
+  if (unique.length === 0) throw new GeminiConfigurationError(`Missing ${primaryName}`);
+  return unique;
+}
+
+function apiKey(role: GeminiRole): string {
+  return resolveGeminiKeyPool(role)[0]!;
 }
 
 function wait(ms: number): Promise<void> {
@@ -59,11 +78,11 @@ function rankDiscoveredModel(modelId: string): number {
     return 1000;
   }
   let score = 100;
-  if (lower.includes('flash')) score -= 30;
-  if (lower.includes('lite')) score += 10;
-  if (lower.includes('pro')) score += 5;
+  if (lower.includes('flash')) score -= 40;
+  if (lower.includes('lite')) score += 15;
+  if (/\bpro\b|-pro/i.test(lower)) score += 60;
   if (lower.includes('-exp') || lower.includes('preview')) score += 15;
-  if (/\-\d{3}$/.test(lower) || /-\d{2}-\d{2}/.test(lower)) score += 20;
+  if (/-\d{3}$/.test(lower) || /-\d{2}-\d{2}/.test(lower)) score += 20;
   const verMatch = /gemini-(\d+(?:\.\d+)?)/.exec(lower);
   if (verMatch?.[1]) score -= Math.round(Number(verMatch[1]) * 5);
   return score;
@@ -170,16 +189,18 @@ export async function callGemini(
   sleeper: (ms: number) => Promise<void> = wait,
   options?: GeminiCallOptions,
 ): Promise<string> {
-  const key = apiKey(role);
-  const cached = discoveredModelsCache.get(keyHash(key));
-  const initialDiscovered = cached && cached.expiresAt > Date.now() ? cached.models : [];
-  let models = resolveGeminiModels(options, initialDiscovered);
+  const keys = resolveGeminiKeyPool(role);
   const maxAttempts = options?.maxAttempts ?? MAX_ATTEMPTS;
   const retryMalformedResponse = options?.retryMalformedResponse ?? true;
   const baseDelayMs = options?.baseDelayMs ?? BASE_DELAY_MS;
   const timeoutMs = options?.timeoutMs ?? 20_000;
   const allowDiscovery = options?.enableModelDiscovery ?? (fetcher === fetch);
+
+  const primaryCached = discoveredModelsCache.get(keyHash(keys[0]!));
+  const initialDiscovered = primaryCached && primaryCached.expiresAt > Date.now() ? primaryCached.models : [];
+  let models = resolveGeminiModels(options, initialDiscovered);
   const failedModels = new Set<string>();
+  const failedKeys = new Set<string>();
 
   let lastError: Error = new GeminiResponseError('Gemini request failed');
   let retryAfterMs = 0;
@@ -187,19 +208,30 @@ export async function callGemini(
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     retryAfterMs = 0;
     immediateModelSwitch = false;
+    const keyIdx = keys.findIndex((k) => !failedKeys.has(k));
+    const activeKey = keys[keyIdx >= 0 ? keyIdx : Math.min(attempt, keys.length - 1)]!;
     const candidateIdx = models.findIndex((m) => !failedModels.has(m));
     const modelIdx = candidateIdx >= 0 ? candidateIdx : Math.min(attempt, models.length - 1);
     const activeModel = models[modelIdx]!;
     await options?.onBeforeAttempt?.(role, activeModel);
+
+    const generationConfig: Record<string, unknown> = {
+      responseMimeType: 'application/json',
+      temperature: 0.1,
+    };
+    if (/^gemini-2\.5-flash/i.test(activeModel)) {
+      generationConfig.thinkingConfig = { thinkingBudget: 512 };
+    }
+
     try {
       const response = await fetcher(`https://generativelanguage.googleapis.com/v1beta/models/${activeModel}:generateContent`, {
         method: 'POST',
         cache: 'no-store',
         signal: AbortSignal.timeout(timeoutMs),
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': activeKey },
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
+          generationConfig,
         }),
       });
       if (response.ok) {
@@ -217,16 +249,21 @@ export async function callGemini(
       }
       lastError = new GeminiResponseError(`Gemini returned HTTP ${response.status} (modelo ${activeModel})`);
       failedModels.add(activeModel);
+      if (response.status === 401 || response.status === 403 || response.status === 429) {
+        failedKeys.add(activeKey);
+      }
 
+      const nextKey = keys.find((k) => !failedKeys.has(k));
       if (attempt < maxAttempts - 1 && allowDiscovery && (response.status === 404 || response.status === 503 || response.status === 429)) {
-        const liveModels = await discoverLiveGeminiModels(key, fetcher);
+        const discoveryKey = nextKey ?? activeKey;
+        const liveModels = await discoverLiveGeminiModels(discoveryKey, fetcher);
         if (liveModels.length > 0) {
           models = resolveGeminiModels(options, liveModels);
         }
       }
 
       const hasFallbackModel = models.some((m) => !failedModels.has(m)) || modelIdx + 1 < models.length;
-      if (response.status === 404 && hasFallbackModel) {
+      if ((response.status === 404 && hasFallbackModel) || ((response.status === 401 || response.status === 403) && Boolean(nextKey))) {
         immediateModelSwitch = true;
       } else if (!retryable(response.status)) {
         break;
@@ -235,6 +272,15 @@ export async function callGemini(
       lastError = error instanceof Error ? error : new GeminiResponseError('Gemini request failed');
       if (error instanceof GeminiConfigurationError) throw error;
       if (!retryMalformedResponse && error instanceof GeminiResponseError) throw error;
+      failedModels.add(activeModel);
+      if (keys.length > 1) failedKeys.add(activeKey);
+      if (attempt < maxAttempts - 1 && allowDiscovery) {
+        const nextKey = keys.find((k) => !failedKeys.has(k)) ?? activeKey;
+        const liveModels = await discoverLiveGeminiModels(nextKey, fetcher);
+        if (liveModels.length > 0) {
+          models = resolveGeminiModels(options, liveModels);
+        }
+      }
       if (attempt === maxAttempts - 1) break;
     }
     if (attempt < maxAttempts - 1) {

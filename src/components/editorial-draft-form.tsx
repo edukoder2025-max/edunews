@@ -70,7 +70,7 @@ function errorMessage(code: string, detail?: string): string {
     case 'borrador_invalido': return 'El borrador generado no superó el validador editorial tras los reintentos y no se guardó.';
     case 'gemini_rate_limited': return `Gemini alcanzó su límite temporal de peticiones o cuota (HTTP 429). Esperá ~1 minuto antes de volver a intentar.${suffix}`;
     case 'gemini_temporarily_unavailable': return `Gemini respondió con saturación o error temporal del servidor.${suffix}`;
-    case 'gemini_timeout': return `Gemini tardó más de 20 segundos en responder.${suffix}`;
+    case 'gemini_timeout': return `Gemini tardó más del tiempo permitido en responder.${suffix}`;
     case 'gemini_upstream_rejected': return `Gemini rechazó la petición al generar.${suffix}`;
     case 'gemini_invalid_response': return `Gemini devolvió una respuesta vacía o no JSON al generar.${suffix}`;
     case 'editorial_persistence_failed': return `Falló el guardado o el registro en Supabase; no se confirmó el borrador.${suffix}`;
