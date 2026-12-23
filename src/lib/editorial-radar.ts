@@ -1,7 +1,7 @@
 import { createGdeltProvider, type GdeltProviderOptions } from './gdelt';
 import { parseRss } from './rss';
 import { normalizeProviderRecords, type HeadlineProvider } from './source-provider';
-import type { EditorialGenerationInput } from './editorial-generation';
+import type { FuenteNota } from './editorial-schemas';
 
 export type DiscoveryOrigin = 'gdelt' | 'rss';
 
@@ -110,7 +110,7 @@ export interface DiscoverRadarResult {
 
 /**
  * Collects headline/URL metadata from GDELT DOC 2.0 and verified HTTPS RSS feeds.
- * Never fetches article bodies and always attributes GDELT candidates explicitly to GDELT Project.
+ * Used exclusively to discover coverage to analyze — never as fuente_primaria.
  */
 export async function discoverEditorialRadarTopics(options: DiscoverRadarOptions = {}): Promise<DiscoverRadarResult> {
   const fetcher = options.fetcher ?? fetch;
@@ -182,7 +182,6 @@ export async function discoverEditorialRadarTopics(options: DiscoverRadarOptions
     }
   }
 
-  // Interleave GDELT and RSS items so both discovery channels appear prominently.
   const combined: RadarCandidate[] = [];
   const maxLen = Math.max(gdeltCandidates.length, rssCandidates.length);
   for (let i = 0; i < maxLen && combined.length < maxTotal; i += 1) {
@@ -200,54 +199,42 @@ export async function discoverEditorialRadarTopics(options: DiscoverRadarOptions
   };
 }
 
+function isoDateOnly(raw: string | null): string {
+  if (raw) {
+    const parsed = new Date(raw);
+    if (!Number.isNaN(parsed.getTime())) return parsed.toISOString().slice(0, 10);
+  }
+  return new Date().toISOString().slice(0, 10);
+}
+
 /**
- * Builds an EditorialGenerationInput from a discovered candidate.
- * Whenever origin === 'gdelt', GDELT Project is explicitly included in primaryEvidence so
- * the generated draft and public report always cite GDELT.
+ * Converts a radar discovery candidate into unreviewed source templates for the editor form.
+ * Media links are always classified as `cobertura_analizada` (never `fuente_primaria`),
+ * and GDELT is added strictly as `contexto` when the candidate came from GDELT.
  */
-export function buildRadarGenerationInput(
-  candidate: RadarCandidate,
-  checkedAt = new Date().toISOString(),
-): EditorialGenerationInput {
-  const safeCheckedAt = Number.isNaN(Date.parse(checkedAt)) || Date.parse(checkedAt) > Date.now()
-    ? new Date(Date.now() - 1_000).toISOString()
-    : checkedAt;
-
-  const radarSignals: EditorialGenerationInput['radarSignals'] = [{
-    title: candidate.title.slice(0, 300),
-    outlet: candidate.publisher.slice(0, 120),
-    url: candidate.sourceUrl,
-    ...(candidate.observedAt ? { publishedAt: candidate.observedAt } : {}),
-  }];
-
-  const primaryEvidence: EditorialGenerationInput['primaryEvidence'] = [];
+export function buildCoverageSourceFromCandidate(candidate: RadarCandidate): FuenteNota[] {
+  const fecha = isoDateOnly(candidate.observedAt);
+  const sources: FuenteNota[] = [
+    {
+      url: candidate.sourceUrl,
+      clase: 'cobertura_analizada',
+      titulo_corto: candidate.title.trim().slice(0, 120) || 'Cobertura detectada',
+      organismo_o_medio: candidate.publisher.trim().slice(0, 120) || 'Medio sin especificar',
+      fecha_documento: fecha,
+      revisada_por: null,
+      revisada_en: null,
+    },
+  ];
   if (candidate.origin === 'gdelt') {
-    primaryEvidence.push({
-      id: 'gdelt-project',
-      outlet: GDELT_ATTRIBUTION_NAME,
+    sources.push({
       url: GDELT_ATTRIBUTION_URL,
-      checkedAt: safeCheckedAt,
-      verifiedFacts: [
-        `El índice abierto GDELT Project registró este enlace del dominio ${candidate.publisher} en su flujo de monitoreo global.`,
-        'GDELT provee metadatos de descubrimiento (medio, fecha de observación y URL) sin incluir el texto completo del artículo.',
-      ],
+      clase: 'contexto',
+      titulo_corto: 'Descubrimiento de cobertura en índice abierto GDELT DOC 2.0',
+      organismo_o_medio: GDELT_ATTRIBUTION_NAME,
+      fecha_documento: fecha,
+      revisada_por: null,
+      revisada_en: null,
     });
   }
-
-  primaryEvidence.push({
-    id: 'primary-1',
-    outlet: candidate.publisher.slice(0, 120),
-    url: candidate.sourceUrl,
-    checkedAt: safeCheckedAt,
-    verifiedFacts: [
-      `Se registró la URL de referencia publicada bajo el dominio ${candidate.publisher} para contraste editorial.`,
-      'El contenido íntegro del documento o cobertura requiere verificación humana directa antes de cualquier publicación.',
-    ],
-  });
-
-  return {
-    topic: `Encuadre informativo sobre: ${candidate.title}`.slice(0, 240),
-    radarSignals,
-    primaryEvidence,
-  };
+  return sources;
 }

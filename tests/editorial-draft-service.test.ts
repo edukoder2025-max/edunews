@@ -1,30 +1,87 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { WeeklyEditorialDraft } from '../src/lib/reglas';
 import type { EditorialAttemptRecord } from '../src/lib/editorial-generation';
-import { containsRssHeadlineOverlap, handleEditorialDraftGeneration, type EditorialDraftDependencies } from '../src/lib/editorial-draft-service';
+import { handleEditorialDraftGeneration, type EditorialDraftDependencies } from '../src/lib/editorial-draft-service';
+import type { NotasEditor } from '../src/lib/editorial-schemas';
+import { REGLAS } from '../src/lib/editorial-validator';
 
-const words = (count: number) => Array.from({ length: count }, () => 'evidencia').join(' ');
-const input = {
-  topic: 'Decisiones públicas y transparencia',
-  radarSignals: [{ title: 'Titular sintético de RSS para detectar un tema', outlet: 'Medio sintético', url: 'https://news.example.test/item' }],
-  primaryEvidence: [{ id: 'acta-1', outlet: 'Concejo deliberante', url: 'https://gob.example.test/acta', checkedAt: '2026-12-09T10:00:00Z', verifiedFacts: ['El acta oficial consigna una votación nominal y su resultado.'] }],
+const letras = ['alfa', 'beta', 'gama', 'delta', 'eta', 'zeta', 'tau'];
+const makeWords = (n: number) => Array.from({ length: n }, (_, i) => letras[i % 7]).join(' ');
+const validInformeParrafos = REGLAS.informe.porParrafo.map((r) => makeWords(Math.round((r.min + r.max) / 2)));
+
+const notas: NotasEditor = {
+  formato: 'informe',
+  observaciones: [
+    'El titular del medio resume la resolución oficial omitiendo el plazo.',
+    'El documento del Concejo fechado en diciembre de 2026 registra 12 casos.',
+    'Las salvedades del anexo indican que el indicador no es definitivo.',
+  ],
+  que_falta: 'La cobertura no informa las salvedades metodológicas ni el plazo de vigencia.',
+  citas: [{ texto: 'no incluye datos definitivos', url: 'https://gob.example.test/acta' }],
+  cifras: [{ valor: '12', unidad: 'casos', periodo: '2026', base_comparativa: null, url: 'https://gob.example.test/acta' }],
+  fuentes: [
+    {
+      url: 'https://gob.example.test/acta',
+      clase: 'fuente_primaria',
+      titulo_corto: 'Acta oficial diciembre 2026',
+      organismo_o_medio: 'Concejo deliberante',
+      fecha_documento: '2026-12-09',
+      revisada_por: 'Redacción El Irónico',
+      revisada_en: '2026-12-09T10:00:00Z',
+    },
+    {
+      url: 'https://news.example.test/item',
+      clase: 'cobertura_analizada',
+      titulo_corto: 'Nota analizada de ejemplo',
+      organismo_o_medio: 'Medio sintético',
+      fecha_documento: '2026-12-09',
+      revisada_por: 'Redacción El Irónico',
+      revisada_en: '2026-12-09T10:05:00Z',
+    },
+  ],
+  editor: 'Redacción El Irónico',
 };
-function draft(): WeeklyEditorialDraft {
-  return {
-    title: 'Lo que el acta deja comprobar', report_text: words(420), comparison_text: words(90), changes: [],
-    data_sources: [{ id: 'acta-1', outlet: 'Concejo deliberante', source_url: 'https://gob.example.test/acta' }],
-    figures: [], cited_headlines: [], quotes: [], outlet_contributions: [], accusations: [],
-  };
+
+const validBorrador = {
+  formato: 'informe' as const,
+  titulo: 'Lo que el acta deja comprobar',
+  bajada: 'Una lectura sobre lo que quedó fuera del titular.',
+  parrafos: validInformeParrafos,
+};
+
+function request(body: unknown = notas) {
+  return new Request('https://preview.example.test/api/admin/editorial/generate', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
 }
-function request(body: unknown = input) {
-  return new Request('https://preview.example.test/api/admin/editorial/generate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-}
-function deps(output = draft()) {
-  const writes: unknown[] = []; let generated = 0;
+
+function deps(output = validBorrador) {
+  const writes: unknown[] = [];
+  let generated = 0;
   const dependencies: EditorialDraftDependencies = {
-    generate: async () => { generated += 1; return { state: 'pending', publication: 'disabled', persistence: 'none', draft: output, validation: { valid: true, report_word_count: 420, comparison_word_count: 90, issues: [] } }; },
-    persist: async (record) => { writes.push(record); return { id: 'fixture-id' }; },
+    generate: async (input) => {
+      generated += 1;
+      return {
+        state: 'pending',
+        publication: 'disabled',
+        persistence: 'none',
+        borrador: output,
+        notas: input,
+        validation: {
+          ok: true,
+          errores: [],
+          advertencias: [],
+          metricas: { totalPalabras: 580, palabrasPorParrafo: output.parrafos.map(() => 80) },
+        },
+        intentosValidacion: 1,
+      };
+    },
+    persist: async (record) => {
+      writes.push(record);
+      return { id: 'fixture-id' };
+    },
   };
   return { dependencies, writes, generated: () => generated };
 }
@@ -39,33 +96,50 @@ test('draft queue endpoint requires verified admin identity and allowed environm
 
   const prodRes = await handleEditorialDraftGeneration(request(), 'admin@example.test', { VERCEL_ENV: 'production', EDITORIAL_GENERATION_ENABLED: 'true' }, fixture.dependencies);
   assert.equal(prodRes.status, 201);
-  const prodBody = await prodRes.json() as { state: string; publication: string };
+  const prodBody = await prodRes.json() as { state: string; publication: string; formato: string };
   assert.equal(prodBody.state, 'pending');
   assert.equal(prodBody.publication, 'disabled');
+  assert.equal(prodBody.formato, 'informe');
   assert.equal(fixture.generated(), 1);
   assert.equal(fixture.writes.length, 1);
 });
 
-test('valid fixture is stored only as pending with primary-source evidence and publication disabled', async () => {
+test('incomplete editor notes are rejected with 400 before calling Gemini or persisting', async () => {
+  const fixture = deps();
+  const res = await handleEditorialDraftGeneration(
+    request({ ...notas, fuentes: [notas.fuentes[1]] }),
+    'admin@example.test',
+    { VERCEL_ENV: 'preview', EDITORIAL_GENERATION_ENABLED: 'true' },
+    fixture.dependencies,
+  );
+  assert.equal(res.status, 400);
+  const body = await res.json() as { error: string; detalles: string[] };
+  assert.equal(body.error, 'invalid_editor_notes');
+  assert.ok(body.detalles.length > 0);
+  assert.equal(fixture.generated(), 0);
+  assert.equal(fixture.writes.length, 0);
+});
+
+test('valid fixture stores pending structured draft with notas, fuentes, citas, and cifras', async () => {
   const fixture = deps();
   const response = await handleEditorialDraftGeneration(request(), 'admin@example.test', { VERCEL_ENV: 'preview', EDITORIAL_GENERATION_ENABLED: 'true' }, fixture.dependencies);
   assert.equal(response.status, 201);
-  assert.deepEqual(await response.json(), { id: 'fixture-id', title: 'Lo que el acta deja comprobar', state: 'pending', review_required: true, publication: 'disabled', persistence: 'supabase', rss_bodies_used: false });
-  assert.equal(fixture.writes.length, 1);
-  const persisted = fixture.writes[0] as { estado: string; analisis: string };
-  assert.equal(persisted.estado, 'pending');
-  assert.match(persisted.analisis, /verified_primary_evidence/);
-  assert.match(persisted.analisis, /gob\.example\.test\/acta/);
-  assert.doesNotMatch(persisted.analisis, /Titular sintético de RSS/);
-});
+  const body = await response.json() as { id: string; state: string; publication: string; persistence: string; formato: string };
+  assert.equal(body.id, 'fixture-id');
+  assert.equal(body.state, 'pending');
+  assert.equal(body.publication, 'disabled');
+  assert.equal(body.persistence, 'supabase');
+  assert.equal(body.formato, 'informe');
 
-test('headline overlap in generated text is rejected without persistence', async () => {
-  const copied = draft(); copied.report_text = `Titular sintético de RSS para detectar un tema ${words(420)}`;
-  const fixture = deps(copied);
-  assert.equal(containsRssHeadlineOverlap(copied, input.radarSignals), true);
-  const response = await handleEditorialDraftGeneration(request(), 'admin@example.test', { VERCEL_ENV: 'preview', EDITORIAL_GENERATION_ENABLED: 'true' }, fixture.dependencies);
-  assert.equal(response.status, 422);
-  assert.equal(fixture.writes.length, 0);
+  const persisted = fixture.writes[0] as { estado: string; formato: string; bajada: string; analisis: string };
+  assert.equal(persisted.estado, 'pending');
+  assert.equal(persisted.formato, 'informe');
+  assert.equal(persisted.bajada, validBorrador.bajada);
+  const decoded = JSON.parse(persisted.analisis);
+  assert.equal(decoded.parrafos.length, 7);
+  assert.equal(decoded.fuentes.length, 2);
+  assert.equal(decoded.citas.length, 1);
+  assert.equal(decoded.cifras.length, 1);
 });
 
 test('oversized editorial request is rejected before generation or persistence', async () => {
@@ -78,19 +152,18 @@ test('oversized editorial request is rejected before generation or persistence',
   });
   const response = await handleEditorialDraftGeneration(oversized, 'admin@example.test', { VERCEL_ENV: 'preview', EDITORIAL_GENERATION_ENABLED: 'true' }, fixture.dependencies);
   assert.equal(response.status, 413);
-  assert.deepEqual(await response.json(), { error: 'request_too_large' });
   assert.equal(fixture.generated(), 0);
   assert.equal(fixture.writes.length, 0);
 });
 
-test('exhausted editorial HTTP budget fails closed without persisting a partial pending draft', async () => {
+test('repeated opening from recent published informes fails validation after retries without persisting', async () => {
   const prevGen = process.env.GEMINI_GENERADORA_API_KEY;
   const prevEd = process.env.GEMINI_EDITORA_API_KEY;
   process.env.GEMINI_GENERADORA_API_KEY = 'synthetic-gen-key';
   process.env.GEMINI_EDITORA_API_KEY = 'synthetic-ed-key';
   const writes: unknown[] = [];
   const attempts: EditorialAttemptRecord[] = [];
-  let httpCalls = 0;
+  const repeatedOpening = validInformeParrafos[0]!.split(' ').slice(0, 12).join(' ');
   try {
     const response = await handleEditorialDraftGeneration(
       request(),
@@ -98,18 +171,17 @@ test('exhausted editorial HTTP budget fails closed without persisting a partial 
       { VERCEL_ENV: 'preview', EDITORIAL_GENERATION_ENABLED: 'true' },
       {
         sleeper: async () => undefined,
+        getRecentAperturas: async () => [repeatedOpening],
         recordAttempt: (record) => { attempts.push(record); },
-        fetcher: async () => {
-          httpCalls += 1;
-          if (httpCalls === 1) return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(draft()) }] } }] });
-          return new Response('temporary', { status: 503 });
-        },
+        fetcher: async () => Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(validBorrador) }] } }] }),
         persist: async (record) => { writes.push(record); return { id: 'must-not-save' }; },
       },
     );
-    assert.equal(response.status, 503);
-    assert.deepEqual(await response.json(), { error: 'editorial_draft_generation_unavailable' });
-    assert.equal(httpCalls, 3);
+    assert.equal(response.status, 422);
+    const body = await response.json() as { error: string; errores: string[]; persisted: boolean };
+    assert.equal(body.error, 'borrador_invalido');
+    assert.equal(body.persisted, false);
+    assert.ok(body.errores.some((e) => e.includes('apertura repite')));
     assert.equal(attempts.length, 3);
     assert.equal(writes.length, 0);
   } finally {

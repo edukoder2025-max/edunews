@@ -1,6 +1,27 @@
+import type { ClaseFuenteType } from './editorial-schemas';
+import type { Formato } from './editorial-validator';
+
 export interface PublicReportSource {
   id: string;
   outlet: string;
+  url: string;
+  clase?: ClaseFuenteType;
+  tituloCorto?: string;
+  fechaDocumento?: string | null;
+  revisadaPor?: string | null;
+  revisadaEn?: string | null;
+}
+
+export interface PublicReportQuote {
+  texto: string;
+  url: string;
+}
+
+export interface PublicReportFigure {
+  valor: string;
+  unidad: string;
+  periodo: string;
+  base_comparativa: string | null;
   url: string;
 }
 
@@ -8,19 +29,31 @@ export interface PublishedReport {
   id: string;
   slug: string;
   title: string;
+  formato: Formato;
+  bajada: string;
+  parrafos: string[];
   reportText: string;
   comparisonText: string;
+  editor: string;
+  approvedAt: string | null;
   publishedAt: string;
+  queFalta: string;
   sources: PublicReportSource[];
+  citas: PublicReportQuote[];
+  cifras: PublicReportFigure[];
   discoveryAttribution: { name: string; url: string } | null;
   wordCount: number;
 }
 
-interface RawInformeRow {
+export interface RawInformeRow {
   id: string;
   slug: string;
   titulo: string;
+  formato?: string | null;
+  bajada?: string | null;
   analisis: string;
+  aprobado_por?: string | null;
+  aprobado_en?: string | null;
   publicado_en: string | null;
   creado_en: string;
 }
@@ -30,37 +63,130 @@ function httpsUrl(value: unknown): value is string {
   try { return new URL(value).protocol === 'https:'; } catch { return false; }
 }
 
-/** Pure parser for stored informe JSON; never throws on malformed rows. */
+function validClase(value: unknown): value is ClaseFuenteType {
+  return value === 'fuente_primaria' || value === 'cobertura_analizada' || value === 'contexto';
+}
+
+function validFormato(value: unknown): Formato {
+  return value === 'nota_breve' ? 'nota_breve' : 'informe';
+}
+
+/** Pure parser for stored informe JSON (supports structured PDF format and legacy report_text). */
 export function parsePublishedInforme(row: RawInformeRow): PublishedReport {
+  let formato: Formato = validFormato(row.formato);
+  let bajada = typeof row.bajada === 'string' ? row.bajada.trim() : '';
+  let parrafos: string[] = [];
   let reportText = row.analisis;
   let comparisonText = '';
+  let editor = 'Redacción El Irónico';
+  let queFalta = '';
   let sources: PublicReportSource[] = [];
+  let citas: PublicReportQuote[] = [];
+  let cifras: PublicReportFigure[] = [];
   let discoveryAttribution: { name: string; url: string } | null = null;
+
   try {
     const decoded = JSON.parse(row.analisis) as {
+      formato?: unknown;
+      bajada?: unknown;
+      parrafos?: unknown;
       report_text?: unknown;
       comparison_text?: unknown;
+      editor?: unknown;
+      notas_editor?: { que_falta?: unknown };
+      fuentes?: unknown;
       data_sources?: unknown;
+      citas?: unknown;
+      cifras?: unknown;
       discovery_attribution?: unknown;
     };
     if (decoded && typeof decoded === 'object' && !Array.isArray(decoded)) {
+      if (decoded.formato === 'informe' || decoded.formato === 'nota_breve') {
+        formato = decoded.formato;
+      }
+      if (!bajada && typeof decoded.bajada === 'string') {
+        bajada = decoded.bajada.trim();
+      }
+      if (Array.isArray(decoded.parrafos)) {
+        parrafos = decoded.parrafos
+          .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+          .map((p) => p.trim());
+      }
       if (typeof decoded.report_text === 'string' && decoded.report_text.trim()) {
         reportText = decoded.report_text.trim();
+      } else if (parrafos.length > 0) {
+        reportText = parrafos.join('\n\n');
+      }
+      if (parrafos.length === 0 && reportText.trim()) {
+        parrafos = reportText.split(/\n{2,}|\n+/).map((p) => p.trim()).filter(Boolean);
       }
       if (typeof decoded.comparison_text === 'string') {
         comparisonText = decoded.comparison_text.trim();
       }
-      if (Array.isArray(decoded.data_sources)) {
+      if (typeof decoded.editor === 'string' && decoded.editor.trim()) {
+        editor = decoded.editor.trim();
+      }
+      if (decoded.notas_editor && typeof decoded.notas_editor.que_falta === 'string') {
+        queFalta = decoded.notas_editor.que_falta.trim();
+      }
+
+      if (Array.isArray(decoded.fuentes) && decoded.fuentes.length > 0) {
+        sources = decoded.fuentes
+          .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object' && httpsUrl((item as { url?: unknown }).url))
+          .map((item, idx) => ({
+            id: `fuente-${idx + 1}`,
+            outlet: typeof item.organismo_o_medio === 'string' && item.organismo_o_medio.trim() ? item.organismo_o_medio.trim() : 'Fuente',
+            url: String(item.url),
+            clase: validClase(item.clase) ? item.clase : undefined,
+            tituloCorto: typeof item.titulo_corto === 'string' ? item.titulo_corto.trim() : undefined,
+            fechaDocumento: typeof item.fecha_documento === 'string' ? item.fecha_documento : null,
+            revisadaPor: typeof item.revisada_por === 'string' ? item.revisada_por : null,
+            revisadaEn: typeof item.revisada_en === 'string' ? item.revisada_en : null,
+          }));
+      } else if (Array.isArray(decoded.data_sources)) {
         sources = decoded.data_sources
-          .filter((item): item is { id: string; outlet: string; source_url: string } => (
+          .filter((item): item is Record<string, unknown> => (
             Boolean(item)
             && typeof item === 'object'
             && typeof (item as { id?: unknown }).id === 'string'
             && typeof (item as { outlet?: unknown }).outlet === 'string'
             && httpsUrl((item as { source_url?: unknown }).source_url)
           ))
-          .map((item) => ({ id: item.id, outlet: item.outlet, url: item.source_url }));
+          .map((item) => ({
+            id: String(item.id),
+            outlet: String(item.outlet),
+            url: String(item.source_url),
+            clase: validClase(item.clase) ? item.clase : undefined,
+            tituloCorto: typeof item.titulo_corto === 'string' ? item.titulo_corto.trim() : undefined,
+            fechaDocumento: typeof item.fecha_documento === 'string' ? item.fecha_documento : null,
+            revisadaPor: typeof item.revisada_por === 'string' ? item.revisada_por : null,
+            revisadaEn: typeof item.revisada_en === 'string' ? item.revisada_en : null,
+          }));
       }
+
+      if (Array.isArray(decoded.citas)) {
+        citas = decoded.citas
+          .filter((c): c is { texto: string; url: string } => Boolean(c) && typeof c === 'object' && typeof (c as { texto?: unknown }).texto === 'string' && httpsUrl((c as { url?: unknown }).url))
+          .map((c) => ({ texto: c.texto.trim(), url: c.url }));
+      }
+      if (Array.isArray(decoded.cifras)) {
+        cifras = decoded.cifras
+          .filter((cf): cf is { valor: string; unidad: string; periodo: string; base_comparativa?: string | null; url: string } => (
+            Boolean(cf) && typeof cf === 'object'
+            && typeof (cf as { valor?: unknown }).valor === 'string'
+            && typeof (cf as { unidad?: unknown }).unidad === 'string'
+            && typeof (cf as { periodo?: unknown }).periodo === 'string'
+            && httpsUrl((cf as { url?: unknown }).url)
+          ))
+          .map((cf) => ({
+            valor: cf.valor,
+            unidad: cf.unidad,
+            periodo: cf.periodo,
+            base_comparativa: typeof cf.base_comparativa === 'string' ? cf.base_comparativa : null,
+            url: cf.url,
+          }));
+      }
+
       if (decoded.discovery_attribution && typeof decoded.discovery_attribution === 'object') {
         const attr = decoded.discovery_attribution as { name?: unknown; url?: unknown };
         if (typeof attr.name === 'string' && httpsUrl(attr.url)) {
@@ -72,17 +198,26 @@ export function parsePublishedInforme(row: RawInformeRow): PublishedReport {
       }
     }
   } catch {
-    // Plain-text fallback when analisis is not JSON.
+    parrafos = reportText.split(/\n{2,}|\n+/).map((p) => p.trim()).filter(Boolean);
   }
+
   const wordCount = reportText.trim().split(/\s+/u).filter(Boolean).length;
   return {
     id: String(row.id),
     slug: row.slug,
     title: row.titulo,
+    formato,
+    bajada,
+    parrafos,
     reportText,
     comparisonText,
+    editor,
+    approvedAt: typeof row.aprobado_en === 'string' ? row.aprobado_en : null,
     publishedAt: row.publicado_en ?? row.creado_en,
+    queFalta,
     sources,
+    citas,
+    cifras,
     discoveryAttribution,
     wordCount,
   };
@@ -97,6 +232,13 @@ export function formatReportDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
   return new Intl.DateTimeFormat('es-AR', { dateStyle: 'long' }).format(date);
+}
+
+export function formatShortDate(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const date = new Date(iso.length === 10 ? `${iso}T00:00:00Z` : iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return new Intl.DateTimeFormat('es-AR', { dateStyle: 'medium', timeZone: 'UTC' }).format(date);
 }
 
 export function readingMinutes(wordCount: number): number {
@@ -114,7 +256,7 @@ export async function listPublishedInformes(limit = 30): Promise<PublishedReport
     const { createPublicSupabaseClient } = await import('./supabase-server');
     const { data, error } = await createPublicSupabaseClient()
       .from('informes')
-      .select('id,slug,titulo,analisis,publicado_en,creado_en')
+      .select('id,slug,titulo,formato,bajada,analisis,aprobado_por,aprobado_en,publicado_en,creado_en')
       .eq('estado', 'published')
       .order('publicado_en', { ascending: false, nullsFirst: false })
       .limit(limit);
@@ -129,14 +271,38 @@ export async function getPublishedInformeBySlug(slug: string): Promise<Published
   if (!hasPublicSupabaseEnv() || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return null;
   try {
     const { createPublicSupabaseClient } = await import('./supabase-server');
-    const { data, error } = await createPublicSupabaseClient()
+    const db = createPublicSupabaseClient();
+    const { data, error } = await db
       .from('informes')
-      .select('id,slug,titulo,analisis,publicado_en,creado_en')
+      .select('id,slug,titulo,formato,bajada,analisis,aprobado_por,aprobado_en,publicado_en,creado_en')
       .eq('estado', 'published')
       .eq('slug', slug)
       .maybeSingle();
     if (error || !data) return null;
-    return parsePublishedInforme(data as RawInformeRow);
+    const report = parsePublishedInforme(data as RawInformeRow);
+
+    if (report.sources.length === 0) {
+      const { data: fuentesData } = await db
+        .from('fuentes_informe')
+        .select('id,url,clase,titulo_corto,organismo_o_medio,fecha_documento,revisada_por,revisada_en')
+        .eq('informe_id', report.id);
+      if (Array.isArray(fuentesData) && fuentesData.length > 0) {
+        report.sources = fuentesData
+          .filter((f) => httpsUrl(f.url))
+          .map((f, idx) => ({
+            id: String(f.id ?? `fuente-${idx + 1}`),
+            outlet: String(f.organismo_o_medio ?? 'Fuente'),
+            url: String(f.url),
+            clase: validClase(f.clase) ? f.clase : undefined,
+            tituloCorto: typeof f.titulo_corto === 'string' ? f.titulo_corto : undefined,
+            fechaDocumento: typeof f.fecha_documento === 'string' ? f.fecha_documento : null,
+            revisadaPor: typeof f.revisada_por === 'string' ? f.revisada_por : null,
+            revisadaEn: typeof f.revisada_en === 'string' ? f.revisada_en : null,
+          }));
+      }
+    }
+
+    return report;
   } catch {
     return null;
   }

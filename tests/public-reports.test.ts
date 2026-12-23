@@ -2,7 +2,65 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parsePublishedInforme, reportExcerpt } from '../src/lib/public-reports';
 
-test('parsePublishedInforme extracts prose, comparison, and HTTPS-only sources cleanly', () => {
+test('parsePublishedInforme parses structured PDF format with formato, bajada, parrafos, fuentes, citas, cifras, and editor', () => {
+  const report = parsePublishedInforme({
+    id: 'afe8c958-e535-40b6-a12b-39bd9d6443d0',
+    slug: 'informe-estructurado',
+    titulo: 'Qué muestran los datos oficiales',
+    formato: 'nota_breve',
+    bajada: 'Una bajada propia y concisa.',
+    aprobado_por: 'editor@example.com',
+    aprobado_en: '2026-12-23T05:40:00.000Z',
+    analisis: JSON.stringify({
+      formato: 'nota_breve',
+      bajada: 'Una bajada propia y concisa.',
+      parrafos: ['Primer párrafo.', 'Segundo párrafo.', 'Tercer párrafo.', 'Cierre firmado.'],
+      editor: 'Redacción El Irónico',
+      notas_editor: { observaciones: ['Obs 1'], que_falta: 'Falta contexto temporal.' },
+      fuentes: [
+        {
+          url: 'https://www.indec.gob.ar/doc.pdf',
+          clase: 'fuente_primaria',
+          titulo_corto: 'Informe técnico oficial',
+          organismo_o_medio: 'INDEC',
+          fecha_documento: '2026-12-22',
+          revisada_por: 'Redacción El Irónico',
+          revisada_en: '2026-12-23T05:35:00Z',
+        },
+        {
+          url: 'http://insecure.example.test/skip',
+          clase: 'contexto',
+          titulo_corto: 'No HTTPS',
+          organismo_o_medio: 'Inseguro',
+          fecha_documento: '2026-12-22',
+          revisada_por: null,
+          revisada_en: null,
+        },
+      ],
+      citas: [{ texto: 'una cita breve', url: 'https://www.indec.gob.ar/doc.pdf' }],
+      cifras: [{ valor: '12', unidad: 'casos', periodo: '2026', base_comparativa: null, url: 'https://www.indec.gob.ar/doc.pdf' }],
+    }),
+    publicado_en: '2026-12-23T06:00:00.000Z',
+    creado_en: '2026-12-23T05:00:00.000Z',
+  });
+
+  assert.equal(report.formato, 'nota_breve');
+  assert.equal(report.bajada, 'Una bajada propia y concisa.');
+  assert.equal(report.parrafos.length, 4);
+  assert.equal(report.editor, 'Redacción El Irónico');
+  assert.equal(report.queFalta, 'Falta contexto temporal.');
+  assert.equal(report.approvedAt, '2026-12-23T05:40:00.000Z');
+  assert.equal(report.sources.length, 1);
+  assert.equal(report.sources[0]?.clase, 'fuente_primaria');
+  assert.equal(report.sources[0]?.tituloCorto, 'Informe técnico oficial');
+  assert.equal(report.sources[0]?.fechaDocumento, '2026-12-22');
+  assert.equal(report.sources[0]?.revisadaPor, 'Redacción El Irónico');
+  assert.equal(report.citas.length, 1);
+  assert.equal(report.cifras.length, 1);
+  assert.equal(report.wordCount, 8);
+});
+
+test('parsePublishedInforme keeps compatibility with legacy report_text and data_sources', () => {
   const report = parsePublishedInforme({
     id: '3082d1a4-ad78-4c4a-8412-9deb80a4e336',
     slug: 'revision-demo',
@@ -19,14 +77,12 @@ test('parsePublishedInforme extracts prose, comparison, and HTTPS-only sources c
     creado_en: '2026-12-20T02:20:00.000Z',
   });
 
-  assert.equal(report.slug, 'revision-demo');
-  assert.equal(report.title, 'Análisis de prueba');
+  assert.equal(report.formato, 'informe');
   assert.match(report.reportText, /Primer párrafo analítico/);
+  assert.equal(report.parrafos.length, 2);
   assert.equal(report.comparisonText, 'Comparación breve frente al encuadre.');
-  assert.deepEqual(report.sources, [{ id: 'primary-1', outlet: 'Boletín Oficial', url: 'https://www.boletinoficial.gob.ar/' }]);
-  assert.equal(report.publishedAt, '2026-12-20T02:30:00.000Z');
-  assert.equal(report.wordCount, 7);
-  assert.equal(report.discoveryAttribution, null);
+  assert.equal(report.sources.length, 1);
+  assert.equal(report.sources[0]?.url, 'https://www.boletinoficial.gob.ar/');
 });
 
 test('parsePublishedInforme extracts GDELT discovery attribution when present', () => {

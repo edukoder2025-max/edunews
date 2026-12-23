@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  buildRadarGenerationInput,
+  buildCoverageSourceFromCandidate,
   discoverEditorialRadarTopics,
   GDELT_ATTRIBUTION_NAME,
   GDELT_ATTRIBUTION_URL,
   RADAR_RSS_SOURCES,
 } from '../src/lib/editorial-radar';
-import { buildGenerationPrompt, validateEditorialGenerationInput } from '../src/lib/editorial-generation';
 
 test('RADAR_RSS_SOURCES contains expanded Spanish-language HTTPS feeds only', () => {
   assert.ok(RADAR_RSS_SOURCES.length >= 9);
@@ -57,8 +56,8 @@ test('discoverEditorialRadarTopics combines GDELT and RSS metadata, filters non-
   assert.equal(JSON.stringify(result).includes('Cuerpo ignorado'), false);
 });
 
-test('buildRadarGenerationInput requires citing GDELT Project when candidate originates from GDELT', () => {
-  const input = buildRadarGenerationInput({
+test('buildCoverageSourceFromCandidate classifies media links strictly as cobertura_analizada (never fuente_primaria)', () => {
+  const sources = buildCoverageSourceFromCandidate({
     id: 'gdelt-1',
     origin: 'gdelt',
     publisher: 'medio.example.ar',
@@ -69,15 +68,13 @@ test('buildRadarGenerationInput requires citing GDELT Project when candidate ori
     sha256: 'a'.repeat(64),
     attributionName: GDELT_ATTRIBUTION_NAME,
     attributionUrl: GDELT_ATTRIBUTION_URL,
-  }, '2026-12-20T01:10:00.000Z');
+  });
 
-  const validated = validateEditorialGenerationInput(input);
-  assert.equal(validated.primaryEvidence[0]?.id, 'gdelt-project');
-  assert.equal(validated.primaryEvidence[0]?.outlet, GDELT_ATTRIBUTION_NAME);
-  assert.equal(validated.primaryEvidence[0]?.url, GDELT_ATTRIBUTION_URL);
-  assert.equal(validated.primaryEvidence[1]?.url, 'https://medio.example.ar/datos');
-
-  const prompt = buildGenerationPrompt(validated);
-  assert.match(prompt, /ATRIBUCIÓN OBLIGATORIA A GDELT/);
-  assert.match(prompt, /https:\/\/www\.gdeltproject\.org\//);
+  assert.equal(sources.length, 2);
+  assert.equal(sources[0]?.clase, 'cobertura_analizada');
+  assert.equal(sources[0]?.revisada_por, null);
+  assert.equal(sources[0]?.url, 'https://medio.example.ar/datos');
+  assert.equal(sources[1]?.clase, 'contexto');
+  assert.equal(sources[1]?.url, GDELT_ATTRIBUTION_URL);
+  assert.equal(sources.some((s) => s.clase === 'fuente_primaria'), false);
 });

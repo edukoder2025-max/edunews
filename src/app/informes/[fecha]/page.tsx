@@ -4,25 +4,56 @@ import { notFound } from 'next/navigation';
 import { SupportCallout } from '@/components/GoogleContribution';
 import { BreadcrumbJsonLd, DemoArticleJsonLd, PublishedArticleJsonLd } from '@/components/StructuredData';
 import { demoBadge } from '@/lib/demo-content';
+import type { ClaseFuenteType } from '@/lib/editorial-schemas';
 import { getGoogleSwgPublicationId } from '@/lib/google-donations';
-import { formatReportDate, getPublishedInformeBySlug, readingMinutes, reportExcerpt } from '@/lib/public-reports';
+import {
+  formatReportDate,
+  formatShortDate,
+  getPublishedInformeBySlug,
+  readingMinutes,
+  reportExcerpt,
+} from '@/lib/public-reports';
 
 export const dynamic = 'force-dynamic';
 
 type Props = { params: Promise<{ fecha: string }> };
-function validDate(value: string) { return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value; }
+function validDate(value: string) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value)
+    && !Number.isNaN(Date.parse(`${value}T00:00:00Z`))
+    && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+}
+
+function sourceClassLabel(clase?: ClaseFuenteType): string {
+  switch (clase) {
+    case 'fuente_primaria': return 'Fuente primaria';
+    case 'cobertura_analizada': return 'Cobertura analizada';
+    case 'contexto': return 'Contexto';
+    default: return 'Fuente';
+  }
+}
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { fecha } = await params;
   const published = await getPublishedInformeBySlug(fecha);
   if (published) {
-    const description = reportExcerpt(published.reportText, 160);
+    const description = published.bajada || reportExcerpt(published.reportText, 160);
     return {
       title: published.title,
       description,
       alternates: { canonical: `/informes/${published.slug}` },
-      openGraph: { type: 'article', title: published.title, description, publishedTime: published.publishedAt, images: [{ url: `/informes/${published.slug}/opengraph-image`, width: 1200, height: 630, alt: published.title }] },
-      twitter: { card: 'summary_large_image', title: published.title, description, images: [`/informes/${published.slug}/opengraph-image`] },
+      openGraph: {
+        type: 'article',
+        title: published.title,
+        description,
+        publishedTime: published.publishedAt,
+        images: [{ url: `/informes/${published.slug}/opengraph-image`, width: 1200, height: 630, alt: published.title }],
+      },
+      twitter: {
+        card: 'summary_large_image',
+        title: published.title,
+        description,
+        images: [`/informes/${published.slug}/opengraph-image`],
+      },
     };
   }
   return {
@@ -39,21 +70,28 @@ export default async function ReportPage({ params }: Props) {
   const published = await getPublishedInformeBySlug(fecha);
   if (published) {
     const path = `/informes/${published.slug}`;
-    const description = reportExcerpt(published.reportText, 160);
+    const description = published.bajada || reportExcerpt(published.reportText, 160);
+    const formatoLabel = published.formato === 'nota_breve' ? 'Nota breve' : 'Informe';
+    const primaryCount = published.sources.filter((s) => s.clase === 'fuente_primaria').length;
+    const sourceCountLabel = primaryCount > 0
+      ? `${primaryCount} ${primaryCount === 1 ? 'fuente primaria' : 'fuentes primarias'}`
+      : `${published.sources.length} ${published.sources.length === 1 ? 'fuente' : 'fuentes'}`;
+
     return <>
       <BreadcrumbJsonLd items={[{ name: 'Inicio', path: '/' }, { name: 'Informes', path: '/informes' }, { name: published.title, path }]} />
       <PublishedArticleJsonLd headline={published.title} description={description} path={path} publishedAt={published.publishedAt} />
       <article className="page-wrap article-wrap">
-        <p className="article-crumb"><Link href="/">INICIO</Link> / <Link href="/informes">INFORMES</Link> / ANÁLISIS</p>
+        <p className="article-crumb"><Link href="/">INICIO</Link> / <Link href="/informes">INFORMES</Link> / {formatoLabel.toUpperCase()}</p>
         <header className="article-header">
           <div className="lead-story-meta">
-            <span className="lead-badge">Informe verificado</span>
-            <span>{formatReportDate(published.publishedAt)} · {readingMinutes(published.wordCount)} min de lectura · {published.sources.length} {published.sources.length === 1 ? 'fuente' : 'fuentes'}</span>
+            <span className="lead-badge">{formatoLabel}</span>
+            <span>{formatReportDate(published.publishedAt)} · {readingMinutes(published.wordCount)} min de lectura · {sourceCountLabel}</span>
           </div>
           <h1>{published.title}</h1>
+          {published.bajada && <p className="article-bajada">{published.bajada}</p>}
         </header>
         <div className="prose published-article">
-          {published.reportText.split(/\n+/).filter(Boolean).map((paragraph, index) => <p key={index}>{paragraph}</p>)}
+          {published.parrafos.map((paragraph, index) => <p key={index}>{paragraph}</p>)}
           {published.comparisonText && (
             <aside className="article-callout">
               <p className="template-label">CONTRASTE · EVIDENCIA VS. ENCUADRE</p>
@@ -61,8 +99,8 @@ export default async function ReportPage({ params }: Props) {
             </aside>
           )}
           {published.sources.length > 0 && (
-            <section className="report-template" aria-label="Fuentes primarias verificadas">
-              <p className="template-label">TRAZABILIDAD · FUENTES Y DESCUBRIMIENTO</p>
+            <section className="report-template" aria-label="Ficha de fuentes">
+              <p className="template-label">FICHA DE FUENTES</p>
               {published.discoveryAttribution && (
                 <p className="small-note" style={{ marginTop: 0, marginBottom: 14 }}>
                   Monitoreo y descubrimiento de cobertura vía{' '}
@@ -74,15 +112,31 @@ export default async function ReportPage({ params }: Props) {
               <ul className="sources-list">
                 {published.sources.map((source) => (
                   <li key={source.id}>
-                    <strong>{source.outlet}</strong>
-                    <a href={source.url} target="_blank" rel="noreferrer noopener" className="source-link">{source.url}</a>
+                    <div className="source-row-top">
+                      <span className={`source-class-badge ${source.clase ?? 'contexto'}`}>{sourceClassLabel(source.clase)}</span>
+                      <strong>{source.outlet}</strong>
+                    </div>
+                    <a href={source.url} target="_blank" rel="noreferrer noopener" className="source-link">
+                      {source.tituloCorto || source.url}
+                    </a>
+                    <span className="source-meta">
+                      {source.fechaDocumento ? `Documento: ${formatShortDate(source.fechaDocumento)}` : ''}
+                      {source.fechaDocumento && source.revisadaEn ? ' · ' : ''}
+                      {source.revisadaEn ? `Revisada: ${formatShortDate(source.revisadaEn)}` : ''}
+                      {source.revisadaPor ? ` por ${source.revisadaPor}` : ''}
+                    </span>
                   </li>
                 ))}
               </ul>
             </section>
           )}
           <div className="article-footer-note">
-            <p>Este informe fue revisado bajo los criterios de <Link href="/metodologia">Metodología</Link>. ¿Detectaste un error factual? Consulta nuestra política de <Link href="/correcciones">Correcciones</Link>.</p>
+            <p className="method-one-liner">
+              Análisis redactado a partir de fuentes revisadas por una persona según nuestra <Link href="/metodologia">Metodología</Link>.
+            </p>
+            <p className="article-byline">
+              Firma: <strong>{published.editor}</strong> · {formatReportDate(published.publishedAt)} · <Link href="/correcciones">Correcciones</Link>
+            </p>
           </div>
           <SupportCallout publicationId={getGoogleSwgPublicationId()} />
         </div>

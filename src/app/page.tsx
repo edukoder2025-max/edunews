@@ -41,11 +41,11 @@ export default async function HomePage() {
       {lead ? (
         <article className="lead-story-card" aria-label="Último informe publicado">
           <div className="lead-story-meta">
-            <span className="lead-badge">Último informe</span>
+            <span className="lead-badge">{lead.formato === 'nota_breve' ? 'Nota breve' : 'Informe'}</span>
             <span>{formatReportDate(lead.publishedAt)} · {readingMinutes(lead.wordCount)} min</span>
           </div>
           <h2><Link href={`/informes/${lead.slug}`}>{lead.title}</Link></h2>
-          <p>{reportExcerpt(lead.reportText, 250)}</p>
+          <p>{lead.bajada || reportExcerpt(lead.reportText, 250)}</p>
           {lead.sources.length > 0 && (
             <div className="lead-sources">
               <span>{lead.sources.length} {lead.sources.length === 1 ? 'fuente primaria verificada' : 'fuentes primarias verificadas'}:</span>
@@ -88,9 +88,9 @@ export default async function HomePage() {
         <div className="front-reports-grid">
           {(archive.length > 0 ? archive : [lead!]).map((item) => (
             <article className="report-list-card" key={item.id}>
-              <p className="eyebrow">{formatReportDate(item.publishedAt)} · {readingMinutes(item.wordCount)} min · {item.sources.length} {item.sources.length === 1 ? 'fuente' : 'fuentes'}</p>
+              <p className="eyebrow">{item.formato === 'nota_breve' ? 'Nota breve' : 'Informe'} · {formatReportDate(item.publishedAt)} · {readingMinutes(item.wordCount)} min · {item.sources.length} {item.sources.length === 1 ? 'fuente' : 'fuentes'}</p>
               <h3><Link href={`/informes/${item.slug}`}>{item.title}</Link></h3>
-              <p>{reportExcerpt(item.reportText, 190)}</p>
+              <p>{item.bajada || reportExcerpt(item.reportText, 190)}</p>
               <Link className="text-link" href={`/informes/${item.slug}`}>Leer informe <span aria-hidden="true">→</span></Link>
             </article>
           ))}
@@ -114,14 +114,14 @@ export default async function HomePage() {
       <div className="compare-card">
         <div className="compare-side">
           <span className="compare-label">FUENTE PRIMARIA VERIFICADA</span>
-          <h3>{lead?.sources[0] ? lead.sources[0].outlet : 'Registro oficial o documento base'}</h3>
-          <p>{lead?.sources[0] ? `Documento consultado en ${lead.sources[0].url}. Solo se acreditan los hechos comprobables en la fuente original.` : 'Documentación pública, actas, datos oficiales y resoluciones consultadas directamente antes de redactar.'}</p>
+          <h3>{(lead?.sources.find((s) => s.clase === 'fuente_primaria') ?? lead?.sources[0]) ? (lead?.sources.find((s) => s.clase === 'fuente_primaria') ?? lead?.sources[0])!.outlet : 'Registro oficial o documento base'}</h3>
+          <p>{(lead?.sources.find((s) => s.clase === 'fuente_primaria') ?? lead?.sources[0]) ? `Documento consultado: ${(lead?.sources.find((s) => s.clase === 'fuente_primaria') ?? lead?.sources[0])!.tituloCorto || (lead?.sources.find((s) => s.clase === 'fuente_primaria') ?? lead?.sources[0])!.url}. Solo se acreditan los hechos comprobables en la fuente original.` : 'Documentación pública, actas, datos oficiales y resoluciones consultadas directamente antes de redactar.'}</p>
         </div>
         <div className="compare-divider" aria-hidden="true"><span>↔</span></div>
         <div className="compare-side compare-side-accent">
-          <span className="compare-label">LECTURA DE ENCUADRE</span>
+          <span className="compare-label">QUÉ QUEDÓ AFUERA</span>
           <h3>{lead ? lead.title : 'Qué enfatiza y qué omite la cobertura'}</h3>
-          <p>{lead?.comparisonText ? lead.comparisonText : 'Examinamos si los titulares y narrativas respetan los límites del documento o extrapolan conclusiones no acreditadas.'}</p>
+          <p>{lead?.queFalta || lead?.bajada || lead?.comparisonText || 'Examinamos si los titulares y narrativas respetan los límites del documento o extrapolan conclusiones no acreditadas.'}</p>
         </div>
       </div>
       <p className="small-note">El Irónico no copia ni parafrasea notas de terceros; contrasta afirmaciones con fuentes primarias atribuibles.</p>

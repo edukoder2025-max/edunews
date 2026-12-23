@@ -3,17 +3,123 @@ import 'server-only';
 import { createAdminSupabaseClient } from './supabase-server';
 import type { EditorialAttemptRecord } from './editorial-generation';
 import type { PendingEditorialRecord } from './editorial-draft-service';
+import { extraerApertura } from './editorial-validator';
 
-/** Writes only reviewed-by-rules drafts into the isolated editorial queue as pending. */
+/** Persists a validated pending draft together with notas_editor, fuentes_informe, citas_informe, and cifras_informe. */
 export async function persistGeneratedEditorialDraft(record: PendingEditorialRecord): Promise<{ id: string }> {
   if (record.estado !== 'pending') throw new Error('editorial_draft_must_be_pending');
-  const { data, error } = await createAdminSupabaseClient()
+  const db = createAdminSupabaseClient();
+  const { data, error } = await db
     .from('informes')
-    .insert({ slug: record.slug, titulo: record.titulo, analisis: record.analisis, estado: 'pending' })
+    .insert({
+      slug: record.slug,
+      titulo: record.titulo,
+      formato: record.formato,
+      bajada: record.bajada,
+      analisis: record.analisis,
+      estado: 'pending',
+    })
     .select('id')
     .single();
   if (error || !data?.id) throw new Error('editorial_draft_persistence_failed');
-  return { id: String(data.id) };
+  const informeId = String(data.id);
+
+  const rollback = async () => {
+    try {
+      await db.from('informes').delete().eq('id', informeId);
+    } catch {
+      // Best-effort cleanup of orphan pending row.
+    }
+  };
+
+  try {
+    const { notas } = record;
+    const { error: notesError } = await db.from('notas_editor').insert({
+      informe_id: informeId,
+      formato: notas.formato,
+      observaciones: notas.observaciones,
+      que_falta: notas.que_falta,
+      editor: notas.editor,
+    });
+    if (notesError) throw notesError;
+
+    const { error: sourcesError } = await db.from('fuentes_informe').insert(
+      notas.fuentes.map((f) => ({
+        informe_id: informeId,
+        url: f.url,
+        clase: f.clase,
+        titulo_corto: f.titulo_corto,
+        organismo_o_medio: f.organismo_o_medio,
+        fecha_documento: f.fecha_documento,
+        revisada_por: f.revisada_por,
+        revisada_en: f.revisada_en,
+      })),
+    );
+    if (sourcesError) throw sourcesError;
+
+    if (notas.citas.length > 0) {
+      const { error: quotesError } = await db.from('citas_informe').insert(
+        notas.citas.map((c) => ({
+          informe_id: informeId,
+          texto: c.texto,
+          url: c.url,
+        })),
+      );
+      if (quotesError) throw quotesError;
+    }
+
+    if (notas.cifras.length > 0) {
+      const { error: figuresError } = await db.from('cifras_informe').insert(
+        notas.cifras.map((cf) => ({
+          informe_id: informeId,
+          valor: cf.valor,
+          unidad: cf.unidad,
+          periodo: cf.periodo,
+          base_comparativa: cf.base_comparativa,
+          url: cf.url,
+        })),
+      );
+      if (figuresError) throw figuresError;
+    }
+  } catch {
+    await rollback();
+    throw new Error('editorial_draft_persistence_failed');
+  }
+
+  return { id: informeId };
+}
+
+/** Reads the first 12 normalized words from paragraph 0 of the most recent published informes. */
+export async function listRecentPublishedAperturas(limit = 30, excludeInformeId?: string): Promise<string[]> {
+  const db = createAdminSupabaseClient();
+  let query = db
+    .from('informes')
+    .select('id,analisis')
+    .eq('estado', 'published')
+    .order('publicado_en', { ascending: false, nullsFirst: false })
+    .limit(limit);
+  if (excludeInformeId) {
+    query = query.neq('id', excludeInformeId);
+  }
+  const { data, error } = await query;
+  if (error || !data) return [];
+  const aperturas: string[] = [];
+  for (const row of data) {
+    try {
+      const decoded = JSON.parse(String(row.analisis ?? '{}')) as { parrafos?: unknown; report_text?: unknown };
+      let primerParrafo = '';
+      if (Array.isArray(decoded.parrafos) && typeof decoded.parrafos[0] === 'string') {
+        primerParrafo = decoded.parrafos[0];
+      } else if (typeof decoded.report_text === 'string') {
+        primerParrafo = decoded.report_text.split(/\n+/).find((p) => p.trim()) ?? '';
+      }
+      const apertura = extraerApertura(primerParrafo);
+      if (apertura) aperturas.push(apertura);
+    } catch {
+      // Ignore malformed rows.
+    }
+  }
+  return aperturas;
 }
 
 /** Records one initiated Gemini HTTP attempt in public.api_usage without secrets, prompts, or invented dollar costs. */

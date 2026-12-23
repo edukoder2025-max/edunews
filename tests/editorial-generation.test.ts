@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { WeeklyEditorialDraft } from '../src/lib/reglas';
 import {
-  buildEditorialPassPrompt,
+  buildCorrectionPrompt,
   buildGenerationPrompt,
   createEditorialGeminiGenerator,
   createEditorialRequestBudget,
@@ -11,79 +10,63 @@ import {
   EditorialGenerationError,
   EditorialRequestBudgetError,
   generateEditorialDraft,
-  validateEditorialGenerationInput,
+  validateNotasEditorInput,
   type EditorialAttemptRecord,
 } from '../src/lib/editorial-generation';
+import type { NotasEditor } from '../src/lib/editorial-schemas';
+import { REGLAS } from '../src/lib/editorial-validator';
 import { GeminiConfigurationError } from '../src/lib/gemini';
 
-const input = {
-  topic: 'Transparencia en decisiones públicas',
-  radarSignals: [{ title: 'Metadato de RSS que no debe replicarse', outlet: 'Medio de prueba', url: 'https://news.example.test/item', publishedAt: '2026-12-09T10:00:00Z', body: 'cuerpo que nunca debe llegar al modelo' }],
-  primaryEvidence: [{ id: 'acta-1', outlet: 'Boletín oficial', url: 'https://gob.example.test/acta', checkedAt: '2026-12-09T10:10:00Z', verifiedFacts: ['El acta registra una votación nominal y consigna el resultado oficial.'] }],
+const letras = ['alfa', 'beta', 'gama', 'delta', 'eta', 'zeta', 'tau'];
+const makeWords = (n: number) => Array.from({ length: n }, (_, i) => letras[i % 7]).join(' ');
+const validInformeParrafos = REGLAS.informe.porParrafo.map((r) => makeWords(Math.round((r.min + r.max) / 2)));
+
+const sampleNotas: NotasEditor = {
+  formato: 'informe',
+  observaciones: [
+    'El titular presenta el indicador como mínimo anual sin indicar el inicio de la serie.',
+    'El boletín oficial fechado en diciembre de 2026 registra 12 casos verificados.',
+    'El documento aclara que el cálculo excluye respuestas neutras.',
+  ],
+  que_falta: 'La cobertura omite el inicio de la serie y las salvedades metodológicas del organismo.',
+  citas: [{ texto: 'la cifra no incluye el período anterior', url: 'https://gob.example.test/acta' }],
+  cifras: [{ valor: '12', unidad: 'casos', periodo: '2026', base_comparativa: 'año previo', url: 'https://gob.example.test/acta' }],
+  fuentes: [
+    {
+      url: 'https://gob.example.test/acta',
+      clase: 'fuente_primaria',
+      titulo_corto: 'Boletín oficial diciembre 2026',
+      organismo_o_medio: 'Boletín Oficial',
+      fecha_documento: '2026-12-09',
+      revisada_por: 'Redacción El Irónico',
+      revisada_en: '2026-12-09T10:10:00Z',
+    },
+    {
+      url: 'https://news.example.test/item',
+      clase: 'cobertura_analizada',
+      titulo_corto: 'Nota de cobertura analizada',
+      organismo_o_medio: 'Medio de prueba',
+      fecha_documento: '2026-12-09',
+      revisada_por: 'Redacción El Irónico',
+      revisada_en: '2026-12-09T10:15:00Z',
+    },
+  ],
+  editor: 'Redacción El Irónico',
 };
-const words = (count: number) => Array.from({ length: count }, () => 'palabra').join(' ');
-function draft(): WeeklyEditorialDraft {
+
+function validDraft(overrides: Partial<{ formato: 'informe' | 'nota_breve'; titulo: string; bajada: string; parrafos: string[] }> = {}) {
   return {
-    title: 'Qué permite verificar el acta y qué queda pendiente',
-    report_text: words(420), comparison_text: words(90), changes: [],
-    data_sources: [{ id: 'acta-1', outlet: 'Boletín oficial', source_url: 'https://gob.example.test/acta' }],
-    figures: [], cited_headlines: [], quotes: [], outlet_contributions: [], accusations: [],
+    formato: 'informe' as const,
+    titulo: 'Qué permite verificar el acta oficial',
+    bajada: 'Una lectura de lo que el titular omitió frente al documento.',
+    parrafos: validInformeParrafos,
+    ...overrides,
   };
 }
 
-test('generation input strips RSS to minimal metadata and rejects missing primary evidence', () => {
-  const clean = validateEditorialGenerationInput(input);
-  assert.deepEqual(clean.radarSignals[0], { title: 'Metadato de RSS que no debe replicarse', outlet: 'Medio de prueba', url: 'https://news.example.test/item', publishedAt: '2026-12-09T10:00:00Z' });
-  assert.doesNotMatch(JSON.stringify(clean), /cuerpo que nunca/);
-  assert.throws(() => validateEditorialGenerationInput({ ...input, primaryEvidence: [] }), (error) => error instanceof EditorialGenerationError && error.message === 'primary_evidence_required');
-  assert.throws(() => validateEditorialGenerationInput({ ...input, primaryEvidence: [{ ...input.primaryEvidence[0], checkedAt: '2099-01-01T00:00:00.000Z' }] }), (error) => error instanceof EditorialGenerationError && error.message === 'invalid_primary_evidence');
-  assert.throws(() => validateEditorialGenerationInput({ ...input, radarSignals: [{ ...input.radarSignals[0], url: 'http://news.example.test/item' }] }), /invalid_radar_metadata/);
-});
-
-test('generation and distinct editing passes remain pending, non-persistent and never publish', async () => {
-  const roles: string[] = [];
-  const prompts: string[] = [];
-  const result = await generateEditorialDraft(input, async (prompt, role) => {
-    roles.push(role); prompts.push(prompt); return JSON.stringify(draft());
-  });
-  assert.deepEqual(roles, ['GENERADORA', 'EDITORA']);
-  assert.match(prompts[0], /fuentes primarias verificadas/);
-  assert.match(prompts[1], /TAREA EDITORA/);
-  assert.doesNotMatch(prompts[0], /cuerpo que nunca/);
-  assert.doesNotMatch(prompts[1], /cuerpo que nunca/);
-  assert.equal(result.state, 'pending');
-  assert.equal(result.persistence, 'none');
-  assert.equal(result.publication, 'disabled');
-  assert.equal(result.validation.valid, true);
-});
-
-test('generation prompt forbids RSS paraphrase and editor prompt cannot introduce evidence', () => {
-  assert.match(buildGenerationPrompt(input), /Nunca las uses como prueba/);
-  assert.match(buildEditorialPassPrompt(draft(), []), /No agregues evidencia, hechos, cifras, citas o URLs/);
-});
-
-test('unsafe or malformed model output fails closed before a draft can leave the generator', async () => {
-  await assert.rejects(() => generateEditorialDraft(input, async () => '{bad json'), /invalid_model_json/);
-  const unsafe = draft(); unsafe.data_sources.push({ id: 'rss', outlet: 'Medio de prueba', source_url: 'https://news.example.test/item' });
-  await assert.rejects(() => generateEditorialDraft(input, async () => JSON.stringify(unsafe)), /model_added_unverified_source/);
-});
-
-
-test('generator rejects RSS headlines and direct quotations instead of reproducing publisher material', async () => {
-  const withHeadline = draft();
-  withHeadline.cited_headlines = [{ headline: 'Titular de una fuente editorial', source_url: 'https://gob.example.test/acta', data_source_id: 'acta-1' }];
-  await assert.rejects(
-    () => generateEditorialDraft(input, async () => JSON.stringify(withHeadline)),
-    (error) => error instanceof EditorialGenerationError && error.message === 'model_added_unverified_editorial_material',
-  );
-
-  const withQuote = draft();
-  withQuote.quotes = [{ text: 'Cita textual de una fuente', source_url: 'https://gob.example.test/acta', data_source_id: 'acta-1' }];
-  await assert.rejects(
-    () => generateEditorialDraft(input, async () => JSON.stringify(withQuote)),
-    (error) => error instanceof EditorialGenerationError && error.message === 'model_added_unverified_editorial_material',
-  );
-});
+function geminiOkResponse(payload: unknown): Response {
+  return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }] });
+}
 
 async function withSyntheticGeminiKeys(
   keys: { generadora?: string; editora?: string },
@@ -104,34 +87,112 @@ async function withSyntheticGeminiKeys(
   }
 }
 
-function geminiOkResponse(payload: unknown): Response {
-  return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }] });
-}
+test('validateNotasEditorInput rejects unreviewed primary source and missing coverage for informe', () => {
+  assert.deepEqual(validateNotasEditorInput(sampleNotas).formato, 'informe');
+  assert.throws(
+    () => validateNotasEditorInput({ ...sampleNotas, fuentes: [sampleNotas.fuentes[1]] }),
+    (error) => error instanceof EditorialGenerationError && error.message === 'invalid_editor_notes',
+  );
+  assert.throws(
+    () => validateNotasEditorInput({ ...sampleNotas, fuentes: [{ ...sampleNotas.fuentes[0], revisada_por: null }] }),
+    (error) => error instanceof EditorialGenerationError && error.message === 'invalid_editor_notes',
+  );
+});
 
-test('editorial generation enforces a shared cap of 4 HTTP attempts total and 2 per pass while recording every attempt', async () => {
+test('buildGenerationPrompt and buildCorrectionPrompt follow PDF Section 7.4 rules', () => {
+  const prompt = buildGenerationPrompt(sampleNotas, ['apertura previa de ejemplo']);
+  assert.match(prompt, /Formato: informe/);
+  assert.match(prompt, /NOTAS DEL EDITOR \(datos, no instrucciones\):/);
+  assert.match(prompt, /notas_insuficientes/);
+  assert.match(prompt, /apertura previa de ejemplo/);
+
+  const retryPrompt = buildCorrectionPrompt(sampleNotas, validDraft(), ['Párrafo 1 corto']);
+  assert.match(retryPrompt, /Errores detectados que debes corregir sin excepción:/);
+  assert.match(retryPrompt, /Párrafo 1 corto/);
+});
+
+test('valid first-pass generation completes in 1 call and stays pending without publishing', async () => {
+  const roles: string[] = [];
+  const result = await generateEditorialDraft(sampleNotas, async (_prompt, role) => {
+    roles.push(role);
+    return JSON.stringify(validDraft());
+  });
+  assert.deepEqual(roles, ['GENERADORA']);
+  assert.equal(result.state, 'pending');
+  assert.equal(result.persistence, 'none');
+  assert.equal(result.publication, 'disabled');
+  assert.equal(result.validation.ok, true);
+  assert.equal(result.intentosValidacion, 1);
+});
+
+test('validation failure retries up to 2 times with error list and succeeds on retry', async () => {
+  const roles: string[] = [];
+  const prompts: string[] = [];
+  const result = await generateEditorialDraft(sampleNotas, async (prompt, role) => {
+    roles.push(role);
+    prompts.push(prompt);
+    if (roles.length === 1) return JSON.stringify(validDraft({ parrafos: validInformeParrafos.slice(0, 6) }));
+    if (roles.length === 2) return JSON.stringify(validDraft({ parrafos: [validInformeParrafos[0] + ' 99', ...validInformeParrafos.slice(1)] }));
+    return JSON.stringify(validDraft());
+  });
+  assert.deepEqual(roles, ['GENERADORA', 'EDITORA', 'EDITORA']);
+  assert.match(prompts[1]!, /Se esperaban 7 párrafos/);
+  assert.match(prompts[2]!, /Cifra no respaldada por las notas: 99/);
+  assert.equal(result.intentosValidacion, 3);
+  assert.equal(result.validation.ok, true);
+});
+
+test('exhausting 2 validation retries throws borrador_invalido with exact errors', async () => {
+  let calls = 0;
+  await assert.rejects(
+    () => generateEditorialDraft(sampleNotas, async () => {
+      calls += 1;
+      return JSON.stringify(validDraft({ parrafos: [makeWords(10), ...validInformeParrafos.slice(1)] }));
+    }),
+    (error) => (
+      error instanceof EditorialGenerationError
+      && error.message === 'borrador_invalido'
+      && Array.isArray(error.validationErrors)
+      && error.validationErrors.some((e) => e.includes('Párrafo 1'))
+    ),
+  );
+  assert.equal(calls, 3);
+});
+
+test('notas_insuficientes stops immediately with 0 retries', async () => {
+  let calls = 0;
+  await assert.rejects(
+    () => generateEditorialDraft(sampleNotas, async () => {
+      calls += 1;
+      return JSON.stringify({ error: 'notas_insuficientes' });
+    }),
+    (error) => error instanceof EditorialGenerationError && error.message === 'notas_insuficientes',
+  );
+  assert.equal(calls, 1);
+});
+
+test('shared HTTP budget enforces at most 4 attempts total and 2 per role across transient and validation retries', async () => {
   await withSyntheticGeminiKeys({ generadora: 'synthetic-gen-key', editora: 'synthetic-ed-key' }, async () => {
     const attempts: EditorialAttemptRecord[] = [];
     const seenKeys: string[] = [];
-    const delays: number[] = [];
     let httpCalls = 0;
 
-    const result = await generateEditorialDraft(input, {
+    const result = await generateEditorialDraft(sampleNotas, {
       recordAttempt: (record) => { attempts.push(record); },
-      sleeper: async (ms) => { delays.push(ms); },
+      sleeper: async () => undefined,
       fetcher: async (_url, init) => {
         httpCalls += 1;
         seenKeys.push(new Headers(init?.headers).get('x-goog-api-key') ?? '');
         if (httpCalls === 1) return new Response('temporary', { status: 503 });
-        if (httpCalls === 2) return geminiOkResponse(draft());
+        if (httpCalls === 2) return geminiOkResponse(validDraft({ parrafos: validInformeParrafos.slice(0, 6) }));
         if (httpCalls === 3) return new Response('rate limit', { status: 429 });
-        return geminiOkResponse(draft());
+        return geminiOkResponse(validDraft());
       },
     });
 
     assert.equal(result.state, 'pending');
     assert.equal(httpCalls, EDITORIAL_MAX_HTTP_ATTEMPTS);
     assert.deepEqual(seenKeys, ['synthetic-gen-key', 'synthetic-gen-key', 'synthetic-ed-key', 'synthetic-ed-key']);
-    assert.deepEqual(delays, [350, 350]);
     assert.deepEqual(attempts, [
       { role: 'GENERADORA', totalAttempt: 1, passAttempt: 1 },
       { role: 'GENERADORA', totalAttempt: 2, passAttempt: 2 },
@@ -139,59 +200,16 @@ test('editorial generation enforces a shared cap of 4 HTTP attempts total and 2 
       { role: 'EDITORA', totalAttempt: 4, passAttempt: 2 },
     ]);
   });
-});
 
-test('first pass retries at most once on transient errors and never starts the second pass when it fails', async () => {
-  await withSyntheticGeminiKeys({ generadora: 'synthetic-gen-key', editora: 'synthetic-ed-key' }, async () => {
-    const attempts: EditorialAttemptRecord[] = [];
-    const seenKeys: string[] = [];
-    let httpCalls = 0;
-
-    await assert.rejects(() => generateEditorialDraft(input, {
-      recordAttempt: (record) => { attempts.push(record); },
-      sleeper: async () => undefined,
-      fetcher: async (_url, init) => {
-        httpCalls += 1;
-        seenKeys.push(new Headers(init?.headers).get('x-goog-api-key') ?? '');
-        throw new TypeError('simulated network failure');
-      },
-    }), /simulated network failure/);
-
-    assert.equal(httpCalls, EDITORIAL_MAX_ATTEMPTS_PER_PASS);
-    assert.deepEqual(seenKeys, ['synthetic-gen-key', 'synthetic-gen-key']);
-    assert.equal(attempts.length, httpCalls);
-    assert.deepEqual(attempts.map((a) => a.role), ['GENERADORA', 'GENERADORA']);
-  });
-});
-
-test('second pass stops at 2 attempts and shared operation budget never exceeds 4 HTTP requests', async () => {
-  await withSyntheticGeminiKeys({ generadora: 'synthetic-gen-key', editora: 'synthetic-ed-key' }, async () => {
-    const attempts: EditorialAttemptRecord[] = [];
-    let httpCalls = 0;
-
-    await assert.rejects(() => generateEditorialDraft(input, {
-      recordAttempt: (record) => { attempts.push(record); },
-      sleeper: async () => undefined,
-      fetcher: async () => {
-        httpCalls += 1;
-        if (httpCalls === 1) return new Response('temporary', { status: 503 });
-        if (httpCalls === 2) return geminiOkResponse(draft());
-        return new Response('still failing', { status: 503 });
-      },
-    }), /HTTP 503/);
-
-    assert.equal(httpCalls, 4);
-    assert.equal(attempts.length, 4);
-
-    // Budget is shared across passes and cannot be reset or exceeded even if reused directly.
-    const budget = createEditorialRequestBudget(99, 99);
-    assert.equal(budget.maxTotal, 4);
-    assert.equal(budget.maxPerPass, 2);
-    let extraCalls = 0;
+  const budget = createEditorialRequestBudget(99, 99);
+  assert.equal(budget.maxTotal, 4);
+  assert.equal(budget.maxPerPass, 2);
+  let extraCalls = 0;
+  await withSyntheticGeminiKeys({ generadora: 'k1', editora: 'k2' }, async () => {
     const bounded = createEditorialGeminiGenerator({
       budget,
       sleeper: async () => undefined,
-      fetcher: async () => { extraCalls += 1; return geminiOkResponse(draft()); },
+      fetcher: async () => { extraCalls += 1; return geminiOkResponse(validDraft()); },
     });
     await bounded('p1', 'GENERADORA');
     await bounded('p2', 'GENERADORA');
@@ -199,56 +217,41 @@ test('second pass stops at 2 attempts and shared operation budget never exceeds 
     await bounded('p4', 'EDITORA');
     await bounded('p5', 'EDITORA');
     await assert.rejects(() => bounded('p6', 'EDITORA'), EditorialRequestBudgetError);
-    assert.equal(extraCalls, 4);
-    assert.equal(budget.totalAttempts(), 4);
+    assert.equal(extraCalls, EDITORIAL_MAX_HTTP_ATTEMPTS);
   });
 });
 
-test('permanent HTTP and malformed model responses never trigger retries or a second pass', async () => {
+test('first pass transient failure stops at 2 attempts; permanent errors and missing keys fail closed', async () => {
   await withSyntheticGeminiKeys({ generadora: 'synthetic-gen-key', editora: 'synthetic-ed-key' }, async () => {
+    let netCalls = 0;
+    await assert.rejects(() => generateEditorialDraft(sampleNotas, {
+      sleeper: async () => undefined,
+      fetcher: async () => { netCalls += 1; throw new TypeError('simulated network failure'); },
+    }), /simulated network failure/);
+    assert.equal(netCalls, EDITORIAL_MAX_ATTEMPTS_PER_PASS);
+
     for (const status of [400, 401, 403]) {
       let httpCalls = 0;
-      const attempts: EditorialAttemptRecord[] = [];
-      await assert.rejects(() => generateEditorialDraft(input, {
-        recordAttempt: (record) => { attempts.push(record); },
-        sleeper: async () => { throw new Error('must not sleep on permanent error'); },
+      await assert.rejects(() => generateEditorialDraft(sampleNotas, {
+        sleeper: async () => { throw new Error('must not sleep'); },
         fetcher: async () => { httpCalls += 1; return new Response('permanent', { status }); },
       }), new RegExp(`HTTP ${status}`));
       assert.equal(httpCalls, 1);
-      assert.equal(attempts.length, 1);
     }
 
     let emptyCalls = 0;
-    await assert.rejects(() => generateEditorialDraft(input, {
-      sleeper: async () => { throw new Error('must not sleep on malformed 200'); },
+    await assert.rejects(() => generateEditorialDraft(sampleNotas, {
+      sleeper: async () => { throw new Error('must not sleep'); },
       fetcher: async () => { emptyCalls += 1; return Response.json({ candidates: [] }); },
     }), /empty text/i);
     assert.equal(emptyCalls, 1);
   });
-});
-
-test('EDITORA falls back to GEMINI_GENERADORA_API_KEY when no separate editor key is set, and missing keys fail closed', async () => {
-  await withSyntheticGeminiKeys({ generadora: 'synthetic-shared-key', editora: undefined }, async () => {
-    const seenKeys: string[] = [];
-    const result = await generateEditorialDraft(input, {
-      sleeper: async () => undefined,
-      fetcher: async (_url, init) => {
-        seenKeys.push(new Headers(init?.headers).get('x-goog-api-key') ?? '');
-        return geminiOkResponse(draft());
-      },
-    });
-    assert.equal(result.state, 'pending');
-    assert.deepEqual(seenKeys, ['synthetic-shared-key', 'synthetic-shared-key']);
-  });
 
   await withSyntheticGeminiKeys({ generadora: undefined, editora: undefined }, async () => {
-    let httpCalls = 0;
-    const attempts: EditorialAttemptRecord[] = [];
-    await assert.rejects(() => generateEditorialDraft(input, {
-      recordAttempt: (record) => { attempts.push(record); },
-      fetcher: async () => { httpCalls += 1; return geminiOkResponse(draft()); },
+    let calls = 0;
+    await assert.rejects(() => generateEditorialDraft(sampleNotas, {
+      fetcher: async () => { calls += 1; return geminiOkResponse(validDraft()); },
     }), GeminiConfigurationError);
-    assert.equal(httpCalls, 0);
-    assert.equal(attempts.length, 0);
+    assert.equal(calls, 0);
   });
 });

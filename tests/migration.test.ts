@@ -42,3 +42,19 @@ test('review RPC is atomic, admin-checked, pending-only, and service-role-only',
   assert.match(review, /grant execute on function public\.decide_editorial_item[\s\S]*?to service_role/i);
   assert.doesNotMatch(review, /published|registrar_titular_rss|ingesta_habilitada/i);
 });
+
+test('editorial notes migration enables RLS, enforces constraints, and guards published state', async () => {
+  const notesMigration = await readFile(join(root, '../supabase/migrations/0003_editorial_notes_and_structure.sql'), 'utf8');
+  for (const table of ['notas_editor', 'fuentes_informe', 'citas_informe', 'cifras_informe']) {
+    assert.match(notesMigration, new RegExp(`create table if not exists public\\.${table}`, 'i'), `${table} table missing`);
+    assert.match(notesMigration, new RegExp(`alter table public\\.${table} enable row level security`, 'i'), `${table} RLS missing`);
+  }
+  assert.match(notesMigration, /constraint observaciones_3_a_8/i);
+  assert.match(notesMigration, /constraint cita_max_15_palabras/i);
+  assert.match(notesMigration, /exigir_requisitos_de_publicacion/i);
+  assert.match(notesMigration, /new\.estado\s*=\s*'published'/i);
+  assert.match(notesMigration, /clase\s*=\s*'fuente_primaria'/i);
+  assert.match(notesMigration, /revisada_por is not null/i);
+  assert.match(notesMigration, /aprobado_por/i);
+  assert.match(notesMigration, /aprobado_en/i);
+});

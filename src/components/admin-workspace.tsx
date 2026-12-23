@@ -9,6 +9,15 @@ import {
   requiredVariablesStatus,
   type RuntimeCheckSummary,
 } from '../lib/admin-settings-status';
+import { construirTextoNotas, NotasEditorSchema, type CifraNota, type CitaNota, type FuenteNota } from '../lib/editorial-schemas';
+import {
+  BLOQUE_ETIQUETAS,
+  CHECKLIST_EDITOR,
+  contarPalabras,
+  REGLAS,
+  validarBorrador,
+  type Formato,
+} from '../lib/editorial-validator';
 import { AdminPwa } from './admin-pwa';
 import { EditorialDraftForm } from './editorial-draft-form';
 
@@ -19,31 +28,116 @@ type Item = {
   kind: string;
   status: 'pending' | 'approved' | 'rejected' | 'published';
   slug?: string;
+  formato?: Formato | null;
+  bajada?: string | null;
+  approvedBy?: string | null;
+  approvedAt?: string | null;
   publishedAt?: string | null;
   summary: string;
   sourceLabel: string;
   submittedAt: string;
 };
-type ParsedDraft = { reportText: string; comparisonText: string; sources: Array<{ outlet: string; url: string }> };
+
+type ParsedDraft = {
+  isStructured: boolean;
+  formato: Formato | null;
+  titulo: string;
+  bajada: string;
+  parrafos: string[];
+  reportText: string;
+  comparisonText: string;
+  editor: string;
+  notasEditor: { observaciones: string[]; que_falta: string } | null;
+  fuentes: FuenteNota[];
+  citas: CitaNota[];
+  cifras: CifraNota[];
+  legacySources: Array<{ outlet: string; url: string }>;
+};
+
 type Props = { view: 'dashboard' | 'detail' | 'settings'; itemId?: string };
 
-function parseDraftSummary(summary: string): ParsedDraft | null {
+function classLabel(clase: FuenteNota['clase']): string {
+  switch (clase) {
+    case 'fuente_primaria': return 'Fuente primaria';
+    case 'cobertura_analizada': return 'Cobertura analizada';
+    case 'contexto': return 'Contexto';
+  }
+}
+
+function parseDraftSummary(summary: string, fallbackTitle = '', fallbackFormato?: Formato | null, fallbackBajada?: string | null): ParsedDraft | null {
   if (!summary.trim().startsWith('{')) return null;
   try {
-    const parsed = JSON.parse(summary) as { report_text?: unknown; comparison_text?: unknown; data_sources?: unknown };
-    if (typeof parsed.report_text !== 'string') return null;
-    const sources = Array.isArray(parsed.data_sources)
+    const parsed = JSON.parse(summary) as {
+      formato?: unknown;
+      titulo?: unknown;
+      bajada?: unknown;
+      parrafos?: unknown;
+      report_text?: unknown;
+      comparison_text?: unknown;
+      editor?: unknown;
+      notas_editor?: { observaciones?: unknown; que_falta?: unknown };
+      fuentes?: unknown;
+      citas?: unknown;
+      cifras?: unknown;
+      data_sources?: unknown;
+    };
+    const formato: Formato | null =
+      parsed.formato === 'informe' || parsed.formato === 'nota_breve'
+        ? parsed.formato
+        : (fallbackFormato ?? null);
+    const parrafos = Array.isArray(parsed.parrafos)
+      ? parsed.parrafos.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+      : [];
+    const reportText = typeof parsed.report_text === 'string' && parsed.report_text.trim()
+      ? parsed.report_text
+      : parrafos.join('\n\n');
+    if (!reportText && parrafos.length === 0) return null;
+
+    const fuentes = Array.isArray(parsed.fuentes)
+      ? (parsed.fuentes as FuenteNota[]).filter((f) => Boolean(f) && typeof f.url === 'string' && typeof f.clase === 'string')
+      : [];
+    const legacySources = Array.isArray(parsed.data_sources)
       ? parsed.data_sources
           .filter((s): s is { outlet: string; source_url: string } => Boolean(s) && typeof s === 'object' && typeof (s as { outlet?: unknown }).outlet === 'string' && typeof (s as { source_url?: unknown }).source_url === 'string')
           .map((s) => ({ outlet: s.outlet, url: s.source_url }))
       : [];
-    return { reportText: parsed.report_text, comparisonText: typeof parsed.comparison_text === 'string' ? parsed.comparison_text : '', sources };
-  } catch { return null; }
+    const citas = Array.isArray(parsed.citas)
+      ? (parsed.citas as CitaNota[]).filter((c) => Boolean(c) && typeof c.texto === 'string' && typeof c.url === 'string')
+      : [];
+    const cifras = Array.isArray(parsed.cifras)
+      ? (parsed.cifras as CifraNota[]).filter((c) => Boolean(c) && typeof c.valor === 'string' && typeof c.unidad === 'string')
+      : [];
+    const notasEditor = parsed.notas_editor && Array.isArray(parsed.notas_editor.observaciones) && typeof parsed.notas_editor.que_falta === 'string'
+      ? {
+          observaciones: parsed.notas_editor.observaciones.filter((o): o is string => typeof o === 'string'),
+          que_falta: parsed.notas_editor.que_falta,
+        }
+      : null;
+
+    return {
+      isStructured: parrafos.length > 0 && Boolean(formato),
+      formato,
+      titulo: typeof parsed.titulo === 'string' && parsed.titulo.trim() ? parsed.titulo : fallbackTitle,
+      bajada: typeof parsed.bajada === 'string' ? parsed.bajada : (fallbackBajada ?? ''),
+      parrafos: parrafos.length > 0 ? parrafos : reportText.split(/\n{2,}/).filter(Boolean),
+      reportText,
+      comparisonText: typeof parsed.comparison_text === 'string' ? parsed.comparison_text : '',
+      editor: typeof parsed.editor === 'string' && parsed.editor.trim() ? parsed.editor : 'Redacción El Irónico',
+      notasEditor,
+      fuentes,
+      citas,
+      cifras,
+      legacySources,
+    };
+  } catch {
+    return null;
+  }
 }
 
-function previewExcerpt(summary: string): string {
-  const parsed = parseDraftSummary(summary);
-  const text = (parsed ? parsed.reportText : summary).replace(/\s+/g, ' ').trim();
+function previewExcerpt(item: Item): string {
+  if (item.bajada && item.bajada.trim()) return item.bajada.trim();
+  const parsed = parseDraftSummary(item.summary, item.title, item.formato, item.bajada);
+  const text = (parsed ? (parsed.bajada || parsed.reportText) : item.summary).replace(/\s+/g, ' ').trim();
   return text.length > 220 ? `${text.slice(0, 220).trimEnd()}…` : text;
 }
 
@@ -56,12 +150,17 @@ function statusLabel(status: Item['status']): string {
   }
 }
 
+function formatLabel(formato?: Formato | null): string {
+  return formato === 'nota_breve' ? 'Nota breve' : 'Informe';
+}
+
 export function AdminWorkspace({ view, itemId }: Props) {
   const [items, setItems] = useState<Item[]>([]);
   const [audit, setAudit] = useState<Array<{ itemId: string; decision: string; adminEmail: string; decidedAt: string; note: string | null }>>([]);
   const [selected, setSelected] = useState<Item | null>(null);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
+  const [publishErrors, setPublishErrors] = useState<string[]>([]);
   const [message, setMessage] = useState('Conectando…');
   const [busy, setBusy] = useState(false);
   const [secretsConfigured, setSecretsConfigured] = useState<boolean | null>(null);
@@ -75,12 +174,16 @@ export function AdminWorkspace({ view, itemId }: Props) {
   const [runtimeCheck, setRuntimeCheck] = useState<RuntimeCheckSummary | null>(null);
   const [editing, setEditing] = useState(false);
   const [editTitle, setEditTitle] = useState('');
+  const [editBajada, setEditBajada] = useState('');
+  const [editParrafos, setEditParrafos] = useState<string[]>([]);
   const [editReport, setEditReport] = useState('');
   const [editComparison, setEditComparison] = useState('');
+  const [editStructured, setEditStructured] = useState(false);
   const pending = useMemo(() => items.filter((item) => item.status === 'pending'), [items]);
 
   async function load() {
     setError('');
+    setPublishErrors([]);
     try {
       if (view === 'settings') {
         const res = await fetch('/api/admin/settings', { cache: 'no-store' });
@@ -140,11 +243,19 @@ export function AdminWorkspace({ view, itemId }: Props) {
   }, []);
 
   function startEditing(item: Item) {
-    const parsed = parseDraftSummary(item.summary);
+    const parsed = parseDraftSummary(item.summary, item.title, item.formato, item.bajada);
     setEditTitle(item.title);
-    setEditReport(parsed ? parsed.reportText : item.summary);
-    setEditComparison(parsed ? parsed.comparisonText : '');
+    if (parsed?.isStructured) {
+      setEditStructured(true);
+      setEditBajada(parsed.bajada);
+      setEditParrafos(parsed.parrafos);
+    } else {
+      setEditStructured(false);
+      setEditReport(parsed ? parsed.reportText : item.summary);
+      setEditComparison(parsed ? parsed.comparisonText : '');
+    }
     setError('');
+    setPublishErrors([]);
     setEditing(true);
   }
 
@@ -153,10 +264,13 @@ export function AdminWorkspace({ view, itemId }: Props) {
     if (!selected || busy) return;
     setBusy(true); setError(''); setMessage('Guardando cambios del borrador…');
     try {
+      const payload = editStructured
+        ? { titulo: editTitle, bajada: editBajada, parrafos: editParrafos }
+        : { title: editTitle, reportText: editReport, comparisonText: editComparison };
       const response = await fetch(`/api/admin/items/${encodeURIComponent(selected.id)}`, {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ title: editTitle, reportText: editReport, comparisonText: editComparison }),
+        body: JSON.stringify(payload),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error === 'admin_authentication_required' ? 'Acceso cerrado: no hay una sesión de administrador verificada.' : 'No se pudieron guardar los cambios.');
@@ -182,9 +296,9 @@ export function AdminWorkspace({ view, itemId }: Props) {
 
   async function publishSelected() {
     if (!selected || busy) return;
-    const confirmed = window.confirm('¿Confirmás publicar este informe en el sitio público de Preview? Quedará visible en /informes.');
+    const confirmed = window.confirm('¿Confirmás publicar este informe? Antes se volverá a validar contra las notas, fuentes y reglas editoriales.');
     if (!confirmed) return;
-    setBusy(true); setError(''); setMessage('Publicando informe…');
+    setBusy(true); setError(''); setPublishErrors([]); setMessage('Validando y publicando informe…');
     try {
       const response = await fetch(`/api/admin/items/${encodeURIComponent(selected.id)}/publish`, {
         method: 'POST',
@@ -192,7 +306,13 @@ export function AdminWorkspace({ view, itemId }: Props) {
         body: JSON.stringify({ note }),
       });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error === 'admin_authentication_required' ? 'Acceso cerrado: no hay una sesión de administrador verificada.' : 'No se pudo publicar el informe.');
+      if (!response.ok) {
+        if (response.status === 422 && Array.isArray(result.errores)) {
+          setPublishErrors(result.errores.filter((e: unknown): e is string => typeof e === 'string'));
+          throw new Error('No se publicó: el informe no superó la validación editorial.');
+        }
+        throw new Error(result.error === 'admin_authentication_required' ? 'Acceso cerrado: no hay una sesión de administrador verificada.' : 'No se pudo publicar el informe.');
+      }
       setMessage(`Informe publicado en ${typeof result.publishedUrl === 'string' ? result.publishedUrl : '/informes'}.`);
       setNote(''); setEditing(false); await load();
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Error inesperado'); }
@@ -304,9 +424,15 @@ export function AdminWorkspace({ view, itemId }: Props) {
 
   return <main id="contenido" className="admin-shell">
     <AdminPwa />
-    <div className="admin-top"><div><p className="eyebrow">Área privada · Panel editorial</p><h1>Revisión editorial</h1><p className="lead">Bandeja de control humano: revisá, editá y decidí qué informes se publican.</p></div><nav aria-label="Navegación de administración" className="admin-nav"><Link href="/admin" aria-current={view === 'dashboard' ? 'page' : undefined}>Bandeja</Link><Link href="/admin/settings" aria-current={view === 'settings' ? 'page' : undefined}>Ajustes</Link></nav></div>
+    <div className="admin-top"><div><p className="eyebrow">Área privada · Panel editorial</p><h1>Revisión editorial</h1><p className="lead">Bandeja de control humano: cargá notas verificadas, revisá contra el validador y decidí qué informes se publican.</p></div><nav aria-label="Navegación de administración" className="admin-nav"><Link href="/admin" aria-current={view === 'dashboard' ? 'page' : undefined}>Bandeja</Link><Link href="/admin/settings" aria-current={view === 'settings' ? 'page' : undefined}>Ajustes</Link></nav></div>
     <p className="admin-status" role="status">{message}</p>
     {error && <p className="admin-error" role="alert">{error}</p>}
+    {publishErrors.length > 0 && (
+      <div className="validator-panel error" role="alert">
+        <strong>Errores del validador editorial que bloquearon la publicación:</strong>
+        <ul>{publishErrors.map((err, i) => <li key={i}>{err}</li>)}</ul>
+      </div>
+    )}
     {view === 'dashboard' && <>
       <EditorialDraftForm onCreated={load} />
       <section className="admin-summary" aria-label="Resumen">
@@ -315,28 +441,96 @@ export function AdminWorkspace({ view, itemId }: Props) {
         <article><strong>{items.filter((item) => item.status === 'published').length}</strong><span>Publicados</span></article>
         <article><strong>{items.filter((item) => item.status === 'rejected').length}</strong><span>Rechazados</span></article>
       </section>
-      <h2>Por revisar</h2><div className="admin-list">{pending.length ? pending.map((item) => <Link className="admin-item" href={`/admin/${encodeURIComponent(item.id)}`} key={item.id}><span className="admin-pill">Pendiente</span><h3>{item.title}</h3><p>{previewExcerpt(item.summary)}</p><small>{item.kind} · {item.sourceLabel}</small></Link>) : <p className="panel">No hay borradores pendientes por revisar.</p>}</div>
-      <h2>Revisados y publicados</h2><div className="admin-list">{items.filter((item) => item.status !== 'pending').length ? items.filter((item) => item.status !== 'pending').map((item) => <Link className="admin-item reviewed" href={`/admin/${encodeURIComponent(item.id)}`} key={item.id}><span className={`admin-pill ${item.status}`}>{statusLabel(item.status)}</span><h3>{item.title}</h3><p>{previewExcerpt(item.summary)}</p><small>{item.sourceLabel}{item.status === 'published' && item.slug ? ` · /informes/${item.slug}` : ''}</small></Link>) : <p className="panel">Todavía no hay elementos revisados.</p>}</div>
+      <h2>Por revisar</h2><div className="admin-list">{pending.length ? pending.map((item) => <Link className="admin-item" href={`/admin/${encodeURIComponent(item.id)}`} key={item.id}><div className="admin-pill-row"><span className="admin-pill">Pendiente</span>{item.formato && <span className="admin-pill formato">{formatLabel(item.formato)}</span>}</div><h3>{item.title}</h3><p>{previewExcerpt(item)}</p><small>{item.kind} · {item.sourceLabel}</small></Link>) : <p className="panel">No hay borradores pendientes por revisar.</p>}</div>
+      <h2>Revisados y publicados</h2><div className="admin-list">{items.filter((item) => item.status !== 'pending').length ? items.filter((item) => item.status !== 'pending').map((item) => <Link className="admin-item reviewed" href={`/admin/${encodeURIComponent(item.id)}`} key={item.id}><div className="admin-pill-row"><span className={`admin-pill ${item.status}`}>{statusLabel(item.status)}</span>{item.formato && <span className="admin-pill formato">{formatLabel(item.formato)}</span>}</div><h3>{item.title}</h3><p>{previewExcerpt(item)}</p><small>{item.sourceLabel}{item.status === 'published' && item.slug ? ` · /informes/${item.slug}` : ''}</small></Link>) : <p className="panel">Todavía no hay elementos revisados.</p>}</div>
       <h2>Auditoría de decisiones</h2>{audit.length ? <ol className="panel">{audit.map((entry, index) => <li key={`${entry.itemId}-${entry.decidedAt}-${index}`}>{entry.decision} · {entry.itemId} · {entry.adminEmail} · {entry.decidedAt}{entry.note ? ` · ${entry.note}` : ''}</li>)}</ol> : <p className="panel">Todavía no hay decisiones registradas.</p>}
     </>}
     {view === 'detail' && <section className="panel admin-detail"><Link href="/admin">← Volver a la bandeja</Link>{selected ? (() => {
-      const parsed = parseDraftSummary(selected.summary);
+      const parsed = parseDraftSummary(selected.summary, selected.title, selected.formato, selected.bajada);
       const isInforme = selected.id.startsWith('informe:');
       const canEdit = isInforme && (selected.status === 'pending' || selected.status === 'approved');
       const canPublish = isInforme && (selected.status === 'pending' || selected.status === 'approved');
+      const formatoActivo: Formato = parsed?.formato ?? 'informe';
+      const regla = REGLAS[formatoActivo];
+
+      let liveValidation: ReturnType<typeof validarBorrador> | null = null;
+      if (parsed?.isStructured && parsed.notasEditor && parsed.fuentes.length > 0) {
+        const notasCandidate = NotasEditorSchema.safeParse({
+          formato: formatoActivo,
+          observaciones: parsed.notasEditor.observaciones,
+          que_falta: parsed.notasEditor.que_falta,
+          citas: parsed.citas,
+          cifras: parsed.cifras,
+          fuentes: parsed.fuentes,
+          editor: parsed.editor,
+        });
+        const borradorParrafos = editing && editStructured ? editParrafos : parsed.parrafos;
+        const borradorTitulo = editing && editStructured ? editTitle : selected.title;
+        const borradorBajada = editing && editStructured ? editBajada : parsed.bajada;
+        if (notasCandidate.success) {
+          liveValidation = validarBorrador(
+            { formato: formatoActivo, titulo: borradorTitulo, bajada: borradorBajada, parrafos: borradorParrafos },
+            { citas: notasCandidate.data.citas, textoNotas: construirTextoNotas(notasCandidate.data) },
+            [],
+          );
+        }
+      }
+
       return <>
         <div className="admin-detail-head">
-          <span className={`admin-pill ${selected.status}`}>{statusLabel(selected.status)}</span>
+          <div className="admin-pill-row">
+            <span className={`admin-pill ${selected.status}`}>{statusLabel(selected.status)}</span>
+            {parsed?.formato && <span className="admin-pill formato">{formatLabel(parsed.formato)}</span>}
+          </div>
           {selected.status === 'published' && selected.slug && <div className="admin-actions"><Link className="admin-public-link" href={`/informes/${selected.slug}`}>Ver publicado en /informes →</Link><button type="button" className="secondary" disabled={busy} onClick={() => void unpublishSelected()}>Retirar publicación</button></div>}
         </div>
         {editing ? (
           <form onSubmit={(event) => void saveEdit(event)} className="admin-edit-form">
-            <label htmlFor="edit-title">Título del informe</label>
-            <input id="edit-title" required maxLength={240} value={editTitle} onChange={(event) => setEditTitle(event.target.value)} />
-            <label htmlFor="edit-report">Cuerpo del análisis</label>
-            <textarea id="edit-report" required rows={12} value={editReport} onChange={(event) => setEditReport(event.target.value)} />
-            <label htmlFor="edit-comparison">Comparación con señales de encuadre</label>
-            <textarea id="edit-comparison" rows={5} value={editComparison} onChange={(event) => setEditComparison(event.target.value)} />
+            <label htmlFor="edit-title">Título ({editTitle.length}/{editStructured ? 90 : 240} caracteres)</label>
+            <input id="edit-title" required maxLength={editStructured ? 90 : 240} value={editTitle} onChange={(event) => setEditTitle(event.target.value)} />
+            {editStructured ? (
+              <>
+                <label htmlFor="edit-bajada">Bajada ({contarPalabras(editBajada)}/35 palabras)</label>
+                <textarea id="edit-bajada" required rows={2} maxLength={600} value={editBajada} onChange={(event) => setEditBajada(event.target.value)} />
+                {editParrafos.map((parrafo, idx) => {
+                  const key = regla.bloques[idx] ?? `bloque_${idx + 1}`;
+                  const label = BLOQUE_ETIQUETAS[key] ?? `Párrafo ${idx + 1}`;
+                  const range = regla.porParrafo[idx];
+                  const wc = contarPalabras(parrafo);
+                  const outOfRange = range && (wc < range.min || wc > range.max);
+                  return (
+                    <div className="paragraph-editor-block" key={idx}>
+                      <div className="editor-subcard-head">
+                        <label htmlFor={`edit-p-${idx}`}>{idx + 1}. {label}</label>
+                        <span className={`word-badge ${outOfRange ? 'over' : 'ok'}`}>
+                          {wc} pal.{range ? ` (rango ${range.min}–${range.max})` : ''}
+                        </span>
+                      </div>
+                      <textarea
+                        id={`edit-p-${idx}`}
+                        required
+                        rows={4}
+                        value={parrafo}
+                        onChange={(event) => setEditParrafos((prev) => prev.map((p, i) => (i === idx ? event.target.value : p)))}
+                      />
+                    </div>
+                  );
+                })}
+              </>
+            ) : (
+              <>
+                <label htmlFor="edit-report">Cuerpo del análisis</label>
+                <textarea id="edit-report" required rows={12} value={editReport} onChange={(event) => setEditReport(event.target.value)} />
+                <label htmlFor="edit-comparison">Comparación con señales de encuadre</label>
+                <textarea id="edit-comparison" rows={5} value={editComparison} onChange={(event) => setEditComparison(event.target.value)} />
+              </>
+            )}
+            {liveValidation && (
+              <div className={`validator-panel ${liveValidation.ok ? 'ok' : 'error'}`}>
+                <strong>Validador en vivo: {liveValidation.ok ? 'OK' : 'Con errores'} · {liveValidation.metricas.totalPalabras} pal. (límite {regla.total.min}–{regla.total.max})</strong>
+                {liveValidation.errores.length > 0 && <ul>{liveValidation.errores.map((e, i) => <li key={i}>{e}</li>)}</ul>}
+              </div>
+            )}
             <div className="admin-actions">
               <button type="submit" disabled={busy}>{busy ? 'Guardando…' : 'Guardar cambios'}</button>
               <button type="button" className="secondary" disabled={busy} onClick={() => setEditing(false)}>Cancelar</button>
@@ -345,12 +539,111 @@ export function AdminWorkspace({ view, itemId }: Props) {
         ) : (
           <>
             <h2>{selected.title}</h2>
-            {parsed ? <div className="admin-draft-body">{parsed.reportText.split(/\n+/).filter(Boolean).map((paragraph, index) => <p key={index}>{paragraph}</p>)}{parsed.comparisonText && <aside className="admin-draft-compare"><strong>Comparación con señales de encuadre</strong><p>{parsed.comparisonText}</p></aside>}{parsed.sources.length > 0 && <div className="admin-draft-sources"><strong>Fuentes primarias verificadas</strong><ul>{parsed.sources.map((source, index) => <li key={index}><a href={source.url} target="_blank" rel="noreferrer noopener">{source.outlet} — {source.url}</a></li>)}</ul></div>}</div> : <p>{selected.summary}</p>}
-            {canEdit && <div className="admin-actions"><button type="button" className="secondary" disabled={busy} onClick={() => startEditing(selected)}>Editar título o texto</button></div>}
+            {parsed?.bajada && <p className="admin-draft-bajada">{parsed.bajada}</p>}
+            {liveValidation && (
+              <div className={`validator-panel ${liveValidation.ok ? 'ok' : 'error'}`}>
+                <strong>
+                  Validador editorial: {liveValidation.ok ? 'Aprobado sin errores' : `${liveValidation.errores.length} error(es)`} · {liveValidation.metricas.totalPalabras} palabras (rango {regla.total.min}–{regla.total.max})
+                </strong>
+                {liveValidation.errores.length > 0 && <ul>{liveValidation.errores.map((e, i) => <li key={i}>{e}</li>)}</ul>}
+                {liveValidation.advertencias.length > 0 && <ul>{liveValidation.advertencias.map((w, i) => <li key={i}>Aviso: {w}</li>)}</ul>}
+              </div>
+            )}
+            {parsed ? (
+              <div className="admin-draft-body">
+                {parsed.isStructured ? (
+                  parsed.parrafos.map((paragraph, index) => {
+                    const key = regla.bloques[index] ?? `bloque_${index + 1}`;
+                    const label = BLOQUE_ETIQUETAS[key] ?? `Párrafo ${index + 1}`;
+                    const range = regla.porParrafo[index];
+                    const wc = contarPalabras(paragraph);
+                    const outOfRange = range && (wc < range.min || wc > range.max);
+                    return (
+                      <div className="admin-structured-paragraph" key={index}>
+                        <div className="editor-subcard-head">
+                          <span className="template-label">{index + 1}. {label}</span>
+                          <span className={`word-badge ${outOfRange ? 'over' : 'ok'}`}>
+                            {wc} pal.{range ? ` · ${range.min}–${range.max}` : ''}
+                          </span>
+                        </div>
+                        <p>{paragraph}</p>
+                      </div>
+                    );
+                  })
+                ) : (
+                  parsed.reportText.split(/\n+/).filter(Boolean).map((paragraph, index) => <p key={index}>{paragraph}</p>)
+                )}
+
+                {parsed.comparisonText && (
+                  <aside className="admin-draft-compare">
+                    <strong>Comparación con señales de encuadre</strong>
+                    <p>{parsed.comparisonText}</p>
+                  </aside>
+                )}
+
+                {parsed.fuentes.length > 0 ? (
+                  <div className="admin-draft-sources">
+                    <strong>Ficha de fuentes ({parsed.fuentes.length})</strong>
+                    <ul className="sources-list">
+                      {parsed.fuentes.map((source, index) => (
+                        <li key={index}>
+                          <div className="source-row-top">
+                            <span className={`source-class-badge ${source.clase}`}>{classLabel(source.clase)}</span>
+                            <strong>{source.organismo_o_medio}</strong>
+                            <span className="source-meta">doc. {source.fecha_documento} · {source.revisada_por ? `revisada por ${source.revisada_por}` : 'sin revisar'}</span>
+                          </div>
+                          <a href={source.url} target="_blank" rel="noreferrer noopener">{source.titulo_corto}</a>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : parsed.legacySources.length > 0 && (
+                  <div className="admin-draft-sources">
+                    <strong>Fuentes primarias verificadas</strong>
+                    <ul>{parsed.legacySources.map((source, index) => <li key={index}><a href={source.url} target="_blank" rel="noreferrer noopener">{source.outlet} — {source.url}</a></li>)}</ul>
+                  </div>
+                )}
+
+                {parsed.citas.length > 0 && (
+                  <div className="admin-draft-sources">
+                    <strong>Citas cargadas ({parsed.citas.length})</strong>
+                    <ul>
+                      {parsed.citas.map((c, idx) => (
+                        <li key={idx}>&laquo;{c.texto}&raquo; ({contarPalabras(c.texto)} pal.) — <a href={c.url} target="_blank" rel="noreferrer noopener">{c.url}</a></li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {parsed.cifras.length > 0 && (
+                  <div className="admin-draft-sources">
+                    <strong>Cifras cargadas ({parsed.cifras.length})</strong>
+                    <ul>
+                      {parsed.cifras.map((cf, idx) => (
+                        <li key={idx}><strong>{cf.valor} {cf.unidad}</strong> · {cf.periodo}{cf.base_comparativa ? ` (${cf.base_comparativa})` : ''} — <a href={cf.url} target="_blank" rel="noreferrer noopener">fuente</a></li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {parsed.notasEditor && (
+                  <details>
+                    <summary>Ver notas del editor ({parsed.notasEditor.observaciones.length} observaciones)</summary>
+                    <ul>{parsed.notasEditor.observaciones.map((o, idx) => <li key={idx}>{o}</li>)}</ul>
+                    <p><strong>Qué falta:</strong> {parsed.notasEditor.que_falta}</p>
+                  </details>
+                )}
+              </div>
+            ) : <p>{selected.summary}</p>}
+            {canEdit && <div className="admin-actions"><button type="button" className="secondary" disabled={busy} onClick={() => startEditing(selected)}>Editar título, bajada o párrafos</button></div>}
           </>
         )}
-        <p><strong>Referencia:</strong> {selected.sourceLabel} · <strong>Estado:</strong> {statusLabel(selected.status)}</p>
+        <p><strong>Referencia:</strong> {selected.sourceLabel} · <strong>Estado:</strong> {statusLabel(selected.status)}{selected.approvedBy ? ` · Aprobado por ${selected.approvedBy}` : ''}</p>
         {(selected.status === 'pending' || canPublish) && <>
+          <div className="editor-checklist">
+            <strong>Checklist antes de aprobar</strong>
+            <ol>{CHECKLIST_EDITOR.map((item, idx) => <li key={idx}>{item}</li>)}</ol>
+          </div>
           <label htmlFor="decision-note">Nota de auditoría (opcional)</label>
           <textarea id="decision-note" value={note} maxLength={4000} onChange={(event) => setNote(event.target.value)} />
           <div className="admin-actions">
@@ -378,7 +671,7 @@ export function AdminWorkspace({ view, itemId }: Props) {
         : searchConsoleConfigured
           ? 'Cuenta de servicio configurada'
           : 'Pendiente de configuración';
-      return <section className="panel admin-settings"><h2>Estado de integraciones</h2><p>Comprobación en vivo de solo lectura sobre la configuración de Preview; los secretos no se muestran ni editan aquí.</p><dl><dt>Autenticación</dt><dd>Sesión verificada; requiere coincidencia exacta con el correo administrador configurado.</dd><dt>Identidad administradora</dt><dd>Se comprueba en servidor contra la identidad verificada y el correo administrador configurado.</dd><dt>Persistencia / auditoría</dt><dd>{persistenceSummary.status}</dd><dt>Publicación</dt><dd>Manual en 1 clic por informe desde el panel admin autenticado; sin publicación automática.</dd><dt>Newsletter (Brevo)</dt><dd>{newsletterStatus}</dd><dt>Donaciones (Google)</dt><dd>{donationsStatus}</dd><dt>Google Search Console</dt><dd>{searchConsoleStatus}</dd><dt>RSS / IA automática / push</dt><dd>Desactivados.</dd><dt>Variables requeridas</dt><dd>{secretsConfigured === null ? 'Comprobación pendiente' : requiredVariablesStatus(secretsConfigured)}</dd></dl><p>{persistenceSummary.note}</p><p>{secretsConfigured === null ? REQUIRED_VARIABLES_STATUS_NOTE : requiredVariablesNote(secretsConfigured, persistenceState, runtimeCheck)}</p><div className="admin-actions"><button type="button" className="secondary" disabled={busy} onClick={() => void load()}>Volver a comprobar en vivo</button><button type="button" className="secondary" disabled={busy || newsletterConfigured !== true} onClick={() => void triggerNewsletter('test')}>Enviar correo de prueba</button><button type="button" disabled={busy || newsletterConfigured !== true} onClick={() => void triggerNewsletter('send')}>Enviar boletín ahora</button><button type="button" className="secondary" disabled={busy || searchConsoleConfigured !== true} onClick={() => void runSearchConsole('submit_sitemap')}>Enviar sitemap a Google</button><button type="button" className="secondary" disabled={busy || searchConsoleConfigured !== true} onClick={() => void runSearchConsole('list')}>Ver sitemaps en Google</button></div>{gscSitemaps.length > 0 && <div className="admin-draft-sources" style={{ marginTop: 18 }}><strong>Sitemaps registrados en Google Search Console</strong><ul>{gscSitemaps.map((entry) => <li key={entry.path}>{entry.path}{entry.lastSubmitted ? ` · enviado: ${entry.lastSubmitted}` : ''} · errores: {entry.errors}{gscCanonicalSitemap && entry.path !== gscCanonicalSitemap && <> · <button type="button" className="link-reset" disabled={busy} onClick={() => void runSearchConsole('delete_sitemap', entry.path)}>Quitar</button></>}</li>)}</ul></div>}</section>;
+      return <section className="panel admin-settings"><h2>Estado de integraciones</h2><p>Comprobación en vivo de solo lectura sobre la configuración de Preview; los secretos no se muestran ni editan aquí.</p><dl><dt>Autenticación</dt><dd>Sesión verificada; requiere coincidencia exacta con el correo administrador configurado.</dd><dt>Identidad administradora</dt><dd>Se comprueba en servidor contra la identidad verificada y el correo administrador configurado.</dd><dt>Persistencia / auditoría</dt><dd>{persistenceSummary.status}</dd><dt>Publicación</dt><dd>Manual en 1 clic por informe tras superar el validador editorial; sin publicación automática.</dd><dt>Newsletter (Brevo)</dt><dd>{newsletterStatus}</dd><dt>Donaciones (Google)</dt><dd>{donationsStatus}</dd><dt>Google Search Console</dt><dd>{searchConsoleStatus}</dd><dt>RSS / IA automática / push</dt><dd>Desactivados.</dd><dt>Variables requeridas</dt><dd>{secretsConfigured === null ? 'Comprobación pendiente' : requiredVariablesStatus(secretsConfigured)}</dd></dl><p>{persistenceSummary.note}</p><p>{secretsConfigured === null ? REQUIRED_VARIABLES_STATUS_NOTE : requiredVariablesNote(secretsConfigured, persistenceState, runtimeCheck)}</p><div className="admin-actions"><button type="button" className="secondary" disabled={busy} onClick={() => void load()}>Volver a comprobar en vivo</button><button type="button" className="secondary" disabled={busy || newsletterConfigured !== true} onClick={() => void triggerNewsletter('test')}>Enviar correo de prueba</button><button type="button" disabled={busy || newsletterConfigured !== true} onClick={() => void triggerNewsletter('send')}>Enviar boletín ahora</button><button type="button" className="secondary" disabled={busy || searchConsoleConfigured !== true} onClick={() => void runSearchConsole('submit_sitemap')}>Enviar sitemap a Google</button><button type="button" className="secondary" disabled={busy || searchConsoleConfigured !== true} onClick={() => void runSearchConsole('list')}>Ver sitemaps en Google</button></div>{gscSitemaps.length > 0 && <div className="admin-draft-sources" style={{ marginTop: 18 }}><strong>Sitemaps registrados en Google Search Console</strong><ul>{gscSitemaps.map((entry) => <li key={entry.path}>{entry.path}{entry.lastSubmitted ? ` · enviado: ${entry.lastSubmitted}` : ''} · errores: {entry.errors}{gscCanonicalSitemap && entry.path !== gscCanonicalSitemap && <> · <button type="button" className="link-reset" disabled={busy} onClick={() => void runSearchConsole('delete_sitemap', entry.path)}>Quitar</button></>}</li>)}</ul></div>}</section>;
     })()}
     <p className="admin-footnote">El contenido de demostración es sintético. El service worker no almacena páginas privadas ni respuestas de API.</p>
   </main>;

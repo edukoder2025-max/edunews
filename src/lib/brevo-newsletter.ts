@@ -281,10 +281,11 @@ export function buildDigestEmail(
     const url = `${baseUrl}/informes/${encodeURIComponent(report.slug)}`;
     const date = formatReportDate(report.publishedAt);
     const sourceCount = report.sources.length;
-    const sourceLabel = sourceCount === 1 ? '1 fuente primaria' : `${sourceCount} fuentes primarias`;
-    const excerpt = escapeHtml(reportExcerpt(report.reportText, 240));
+    const sourceLabel = sourceCount === 1 ? '1 fuente' : `${sourceCount} fuentes`;
+    const formatLabel = report.formato === 'nota_breve' ? 'Nota breve' : 'Informe';
+    const excerpt = escapeHtml(report.bajada || reportExcerpt(report.reportText, 240));
     const title = escapeHtml(report.title);
-    const meta = escapeHtml([date, sourceLabel].filter(Boolean).join(' · '));
+    const meta = escapeHtml([formatLabel, date, sourceLabel].filter(Boolean).join(' · '));
     return `
       <tr>
         <td style="padding: 18px 0; border-bottom: 1px solid #dbd5c8;">
