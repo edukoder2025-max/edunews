@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   EditorialGenerationError,
+  EditorialRequestBudgetError,
   generateEditorialDraft,
   validateNotasEditorInput,
   type EditorialAttemptRecorder,
@@ -13,7 +14,7 @@ import {
   type NotasEditor,
 } from './editorial-schemas';
 import type { Formato } from './editorial-validator';
-import type { GeminiTextGenerator } from './gemini';
+import { GeminiConfigurationError, GeminiResponseError, type GeminiTextGenerator } from './gemini';
 
 const MAX_BODY_BYTES = 256_000;
 
@@ -43,6 +44,95 @@ function json(status: number, body: unknown): Response {
     status,
     headers: { 'Cache-Control': 'no-store, max-age=0', 'X-Content-Type-Options': 'nosniff' },
   });
+}
+
+function mapUnavailableError(error: unknown): { status: number; body: Record<string, string> } {
+  if (error instanceof GeminiConfigurationError) {
+    return {
+      status: 503,
+      body: {
+        error: 'editorial_draft_generation_unavailable',
+        detail: 'Falta configuración activa del proveedor para generar borradores en este entorno.',
+      },
+    };
+  }
+  if (error instanceof EditorialRequestBudgetError) {
+    return {
+      status: 429,
+      body: {
+        error: 'editorial_request_budget_exceeded',
+        detail: 'Se alcanzó el límite de 4 solicitudes HTTP para este borrador sin poder completarlo.',
+      },
+    };
+  }
+  const message = error instanceof Error ? error.message : '';
+  const name = error instanceof Error ? error.name : '';
+  const httpMatch = /Gemini returned HTTP (\d{3})/.exec(message);
+  if (httpMatch) {
+    const upstreamStatus = Number(httpMatch[1]);
+    if (upstreamStatus === 429) {
+      return {
+        status: 429,
+        body: {
+          error: 'gemini_rate_limited',
+          detail: 'Gemini alcanzó su límite temporal de peticiones o cuota (HTTP 429). Esperá 30–60 s y reintentá.',
+        },
+      };
+    }
+    if (upstreamStatus === 408 || upstreamStatus >= 500) {
+      return {
+        status: 503,
+        body: {
+          error: 'gemini_temporarily_unavailable',
+          detail: `El servicio de Gemini devolvió HTTP ${upstreamStatus} (saturación temporal). Reintentá en unos segundos.`,
+        },
+      };
+    }
+    return {
+      status: 502,
+      body: {
+        error: 'gemini_upstream_rejected',
+        detail: `Gemini rechazó la solicitud con HTTP ${upstreamStatus}.`,
+      },
+    };
+  }
+  if (name === 'TimeoutError' || name === 'AbortError' || /timeout|aborted/i.test(message)) {
+    return {
+      status: 504,
+      body: {
+        error: 'gemini_timeout',
+        detail: 'Gemini excedió el límite de 20 s para responder. Reintentá o reducí observaciones.',
+      },
+    };
+  }
+  if (error instanceof GeminiResponseError) {
+    return {
+      status: 502,
+      body: {
+        error: 'gemini_invalid_response',
+        detail: message.replace(/[^a-zA-Z0-9 _.:-]/g, '').slice(0, 120) || 'Respuesta vacía o inválida del modelo.',
+      },
+    };
+  }
+  if (message === 'editorial_draft_persistence_failed' || message === 'editorial_usage_record_failed') {
+    return {
+      status: 503,
+      body: {
+        error: 'editorial_persistence_failed',
+        detail: 'No se pudo completar el guardado o registro de uso en Supabase.',
+      },
+    };
+  }
+  const safeCode = error instanceof Error
+    ? `${name}:${message.replace(/[^a-zA-Z0-9 _.:-]/g, '').slice(0, 80)}`
+    : 'unknown_error';
+  return {
+    status: 503,
+    body: {
+      error: 'editorial_draft_generation_unavailable',
+      detail: safeCode,
+    },
+  };
 }
 
 async function readJson(request: Request): Promise<unknown> {
@@ -230,6 +320,7 @@ export async function handleEditorialDraftGeneration(
       ? `${error.name}:${error.message.replace(/[^a-zA-Z0-9 _.:-]/g, '').slice(0, 80)}`
       : 'unknown_error';
     console.error('[editorial-generate] unavailable:', safeCode);
-    return json(503, { error: 'editorial_draft_generation_unavailable' });
+    const mapped = mapUnavailableError(error);
+    return json(mapped.status, mapped.body);
   }
 }

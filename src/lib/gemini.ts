@@ -6,6 +6,7 @@ export interface GeminiCallOptions {
   maxAttempts?: number;
   onBeforeAttempt?: (role: GeminiRole) => Promise<void> | void;
   retryMalformedResponse?: boolean;
+  baseDelayMs?: number;
 }
 
 const MODEL = 'gemini-2.5-flash';
@@ -50,8 +51,11 @@ export async function callGemini(
   const key = apiKey(role);
   const maxAttempts = options?.maxAttempts ?? MAX_ATTEMPTS;
   const retryMalformedResponse = options?.retryMalformedResponse ?? true;
+  const baseDelayMs = options?.baseDelayMs ?? BASE_DELAY_MS;
   let lastError: Error = new GeminiResponseError('Gemini request failed');
+  let retryAfterMs = 0;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    retryAfterMs = 0;
     await options?.onBeforeAttempt?.(role);
     try {
       const response = await fetcher(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
@@ -73,6 +77,10 @@ export async function callGemini(
         if (!text) throw new GeminiResponseError('Gemini returned empty text');
         return text;
       }
+      const retryAfterSec = Number(response.headers.get('retry-after') ?? '');
+      if (Number.isFinite(retryAfterSec) && retryAfterSec > 0) {
+        retryAfterMs = Math.min(Math.round(retryAfterSec * 1000), MAX_DELAY_MS);
+      }
       lastError = new GeminiResponseError(`Gemini returned HTTP ${response.status}`);
       if (!retryable(response.status)) break;
     } catch (error) {
@@ -81,7 +89,10 @@ export async function callGemini(
       if (!retryMalformedResponse && error instanceof GeminiResponseError) throw error;
       if (attempt === maxAttempts - 1) break;
     }
-    if (attempt < maxAttempts - 1) await sleeper(Math.min(BASE_DELAY_MS * (2 ** attempt), MAX_DELAY_MS));
+    if (attempt < maxAttempts - 1) {
+      const expDelay = Math.min(baseDelayMs * (2 ** attempt), MAX_DELAY_MS);
+      await sleeper(Math.max(expDelay, retryAfterMs));
+    }
   }
   throw lastError;
 }

@@ -229,3 +229,59 @@ test('disabled generation or missing Gemini keys never call provider, record att
     else process.env.GEMINI_API_KEY = prevShared;
   }
 });
+
+test('Gemini HTTP 429, 503, and persistence errors return actionable non-secret error codes without saving', async () => {
+  const prevGen = process.env.GEMINI_GENERADORA_API_KEY;
+  const prevEd = process.env.GEMINI_EDITORA_API_KEY;
+  process.env.GEMINI_GENERADORA_API_KEY = 'synthetic-gen-key';
+  process.env.GEMINI_EDITORA_API_KEY = 'synthetic-ed-key';
+  try {
+    const rateLimited = await handleEditorialDraftGeneration(
+      request(),
+      'admin@example.test',
+      { VERCEL_ENV: 'production', EDITORIAL_GENERATION_ENABLED: 'true' },
+      {
+        sleeper: async () => undefined,
+        fetcher: async () => new Response('quota exceeded', { status: 429, headers: { 'retry-after': '2' } }),
+        persist: async () => ({ id: 'never' }),
+      },
+    );
+    assert.equal(rateLimited.status, 429);
+    const body429 = await rateLimited.json() as { error: string; detail: string };
+    assert.equal(body429.error, 'gemini_rate_limited');
+    assert.match(body429.detail, /429/);
+
+    const overloaded = await handleEditorialDraftGeneration(
+      request(),
+      'admin@example.test',
+      { VERCEL_ENV: 'production', EDITORIAL_GENERATION_ENABLED: 'true' },
+      {
+        sleeper: async () => undefined,
+        fetcher: async () => new Response('overloaded', { status: 503 }),
+        persist: async () => ({ id: 'never' }),
+      },
+    );
+    assert.equal(overloaded.status, 503);
+    const body503 = await overloaded.json() as { error: string; detail: string };
+    assert.equal(body503.error, 'gemini_temporarily_unavailable');
+    assert.match(body503.detail, /503/);
+
+    const dbFail = await handleEditorialDraftGeneration(
+      request(),
+      'admin@example.test',
+      { VERCEL_ENV: 'production', EDITORIAL_GENERATION_ENABLED: 'true' },
+      {
+        generate: deps().dependencies.generate,
+        persist: async () => { throw new Error('editorial_draft_persistence_failed'); },
+      },
+    );
+    assert.equal(dbFail.status, 503);
+    const bodyDb = await dbFail.json() as { error: string; detail: string };
+    assert.equal(bodyDb.error, 'editorial_persistence_failed');
+  } finally {
+    if (prevGen === undefined) delete process.env.GEMINI_GENERADORA_API_KEY;
+    else process.env.GEMINI_GENERADORA_API_KEY = prevGen;
+    if (prevEd === undefined) delete process.env.GEMINI_EDITORA_API_KEY;
+    else process.env.GEMINI_EDITORA_API_KEY = prevEd;
+  }
+});

@@ -60,15 +60,23 @@ function emptyFuente(clase: ClaseFuenteType = 'cobertura_analizada'): FuenteRow 
   };
 }
 
-function errorMessage(code: string): string {
+function errorMessage(code: string, detail?: string): string {
+  const suffix = detail?.trim() ? ` Detalle: ${detail.trim()}` : '';
   switch (code) {
     case 'admin_authentication_required': return 'La sesión de administrador no está verificada. Volvé a iniciar sesión.';
     case 'preview_generation_disabled': return 'La generación no está habilitada en este entorno.';
     case 'invalid_editor_notes': return 'Las notas del editor o la clasificación están incompletas.';
     case 'notas_insuficientes': return 'El modelo consideró que las notas no alcanzan para cubrir todos los bloques obligatorios. Podés ampliar las observaciones o probar el formato Nota breve (4 párrafos).';
     case 'borrador_invalido': return 'El borrador generado no superó el validador editorial tras los reintentos y no se guardó.';
-    case 'editorial_draft_generation_unavailable': return 'La generación o el guardado no están disponibles. No se confirmó ningún borrador.';
-    default: return `No se pudo generar el borrador (${code || 'error'}). No se confirmó que se haya guardado.`;
+    case 'gemini_rate_limited': return `Gemini alcanzó su límite temporal de peticiones o cuota (HTTP 429). Esperá ~1 minuto antes de volver a intentar.${suffix}`;
+    case 'gemini_temporarily_unavailable': return `Gemini respondió con saturación o error temporal del servidor.${suffix}`;
+    case 'gemini_timeout': return `Gemini tardó más de 20 segundos en responder.${suffix}`;
+    case 'gemini_upstream_rejected': return `Gemini rechazó la petición al generar.${suffix}`;
+    case 'gemini_invalid_response': return `Gemini devolvió una respuesta vacía o no JSON al generar.${suffix}`;
+    case 'editorial_persistence_failed': return `Falló el guardado o el registro en Supabase; no se confirmó el borrador.${suffix}`;
+    case 'editorial_request_budget_exceeded': return 'Se alcanzó el límite de 4 solicitudes HTTP para este borrador y se detuvo de forma segura.';
+    case 'editorial_draft_generation_unavailable': return `La generación o el guardado no están disponibles. No se confirmó ningún borrador.${suffix}`;
+    default: return `No se pudo generar el borrador (${code || 'error'}). No se confirmó que se haya guardado.${suffix}`;
   }
 }
 
@@ -403,7 +411,10 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) {
-        const msg = errorMessage(typeof result.error === 'string' ? result.error : 'error');
+        const msg = errorMessage(
+          typeof result.error === 'string' ? result.error : 'error',
+          typeof result.detail === 'string' ? result.detail : undefined,
+        );
         const rawDetails = Array.isArray(result.errores)
           ? result.errores.filter((e: unknown): e is string => typeof e === 'string')
           : Array.isArray(result.detalles)
