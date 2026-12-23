@@ -61,7 +61,14 @@ export async function POST(request: Request): Promise<Response> {
         subject: `[PRUEBA] ${email.subject}`,
         htmlContent: email.htmlContent,
       });
-      if (!res.ok) return json({ ok: false, error: res.error ?? 'test_email_failed' }, 502);
+      if (!res.ok) {
+        return json({
+          ok: false,
+          error: res.error ?? 'test_email_failed',
+          ...(res.status ? { status: res.status } : {}),
+          ...(res.detail ? { detail: res.detail } : {}),
+        }, 502);
+      }
       return json({ ok: true, action: 'test', sentCount: sample.length });
     }
 
@@ -73,7 +80,14 @@ export async function POST(request: Request): Promise<Response> {
 
     const email = buildDigestEmail(unsent, { baseUrl: process.env.NEXT_PUBLIC_SITE_URL });
     const res = await sendBrevoCampaign(email);
-    if (!res.ok) return json({ ok: false, error: res.error ?? 'campaign_send_failed' }, 502);
+    if (!res.ok) {
+      return json({
+        ok: false,
+        error: res.error ?? 'campaign_send_failed',
+        ...(res.status ? { status: res.status } : {}),
+        ...(res.detail ? { detail: res.detail } : {}),
+      }, 502);
+    }
 
     await store.saveState({
       lastSentAt: new Date().toISOString(),
@@ -87,7 +101,11 @@ export async function POST(request: Request): Promise<Response> {
       sentCount: unsent.length,
       campaignId: res.campaignId ?? null,
     });
-  } catch {
-    return json({ ok: false, error: 'newsletter_action_failed' }, 503);
+  } catch (error) {
+    const detail = error instanceof Error
+      ? `${error.name}: ${error.message}`.replace(/[\r\n\t]+/g, ' ').slice(0, 140)
+      : 'Error inesperado al ejecutar el envío.';
+    console.error('[admin-newsletter]', detail);
+    return json({ ok: false, error: 'newsletter_action_failed', detail }, 503);
   }
 }

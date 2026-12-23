@@ -233,7 +233,8 @@ export function AdminWorkspace({ view, itemId }: Props) {
       if (!response.ok) {
         if (response.status === 401) throw new Error('Acceso cerrado: no hay una sesión de administrador verificada.');
         if (result.error === 'newsletter_not_configured') throw new Error('El proveedor de correo del newsletter no está configurado en este entorno.');
-        throw new Error('No se pudo completar el envío del newsletter.');
+        const detail = typeof result.detail === 'string' && result.detail.trim() ? `: ${result.detail.trim()}` : '.';
+        throw new Error(`No se pudo completar el envío del newsletter${detail}`);
       }
       if (result.skipped) {
         setMessage(result.reason === 'no_published_reports'
@@ -278,7 +279,11 @@ export function AdminWorkspace({ view, itemId }: Props) {
       if (!response.ok || !result.ok) {
         if (response.status === 401) throw new Error('Acceso cerrado: no hay una sesión de administrador verificada.');
         if (result.error === 'search_console_not_configured') throw new Error('Google Search Console no está configurado en este entorno.');
-        throw new Error('La operación en Google Search Console no pudo completarse.');
+        const detail = typeof result.detail === 'string' && result.detail.trim() ? result.detail.trim() : 'la operación no pudo completarse';
+        const sites = Array.isArray(result.availableSites) && result.availableSites.length > 0
+          ? ` Propiedades visibles: ${result.availableSites.join(', ')}.`
+          : '';
+        throw new Error(`Error en Google Search Console: ${detail}.${sites}`);
       }
       if (action === 'list') {
         setGscSitemaps(Array.isArray(result.sitemaps) ? result.sitemaps : []);

@@ -166,3 +166,54 @@ test('admin GSC endpoint stays closed without session and handles submit/delete/
   const inspectData = await inspectRes.json() as { inspection: { verdict: string } };
   assert.equal(inspectData.inspection.verdict, 'PASS');
 });
+
+test('admin GSC auto-resolves sc-domain property on 403 and returns safe detail without leaking secrets', async () => {
+  const attempts: string[] = [];
+  const fallbackFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    attempts.push(`${method} ${url}`);
+    if (method === 'PUT' && url.includes(`/sites/${encodeURIComponent('https://elironico.com/')}/`)) {
+      return Response.json({ error: { message: 'User does not have sufficient permission for site' } }, { status: 403 });
+    }
+    if (method === 'GET' && url.endsWith('/webmasters/v3/sites')) {
+      return Response.json({ siteEntry: [{ siteUrl: 'sc-domain:elironico.com', permissionLevel: 'siteOwner' }] });
+    }
+    if (method === 'PUT' && url.includes(`/sites/${encodeURIComponent('sc-domain:elironico.com')}/`)) {
+      return new Response(null, { status: 204 });
+    }
+    return Response.json({ error: { message: 'Unexpected error' } }, { status: 500 });
+  };
+
+  const resolvedRes = await handleAdminGscPost(
+    new Request('https://elironico.com/api/admin/seo/search-console', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'submit_sitemap' }),
+    }),
+    {
+      env: gscEnv,
+      requireAdminFn: async () => 'admin@example.com',
+      getToken: async () => 'fake-token',
+      fetchImpl: fallbackFetch,
+    },
+  );
+  assert.equal(resolvedRes.status, 200);
+  const resolvedBody = await resolvedRes.json() as { siteUrl: string };
+  assert.equal(resolvedBody.siteUrl, 'sc-domain:elironico.com');
+  assert.equal(attempts.some((entry) => entry.includes('webmasters/v3/sites') && entry.startsWith('GET ')), true);
+
+  const errorRes = await handleAdminGscGet(
+    new Request('https://elironico.com/api/admin/seo/search-console'),
+    {
+      env: gscEnv,
+      requireAdminFn: async () => 'admin@example.com',
+      getToken: async () => 'fake-token',
+      fetchImpl: async () => Response.json({ error: { message: 'Access denied' } }, { status: 403 }),
+    },
+  );
+  assert.equal(errorRes.status, 502);
+  const errorText = await errorRes.text();
+  assert.match(errorText, /HTTP 403: Access denied/);
+  assert.doesNotMatch(errorText, /PRIVATE KEY|fake-token/);
+});

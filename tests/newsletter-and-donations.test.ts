@@ -8,6 +8,7 @@ import {
   buildDigestEmail,
   isBrevoConfigured,
   isValidSubscriberEmail,
+  sendBrevoTestEmail,
   subscribeToBrevo,
 } from '../src/lib/brevo-newsletter';
 import {
@@ -281,4 +282,21 @@ test('admin newsletter route stays closed behind middleware without verified ses
   const res = await middleware(new NextRequest('https://example.invalid/api/admin/newsletter', { method: 'POST' }));
   assert.equal(res.status, 401);
   assert.deepEqual(await res.json(), { error: 'admin_authentication_required' });
+});
+
+test('sendBrevoTestEmail returns sanitized provider detail on error without leaking api key', async () => {
+  const res = await sendBrevoTestEmail(
+    { toEmail: 'admin@elironico.com', subject: 'Prueba', htmlContent: '<p>Hola</p>' },
+    {
+      env: brevoEnv,
+      fetchImpl: async () => Response.json(
+        { code: 'unauthorized', message: 'Key not found or IP not authorized' },
+        { status: 401 },
+      ),
+    },
+  );
+  assert.equal(res.ok, false);
+  assert.equal(res.status, 401);
+  assert.match(String(res.detail), /HTTP 401 \(unauthorized\): Key not found or IP not authorized/);
+  assert.doesNotMatch(String(res.detail), /synthetic-brevo-key/);
 });

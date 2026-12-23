@@ -10,6 +10,11 @@ export interface GoogleServiceAccount {
   token_uri: string;
 }
 
+export interface GscSiteSummary {
+  siteUrl: string;
+  permissionLevel: string;
+}
+
 export interface GscSitemapSummary {
   path: string;
   lastSubmitted: string | null;
@@ -25,6 +30,32 @@ export interface GscInspectionSummary {
   lastCrawlTime: string | null;
   googleCanonical: string | null;
   userCanonical: string | null;
+}
+
+export function sanitizeDetail(raw: string): string {
+  return raw.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180);
+}
+
+async function extractGoogleErrorDetail(response: Response): Promise<string> {
+  try {
+    const text = await response.text();
+    if (!text) return `HTTP ${response.status}`;
+    const parsed = JSON.parse(text) as {
+      error?: { message?: unknown } | string;
+      error_description?: unknown;
+    };
+    const msg = typeof parsed.error === 'string'
+      ? parsed.error
+      : typeof parsed.error?.message === 'string'
+        ? parsed.error.message
+        : typeof parsed.error_description === 'string'
+          ? parsed.error_description
+          : '';
+    if (msg) return sanitizeDetail(`HTTP ${response.status}: ${msg}`);
+    return `HTTP ${response.status}`;
+  } catch {
+    return `HTTP ${response.status}`;
+  }
 }
 
 function base64UrlEncode(value: string): string {
@@ -137,6 +168,36 @@ export function isAllowedInspectionUrl(
   }
 }
 
+export function pickBestGscSiteUrl(
+  preferredSiteUrl: string,
+  sites: readonly GscSiteSummary[],
+): string | null {
+  if (sites.length === 0) return null;
+  const normalize = (value: string) => value.startsWith('sc-domain:') ? value.toLowerCase() : value.replace(/\/$/, '').toLowerCase() + '/';
+  const preferredNorm = normalize(preferredSiteUrl);
+  const exact = sites.find((s) => normalize(s.siteUrl) === preferredNorm);
+  if (exact) return exact.siteUrl;
+
+  let apexHost = 'elironico.com';
+  if (preferredSiteUrl.startsWith('sc-domain:')) {
+    apexHost = preferredSiteUrl.slice('sc-domain:'.length).replace(/^www\./i, '').toLowerCase();
+  } else {
+    try {
+      apexHost = new URL(preferredSiteUrl).hostname.replace(/^www\./i, '').toLowerCase();
+    } catch {
+      // Keep default apexHost.
+    }
+  }
+
+  const domainProp = sites.find((s) => s.siteUrl.toLowerCase() === `sc-domain:${apexHost}`);
+  if (domainProp) return domainProp.siteUrl;
+  const apexUrlProp = sites.find((s) => normalize(s.siteUrl) === `https://${apexHost}/`);
+  if (apexUrlProp) return apexUrlProp.siteUrl;
+  const wwwUrlProp = sites.find((s) => normalize(s.siteUrl) === `https://www.${apexHost}/`);
+  if (wwwUrlProp) return wwwUrlProp.siteUrl;
+  return null;
+}
+
 export async function fetchGoogleAccessToken(
   account: GoogleServiceAccount,
   scope = WEBMASTERS_SCOPE,
@@ -173,7 +234,8 @@ export async function fetchGoogleAccessToken(
     body: body.toString(),
   });
   if (!response.ok) {
-    throw new Error(`google_token_http_${response.status}`);
+    const detail = await extractGoogleErrorDetail(response);
+    throw new Error(`google_token_error: ${detail}`);
   }
   const data = (await response.json()) as { access_token?: unknown };
   if (typeof data.access_token !== 'string' || !data.access_token) {
@@ -182,18 +244,53 @@ export async function fetchGoogleAccessToken(
   return data.access_token;
 }
 
+export async function listGscSites(
+  accessToken: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: boolean; status: number; sites: GscSiteSummary[]; detail?: string }> {
+  const response = await fetchImpl('https://www.googleapis.com/webmasters/v3/sites', {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!response.ok) {
+    return {
+      ok: false,
+      status: response.status,
+      sites: [],
+      detail: await extractGoogleErrorDetail(response),
+    };
+  }
+  const data = (await response.json().catch(() => ({}))) as {
+    siteEntry?: Array<{ siteUrl?: unknown; permissionLevel?: unknown }>;
+  };
+  const sites = Array.isArray(data.siteEntry)
+    ? data.siteEntry
+      .filter((entry) => typeof entry.siteUrl === 'string' && entry.siteUrl.length > 0)
+      .map((entry) => ({
+        siteUrl: entry.siteUrl as string,
+        permissionLevel: typeof entry.permissionLevel === 'string' ? entry.permissionLevel : 'unknown',
+      }))
+    : [];
+  return { ok: true, status: response.status, sites };
+}
+
 export async function listGscSitemaps(
   siteUrl: string,
   accessToken: string,
   fetchImpl: typeof fetch = fetch,
-): Promise<{ ok: boolean; status: number; sitemaps: GscSitemapSummary[] }> {
+): Promise<{ ok: boolean; status: number; sitemaps: GscSitemapSummary[]; detail?: string }> {
   const endpoint = `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/sitemaps`;
   const response = await fetchImpl(endpoint, {
     method: 'GET',
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   if (!response.ok) {
-    return { ok: false, status: response.status, sitemaps: [] };
+    return {
+      ok: false,
+      status: response.status,
+      sitemaps: [],
+      detail: await extractGoogleErrorDetail(response),
+    };
   }
   const data = (await response.json().catch(() => ({}))) as {
     sitemap?: Array<{
@@ -223,7 +320,7 @@ export async function submitGscSitemap(
   sitemapUrl: string,
   accessToken: string,
   fetchImpl: typeof fetch = fetch,
-): Promise<{ ok: boolean; status: number }> {
+): Promise<{ ok: boolean; status: number; detail?: string }> {
   const endpoint = `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/sitemaps/${encodeURIComponent(sitemapUrl)}`;
   const response = await fetchImpl(endpoint, {
     method: 'PUT',
@@ -232,7 +329,10 @@ export async function submitGscSitemap(
       'Content-Type': 'application/xml',
     },
   });
-  return { ok: response.ok, status: response.status };
+  if (!response.ok) {
+    return { ok: false, status: response.status, detail: await extractGoogleErrorDetail(response) };
+  }
+  return { ok: true, status: response.status };
 }
 
 export async function deleteGscSitemap(
@@ -240,13 +340,16 @@ export async function deleteGscSitemap(
   sitemapUrl: string,
   accessToken: string,
   fetchImpl: typeof fetch = fetch,
-): Promise<{ ok: boolean; status: number }> {
+): Promise<{ ok: boolean; status: number; detail?: string }> {
   const endpoint = `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/sitemaps/${encodeURIComponent(sitemapUrl)}`;
   const response = await fetchImpl(endpoint, {
     method: 'DELETE',
     headers: { Authorization: `Bearer ${accessToken}` },
   });
-  return { ok: response.ok, status: response.status };
+  if (!response.ok) {
+    return { ok: false, status: response.status, detail: await extractGoogleErrorDetail(response) };
+  }
+  return { ok: true, status: response.status };
 }
 
 export async function inspectGscUrl(
@@ -254,7 +357,7 @@ export async function inspectGscUrl(
   inspectionUrl: string,
   accessToken: string,
   fetchImpl: typeof fetch = fetch,
-): Promise<{ ok: boolean; status: number; inspection: GscInspectionSummary | null }> {
+): Promise<{ ok: boolean; status: number; inspection: GscInspectionSummary | null; detail?: string }> {
   const endpoint = 'https://searchconsole.googleapis.com/v1/urlInspection/index:inspect';
   const response = await fetchImpl(endpoint, {
     method: 'POST',
@@ -269,7 +372,12 @@ export async function inspectGscUrl(
     }),
   });
   if (!response.ok) {
-    return { ok: false, status: response.status, inspection: null };
+    return {
+      ok: false,
+      status: response.status,
+      inspection: null,
+      detail: await extractGoogleErrorDetail(response),
+    };
   }
   const data = (await response.json().catch(() => ({}))) as {
     inspectionResult?: {

@@ -14,13 +14,32 @@ export interface BrevoSubscribeResult {
   ok: boolean;
   alreadySubscribed?: boolean;
   listId?: number | null;
+  status?: number;
   error?: string;
+  detail?: string;
 }
 
 export interface BrevoSendResult {
   ok: boolean;
   campaignId?: number;
+  status?: number;
   error?: string;
+  detail?: string;
+}
+
+async function extractBrevoErrorDetail(response: Response): Promise<string> {
+  try {
+    const text = await response.text();
+    if (!text) return `HTTP ${response.status}`;
+    const data = JSON.parse(text) as { code?: unknown; message?: unknown };
+    const code = typeof data.code === 'string' && data.code.trim() ? data.code.trim() : '';
+    const message = typeof data.message === 'string' && data.message.trim()
+      ? data.message.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim()
+      : '';
+    return `HTTP ${response.status}${code ? ` (${code})` : ''}${message ? `: ${message}` : ''}`.slice(0, 180);
+  } catch {
+    return `HTTP ${response.status}`;
+  }
 }
 
 export function isValidSubscriberEmail(email: string): boolean {
@@ -269,7 +288,11 @@ export async function sendBrevoCampaign(
 
   try {
     const listId = params.listId ?? await resolveBrevoListId({ env, fetchImpl });
-    if (!listId) return { ok: false, error: 'list_unavailable' };
+    if (!listId) {
+      const detail = 'No se encontró ni pudo crearse una lista en Brevo (verificá permisos de la clave o IP autorizada).';
+      console.error('[brevo]', detail);
+      return { ok: false, error: 'list_unavailable', detail };
+    }
 
     const headers = brevoHeaders(env);
     const campaignName = `El Irónico Digest - ${new Date().toISOString().slice(0, 10)}`;
@@ -286,11 +309,13 @@ export async function sendBrevoCampaign(
     });
 
     if (!createRes.ok) {
-      return { ok: false, error: 'campaign_create_failed' };
+      const detail = await extractBrevoErrorDetail(createRes);
+      console.error('[brevo] campaign_create_failed:', detail);
+      return { ok: false, error: 'campaign_create_failed', status: createRes.status, detail };
     }
     const created = (await createRes.json()) as { id?: number };
     if (typeof created.id !== 'number' || created.id <= 0) {
-      return { ok: false, error: 'campaign_create_failed' };
+      return { ok: false, error: 'campaign_create_failed', detail: 'Brevo no devolvió un ID de campaña válido.' };
     }
 
     const sendRes = await fetchImpl(`${BREVO_API_BASE}/emailCampaigns/${created.id}/sendNow`, {
@@ -298,19 +323,23 @@ export async function sendBrevoCampaign(
       headers,
     });
     if (!sendRes.ok) {
-      return { ok: false, error: 'campaign_send_failed', campaignId: created.id };
+      const detail = await extractBrevoErrorDetail(sendRes);
+      console.error('[brevo] campaign_send_failed:', detail);
+      return { ok: false, error: 'campaign_send_failed', campaignId: created.id, status: sendRes.status, detail };
     }
 
     return { ok: true, campaignId: created.id };
-  } catch {
-    return { ok: false, error: 'provider_unavailable' };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message.slice(0, 140) : 'Error de red con Brevo';
+    console.error('[brevo] provider_unavailable:', detail);
+    return { ok: false, error: 'provider_unavailable', detail };
   }
 }
 
 export async function sendBrevoTestEmail(
   params: { toEmail: string; subject: string; htmlContent: string },
   deps?: BrevoDeps,
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; status?: number; error?: string; detail?: string }> {
   const env = deps?.env ?? process.env;
   const fetchImpl = deps?.fetchImpl ?? fetch;
 
@@ -332,9 +361,15 @@ export async function sendBrevoTestEmail(
         htmlContent: params.htmlContent,
       }),
     });
-    if (!response.ok) return { ok: false, error: 'test_email_failed' };
+    if (!response.ok) {
+      const detail = await extractBrevoErrorDetail(response);
+      console.error('[brevo] test_email_failed:', detail);
+      return { ok: false, error: 'test_email_failed', status: response.status, detail };
+    }
     return { ok: true };
-  } catch {
-    return { ok: false, error: 'provider_unavailable' };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message.slice(0, 140) : 'Error de red con Brevo';
+    console.error('[brevo] provider_unavailable:', detail);
+    return { ok: false, error: 'provider_unavailable', detail };
   }
 }

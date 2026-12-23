@@ -6,9 +6,12 @@ import {
   inspectGscUrl,
   isAllowedInspectionUrl,
   listGscSitemaps,
+  listGscSites,
   parseGoogleServiceAccount,
+  pickBestGscSiteUrl,
   resolveCanonicalSitemapUrl,
   resolveGscSiteUrl,
+  sanitizeDetail,
   submitGscSitemap,
   type GoogleServiceAccount,
 } from './google-search-console';
@@ -44,6 +47,37 @@ function canonicalOrigin(env: Record<string, string | undefined>): string {
   return 'https://elironico.com';
 }
 
+function safeExceptionDetail(error: unknown): string {
+  if (error instanceof Error && error.message) {
+    return sanitizeDetail(error.message);
+  }
+  return 'Error inesperado al contactar Google Search Console.';
+}
+
+async function runWithSiteFallback<T extends { ok: boolean; status: number; detail?: string }>(
+  initialSiteUrl: string,
+  token: string,
+  fetchImpl: typeof fetch,
+  operation: (siteUrl: string) => Promise<T>,
+): Promise<{ result: T; siteUrl: string; availableSites?: string[] }> {
+  const first = await operation(initialSiteUrl);
+  if (first.ok || (first.status !== 403 && first.status !== 404)) {
+    return { result: first, siteUrl: initialSiteUrl };
+  }
+
+  const sitesRes = await listGscSites(token, fetchImpl);
+  if (!sitesRes.ok) {
+    return { result: first, siteUrl: initialSiteUrl };
+  }
+  const availableSites = sitesRes.sites.map((s) => s.siteUrl);
+  const candidate = pickBestGscSiteUrl(initialSiteUrl, sitesRes.sites);
+  if (!candidate || candidate === initialSiteUrl) {
+    return { result: first, siteUrl: initialSiteUrl, availableSites };
+  }
+  const retried = await operation(candidate);
+  return { result: retried, siteUrl: candidate, availableSites };
+}
+
 export async function handleAdminGscGet(
   request: Request,
   deps?: AdminGscDeps,
@@ -55,20 +89,36 @@ export async function handleAdminGscGet(
   const account = parseGoogleServiceAccount(env);
   if (!account) return json({ error: 'search_console_not_configured' }, 503);
 
-  const siteUrl = resolveGscSiteUrl(env);
+  const initialSiteUrl = resolveGscSiteUrl(env);
   const sitemapUrl = resolveCanonicalSitemapUrl(env);
   const fetchImpl = deps?.fetchImpl ?? fetch;
   const getToken = deps?.getToken ?? fetchGoogleAccessToken;
 
   try {
     const token = await getToken(account, WEBMASTERS_SCOPE, fetchImpl);
-    const result = await listGscSitemaps(siteUrl, token, fetchImpl);
+    const { result, siteUrl, availableSites } = await runWithSiteFallback(
+      initialSiteUrl,
+      token,
+      fetchImpl,
+      (targetSite) => listGscSitemaps(targetSite, token, fetchImpl),
+    );
     if (!result.ok) {
-      return json({ ok: false, error: 'search_console_request_failed', status: result.status }, 502);
+      const detail = result.detail ?? `HTTP ${result.status}`;
+      console.error('[admin-gsc] list_sitemaps failed:', detail, 'site:', siteUrl);
+      return json({
+        ok: false,
+        error: 'search_console_request_failed',
+        status: result.status,
+        detail,
+        siteUrl,
+        ...(availableSites ? { availableSites } : {}),
+      }, 502);
     }
     return json({ ok: true, configured: true, siteUrl, sitemapUrl, sitemaps: result.sitemaps });
-  } catch {
-    return json({ ok: false, error: 'search_console_unavailable' }, 503);
+  } catch (error) {
+    const detail = safeExceptionDetail(error);
+    console.error('[admin-gsc] unavailable:', detail);
+    return json({ ok: false, error: 'search_console_unavailable', detail, siteUrl: initialSiteUrl }, 503);
   }
 }
 
@@ -100,7 +150,7 @@ export async function handleAdminGscPost(
   }
 
   const origin = canonicalOrigin(env);
-  const siteUrl = resolveGscSiteUrl(env);
+  const initialSiteUrl = resolveGscSiteUrl(env);
   const canonicalSitemap = resolveCanonicalSitemapUrl(env);
 
   let targetUrl = canonicalSitemap;
@@ -123,19 +173,69 @@ export async function handleAdminGscPost(
   try {
     const token = await getToken(account, WEBMASTERS_SCOPE, fetchImpl);
     if (action === 'submit_sitemap') {
-      const res = await submitGscSitemap(siteUrl, canonicalSitemap, token, fetchImpl);
-      if (!res.ok) return json({ ok: false, error: 'sitemap_submit_failed', status: res.status }, 502);
+      const { result, siteUrl, availableSites } = await runWithSiteFallback(
+        initialSiteUrl,
+        token,
+        fetchImpl,
+        (targetSite) => submitGscSitemap(targetSite, canonicalSitemap, token, fetchImpl),
+      );
+      if (!result.ok) {
+        const detail = result.detail ?? `HTTP ${result.status}`;
+        console.error('[admin-gsc] submit_sitemap failed:', detail, 'site:', siteUrl);
+        return json({
+          ok: false,
+          error: 'sitemap_submit_failed',
+          status: result.status,
+          detail,
+          siteUrl,
+          ...(availableSites ? { availableSites } : {}),
+        }, 502);
+      }
       return json({ ok: true, action, siteUrl, sitemapUrl: canonicalSitemap });
     }
     if (action === 'delete_sitemap') {
-      const res = await deleteGscSitemap(siteUrl, targetUrl, token, fetchImpl);
-      if (!res.ok) return json({ ok: false, error: 'sitemap_delete_failed', status: res.status }, 502);
+      const { result, siteUrl, availableSites } = await runWithSiteFallback(
+        initialSiteUrl,
+        token,
+        fetchImpl,
+        (targetSite) => deleteGscSitemap(targetSite, targetUrl, token, fetchImpl),
+      );
+      if (!result.ok) {
+        const detail = result.detail ?? `HTTP ${result.status}`;
+        console.error('[admin-gsc] delete_sitemap failed:', detail, 'site:', siteUrl);
+        return json({
+          ok: false,
+          error: 'sitemap_delete_failed',
+          status: result.status,
+          detail,
+          siteUrl,
+          ...(availableSites ? { availableSites } : {}),
+        }, 502);
+      }
       return json({ ok: true, action, siteUrl, sitemapUrl: targetUrl });
     }
-    const res = await inspectGscUrl(siteUrl, targetUrl, token, fetchImpl);
-    if (!res.ok) return json({ ok: false, error: 'url_inspection_failed', status: res.status }, 502);
-    return json({ ok: true, action, siteUrl, url: targetUrl, inspection: res.inspection });
-  } catch {
-    return json({ ok: false, error: 'search_console_unavailable' }, 503);
+    const { result, siteUrl, availableSites } = await runWithSiteFallback(
+      initialSiteUrl,
+      token,
+      fetchImpl,
+      (targetSite) => inspectGscUrl(targetSite, targetUrl, token, fetchImpl),
+    );
+    if (!result.ok) {
+      const detail = result.detail ?? `HTTP ${result.status}`;
+      console.error('[admin-gsc] inspect_url failed:', detail, 'site:', siteUrl);
+      return json({
+        ok: false,
+        error: 'url_inspection_failed',
+        status: result.status,
+        detail,
+        siteUrl,
+        ...(availableSites ? { availableSites } : {}),
+      }, 502);
+    }
+    return json({ ok: true, action, siteUrl, url: targetUrl, inspection: result.inspection });
+  } catch (error) {
+    const detail = safeExceptionDetail(error);
+    console.error('[admin-gsc] unavailable:', detail);
+    return json({ ok: false, error: 'search_console_unavailable', detail, siteUrl: initialSiteUrl }, 503);
   }
 }
