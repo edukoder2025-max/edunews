@@ -8,6 +8,7 @@ import {
   buildDigestEmail,
   isBrevoConfigured,
   isValidSubscriberEmail,
+  sendBrevoCampaign,
   sendBrevoTestEmail,
   subscribeToBrevo,
 } from '../src/lib/brevo-newsletter';
@@ -137,14 +138,17 @@ test('brevo helpers validate emails, handle existing contacts, and escape digest
   assert.equal(missingCfg.ok, false);
   assert.equal(missingCfg.error, 'newsletter_not_configured');
 
-  const okCalls: string[] = [];
+  const okCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
   const created = await subscribeToBrevo(
     'lector@example.com',
     { name: 'Ana' },
     {
       env: brevoEnv,
-      fetchImpl: async (url) => {
-        okCalls.push(String(url));
+      fetchImpl: async (url, init) => {
+        okCalls.push({
+          url: String(url),
+          body: init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {},
+        });
         return new Response(JSON.stringify({ id: 99 }), { status: 201 });
       },
     },
@@ -152,6 +156,7 @@ test('brevo helpers validate emails, handle existing contacts, and escape digest
   assert.equal(created.ok, true);
   assert.equal(created.listId, 12);
   assert.equal(okCalls.length, 1);
+  assert.equal(okCalls[0]?.body.emailBlacklisted, false);
 
   const alreadyExists = await subscribeToBrevo(
     'lector@example.com',
@@ -299,4 +304,45 @@ test('sendBrevoTestEmail returns sanitized provider detail on error without leak
   assert.equal(res.status, 401);
   assert.match(String(res.detail), /HTTP 401 \(unauthorized\): Key not found or IP not authorized/);
   assert.doesNotMatch(String(res.detail), /synthetic-brevo-key/);
+});
+
+test('sendBrevoCampaign targets populated non-blacklisted lists automatically when BREVO_LIST_ID is unset', async () => {
+  let sentListIds: number[] = [];
+  let sentNowCalled = false;
+  const envWithoutList = {
+    BREVO_API_KEY: 'synthetic-brevo-key',
+    BREVO_SENDER_EMAIL: 'boletin@elironico.com',
+    BREVO_SENDER_NAME: 'El Irónico',
+  };
+  const result = await sendBrevoCampaign(
+    { subject: 'Resumen', htmlContent: '<p>Contenido</p>' },
+    {
+      env: envWithoutList,
+      fetchImpl: async (url, init) => {
+        const u = String(url);
+        if (u.includes('/contacts/lists')) {
+          return Response.json({
+            lists: [
+              { id: 5, name: 'Boletín El Irónico', totalSubscribers: 0, uniqueSubscribers: 0, totalBlacklisted: 0 },
+              { id: 7, name: 'El Irónico - Plan Básico', totalSubscribers: 2, uniqueSubscribers: 2, totalBlacklisted: 0 },
+            ],
+          });
+        }
+        if (u.endsWith('/emailCampaigns') && init?.method === 'POST') {
+          const payload = JSON.parse(String(init.body)) as { recipients?: { listIds?: number[] } };
+          sentListIds = payload.recipients?.listIds ?? [];
+          return Response.json({ id: 55 }, { status: 201 });
+        }
+        if (u.endsWith('/emailCampaigns/55/sendNow') && init?.method === 'POST') {
+          sentNowCalled = true;
+          return new Response(null, { status: 204 });
+        }
+        return new Response('unexpected', { status: 500 });
+      },
+    },
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.campaignId, 55);
+  assert.deepEqual(sentListIds, [7]);
+  assert.equal(sentNowCalled, true);
 });

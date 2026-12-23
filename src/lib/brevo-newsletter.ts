@@ -89,6 +89,55 @@ function parseConfiguredListId(env: Record<string, string | undefined>): number 
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
+export interface BrevoListSummary {
+  id: number;
+  name: string;
+  totalSubscribers: number;
+  uniqueSubscribers: number;
+  totalBlacklisted: number;
+}
+
+export async function listBrevoLists(deps?: BrevoDeps): Promise<BrevoListSummary[]> {
+  const env = deps?.env ?? process.env;
+  const fetchImpl = deps?.fetchImpl ?? fetch;
+  try {
+    const response = await fetchImpl(`${BREVO_API_BASE}/contacts/lists?limit=50`, {
+      method: 'GET',
+      headers: brevoHeaders(env),
+    });
+    if (!response.ok) return [];
+    const data = (await response.json().catch(() => ({}))) as {
+      lists?: Array<{
+        id?: unknown;
+        name?: unknown;
+        totalSubscribers?: unknown;
+        uniqueSubscribers?: unknown;
+        totalBlacklisted?: unknown;
+      }>;
+    };
+    if (!Array.isArray(data.lists)) return [];
+    return data.lists
+      .filter((item) => typeof item.id === 'number' && Number.isSafeInteger(item.id) && item.id > 0)
+      .map((item) => ({
+        id: item.id as number,
+        name: typeof item.name === 'string' && item.name.trim() ? item.name.trim() : `Lista ${item.id}`,
+        totalSubscribers: Number(item.totalSubscribers ?? 0) || 0,
+        uniqueSubscribers: Number(item.uniqueSubscribers ?? 0) || 0,
+        totalBlacklisted: Number(item.totalBlacklisted ?? 0) || 0,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function summarizeBrevoLists(lists: readonly BrevoListSummary[]): string {
+  if (lists.length === 0) return 'Listas en Brevo: ninguna encontrada.';
+  const items = lists.slice(0, 6).map(
+    (list) => `#${list.id} ${list.name} (${Math.max(list.totalSubscribers, list.uniqueSubscribers)} total, ${list.totalBlacklisted} en lista negra)`,
+  );
+  return `Listas en Brevo: ${items.join(', ')}.`;
+}
+
 export async function resolveBrevoListId(deps?: BrevoDeps): Promise<number | null> {
   const env = deps?.env ?? process.env;
   const fetchImpl = deps?.fetchImpl ?? fetch;
@@ -177,6 +226,7 @@ export async function subscribeToBrevo(
     const payload: Record<string, unknown> = {
       email: normalizedEmail,
       updateEnabled: true,
+      emailBlacklisted: false,
       listIds: [listId],
     };
     if (Object.keys(attributes).length > 0) payload.attributes = attributes;
@@ -191,6 +241,19 @@ export async function subscribeToBrevo(
       const errorData = (await response.json().catch(() => ({}))) as { message?: unknown };
       const message = typeof errorData.message === 'string' ? errorData.message : '';
       if (response.status === 400 && message.toLowerCase().includes('already exist')) {
+        try {
+          await fetchImpl(`${BREVO_API_BASE}/contacts/${encodeURIComponent(normalizedEmail)}`, {
+            method: 'PUT',
+            headers: brevoHeaders(env),
+            body: JSON.stringify({
+              emailBlacklisted: false,
+              listIds: [listId],
+              ...(Object.keys(attributes).length > 0 ? { attributes } : {}),
+            }),
+          });
+        } catch {
+          // Best-effort refresh for existing contacts.
+        }
         return { ok: true, alreadySubscribed: true, listId };
       }
       return { ok: false, error: 'provider_error' };
@@ -287,8 +350,31 @@ export async function sendBrevoCampaign(
   }
 
   try {
-    const listId = params.listId ?? await resolveBrevoListId({ env, fetchImpl });
-    if (!listId) {
+    const configuredListId = params.listId ?? parseConfiguredListId(env);
+    let inspectedLists: BrevoListSummary[] = [];
+    let listIds: number[] = [];
+
+    if (configuredListId) {
+      listIds = [configuredListId];
+    } else {
+      inspectedLists = await listBrevoLists({ env, fetchImpl });
+      const activeWithNonBlacklisted = inspectedLists.filter(
+        (list) => Math.max(list.uniqueSubscribers, list.totalSubscribers) > list.totalBlacklisted,
+      );
+      const anyPopulated = inspectedLists.filter(
+        (list) => Math.max(list.uniqueSubscribers, list.totalSubscribers) > 0,
+      );
+      if (activeWithNonBlacklisted.length > 0) {
+        listIds = activeWithNonBlacklisted.map((list) => list.id);
+      } else if (anyPopulated.length > 0) {
+        listIds = anyPopulated.map((list) => list.id);
+      } else {
+        const fallbackId = await resolveBrevoListId({ env, fetchImpl });
+        if (fallbackId) listIds = [fallbackId];
+      }
+    }
+
+    if (listIds.length === 0) {
       const detail = 'No se encontró ni pudo crearse una lista en Brevo (verificá permisos de la clave o IP autorizada).';
       console.error('[brevo]', detail);
       return { ok: false, error: 'list_unavailable', detail };
@@ -304,12 +390,16 @@ export async function sendBrevoCampaign(
         name: campaignName,
         subject: params.subject,
         htmlContent: params.htmlContent,
-        recipients: { listIds: [listId] },
+        recipients: { listIds },
       }),
     });
 
     if (!createRes.ok) {
-      const detail = await extractBrevoErrorDetail(createRes);
+      let detail = await extractBrevoErrorDetail(createRes);
+      if (createRes.status === 400 && /no contacts|recipients/i.test(detail)) {
+        const lists = inspectedLists.length > 0 ? inspectedLists : await listBrevoLists({ env, fetchImpl });
+        detail = `${detail} · ${summarizeBrevoLists(lists)}`;
+      }
       console.error('[brevo] campaign_create_failed:', detail);
       return { ok: false, error: 'campaign_create_failed', status: createRes.status, detail };
     }
@@ -323,7 +413,11 @@ export async function sendBrevoCampaign(
       headers,
     });
     if (!sendRes.ok) {
-      const detail = await extractBrevoErrorDetail(sendRes);
+      let detail = await extractBrevoErrorDetail(sendRes);
+      if (sendRes.status === 400 && /no contacts|recipients/i.test(detail)) {
+        const lists = inspectedLists.length > 0 ? inspectedLists : await listBrevoLists({ env, fetchImpl });
+        detail = `${detail} · ${summarizeBrevoLists(lists)}`;
+      }
       console.error('[brevo] campaign_send_failed:', detail);
       return { ok: false, error: 'campaign_send_failed', campaignId: created.id, status: sendRes.status, detail };
     }
