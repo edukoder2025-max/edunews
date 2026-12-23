@@ -143,16 +143,35 @@ export const GENERO_DEFINICIONES: Record<GeneroPeriodistico, DefinicionGenero> =
   },
 };
 
-/** Heurística orientativa para sugerir género desde el titular de la cobertura (el editor siempre confirma). */
-export function sugerirGeneroPorTitular(titulo: string): GeneroPeriodistico {
+/** Heurística orientativa para sugerir género desde el titular y la ruta URL de la cobertura (el editor siempre confirma). */
+export function sugerirGeneroPorTitular(titulo: string, sourceUrl?: string): GeneroPeriodistico {
   const clean = titulo.trim();
+  const urlLower = (sourceUrl ?? '').toLowerCase();
+
+  if (/\/(entrevistas?|dialogos?|mano-a-mano)\b/.test(urlLower)) return 'entrevista';
+  if (/\/(opinion|opiniones|columnistas?|columnas?|editorial(?:es)?|tribuna)\b/.test(urlLower)) return 'opinion';
+  if (/\/(brand-studio|espacio-patrocinado|patrocinad[oa]s?|publinotas?|contenido-comercial|infored)\b/.test(urlLower)) {
+    return 'gacetilla';
+  }
+  if (/\/(investigacion(?:es)?|reportajes?|especiales?|informes?-especiales?)\b/.test(urlLower)) return 'reportaje';
+
   if (!clean) return 'noticia_dura';
-  if (/^[^:]{3,80}:\s*[«“"']/.test(clean) || /:\s*[«“"].{8,}[»”"]/.test(clean)) {
+  if (
+    /^[^:]{3,90}:\s*[«“"']/.test(clean)
+    || /:\s*[«“"'].{8,}[»”"']/.test(clean)
+    || /\b(entrevista (?:a|con|exclusiva)|en di[aá]logo con|mano a mano con|reportaje a)\b/i.test(clean)
+  ) {
     return 'entrevista';
   }
-  if (/\b(opini[oó]n|columna|editorial)\b/i.test(clean)) return 'opinion';
-  if (/\b(brand studio|espacio patrocinado|publinota|contenido comercial)\b/i.test(clean)) return 'gacetilla';
-  if (/\b(investigaci[oó]n|informe especial|trama|los documentos)\b/i.test(clean)) return 'reportaje';
+  if (/\b(opini[oó]n|columna|editorial|tribuna)\b/i.test(clean) || /\|\s*por\s+[A-ZÁÉÍÓÚÑ]/.test(clean)) {
+    return 'opinion';
+  }
+  if (/\b(brand studio|espacio patrocinado|publinota|contenido comercial|solicitada|gacetilla)\b/i.test(clean)) {
+    return 'gacetilla';
+  }
+  if (/\b(investigaci[oó]n|informe especial|trama|los documentos|as[ií] opera|radiograf[ií]a de)\b/i.test(clean)) {
+    return 'reportaje';
+  }
   return 'noticia_dura';
 }
 
@@ -289,6 +308,47 @@ export const BorradorSchema = z.object({
   criterios_aplicados: z.array(z.string().trim().min(2).max(80)).max(10).optional(),
   criterios_excluidos: z.array(z.string().trim().min(2).max(80)).max(10).optional(),
 });
+
+export const PreAnalisisPuntoCriticaSchema = z.object({
+  dimension: z.string().trim().min(2).max(90),
+  punto: z.string().trim().min(8).max(260),
+  por_que_importa: z.string().trim().min(8).max(260),
+});
+
+export const PreAnalisisSolicitudSchema = z.object({
+  url: httpsUrlSchema,
+  title: z.string().trim().min(3, 'Indicá un titular orientativo de al menos 3 caracteres').max(350),
+  publisher: z.string().trim().min(1).max(120).optional().default('Medio analizado'),
+  fecha_documento: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  origin: z.enum(['gdelt', 'rss', 'manual']).optional().default('manual'),
+});
+
+export const PreAnalisisResultadoSchema = z.object({
+  estado_lectura: z.enum(['completa', 'incompleta', 'bloqueada']),
+  analisis_modo: z.enum(['ia_y_lectura', 'ia_solo_metadatos', 'heuristico']),
+  palabras_utiles: z.number().int().min(0),
+  publicable: z.boolean(),
+  genero: GeneroSchema,
+  genero_indeterminado: z.boolean(),
+  confianza: z.number().min(0).max(1),
+  evidencia_clasificacion: z.string().trim().min(5).max(360),
+  titular_exacto: z.string().trim().min(3).max(300),
+  autor_pieza: z.string().trim().max(120),
+  fecha_pieza: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  actores_clave: z.array(z.string().trim().min(2).max(120)).max(12),
+  puntos_critica: z.array(PreAnalisisPuntoCriticaSchema).min(1).max(6),
+  observaciones_sugeridas: z.array(z.string().trim().min(15).max(340)).max(5),
+  que_falta_sugerido: z.string().trim().max(600),
+  citas_sugeridas: z.array(CitaSchema).max(3),
+  cifras_sugeridas: z.array(CifraSchema).max(6),
+  formato_sugerido: FormatoSchema,
+  fuente_primaria_recomendada: z.string().trim().max(260),
+  aviso_lectura: z.string().trim().max(340).nullable(),
+});
+
+export type PreAnalisisPuntoCritica = z.infer<typeof PreAnalisisPuntoCriticaSchema>;
+export type PreAnalisisSolicitud = z.infer<typeof PreAnalisisSolicitudSchema>;
+export type PreAnalisisResultado = z.infer<typeof PreAnalisisResultadoSchema>;
 
 export type ClaseFuenteType = z.infer<typeof ClaseFuente>;
 export type FuenteNota = z.infer<typeof FuenteSchema>;

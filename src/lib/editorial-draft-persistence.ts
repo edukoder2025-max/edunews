@@ -145,3 +145,24 @@ export async function recordEditorialGeminiAttempt(attempt: EditorialAttemptReco
     });
   if (error) throw new Error('editorial_usage_record_failed');
 }
+
+/** Best-effort usage log for the single Gemini call during pre-analysis of a selected coverage URL. */
+export async function recordPreanalysisGeminiAttempt(): Promise<void> {
+  try {
+    await createAdminSupabaseClient()
+      .from('api_usage')
+      .insert({
+        servicio: 'gemini',
+        ruta: '/api/admin/editorial/preanalyze',
+        llamadas: 1,
+        costo_estimado: 0,
+        metadata: {
+          operation: 'editorial_preanalysis',
+          role: 'GENERADORA',
+          attempt: 1,
+        },
+      });
+  } catch {
+    // Best-effort telemetry; pre-analysis never persists third-party article bodies.
+  }
+}

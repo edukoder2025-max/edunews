@@ -5,6 +5,7 @@ import {
   NotasEditorGeneracionSchema,
   NotasEditorSchema,
   type BorradorGenerado,
+  type GeneroPeriodistico,
   type NotasEditor,
 } from './editorial-schemas';
 import {
@@ -124,9 +125,49 @@ export function validateNotasEditorInput(
   return parsed.data;
 }
 
+const ENFOQUE_BLOQUE_POR_GENERO: Record<GeneroPeriodistico, Partial<Record<string, string>>> = {
+  noticia_dura: {
+    contexto: 'Hecho reciente analizado (medio, titular exacto, fecha y actores concretos) y foco en precisión fáctica inmediata.',
+    encuadre: 'Si el titular refleja fielmente el cuerpo de la noticia dura o exagera el alcance del hecho; calidad de atribución de fuentes.',
+    omisiones: 'Qué cifras, fechas, fuentes atribuibles o contraparte ante acusaciones graves quedaron fuera sin exigir análisis histórico extenso.',
+    observacion: 'Hecho reciente cubierto por el medio (noticia_dura), actores con nombre propio y desajuste concreto entre titular y sustento.',
+    falta: 'Faltas de atribución concreta ("según trascendió"), precisión de fechas/cifras o contraparte mínima por acusación grave.',
+  },
+  reportaje: {
+    contexto: 'Investigación o reportaje analizado (medio, titular exacto, fecha, actores) y pregunta central de rigor documental.',
+    encuadre: 'Cómo organiza el reportaje las múltiples voces, la tesis central y la jerarquización de documentos propios o ajenos.',
+    omisiones: 'Vacíos de trazabilidad documental, falta de enlace a informes originales, límites no declarados o derecho a réplica ausente.',
+    observacion: 'Reportaje analizado (reportaje), actores concretos y fortaleza o debilidad principal de su base documental.',
+    falta: 'Documentos primarios faltantes, fallos en trazabilidad metodológica o partes implicadas sin derecho a réplica.',
+  },
+  entrevista: {
+    contexto: 'Entrevista analizada (medio, persona entrevistada, cargo/interés de parte, titular exacto y fecha). Nunca exijas otra voz dentro de la entrevista.',
+    encuadre: 'Si el titular vende como hecho comprobado una opinión o imputación del entrevistado y cómo el cuestionario encuadra sus declaraciones.',
+    omisiones: 'Qué repreguntas imprescindibles faltaron ante acusaciones graves, cifras sin metodología o contradicciones del entrevistado (jamás falta de contracara).',
+    observacion: 'Qué entrevista auditas (medio, persona entrevistada y su rol/interés) y cuál es la falla principal de repregunta o encuadre.',
+    falta: 'Repreguntas ausentes ante imputaciones o montos sin respaldo ni metodología, y qué documentos de contraste habrían ordenado la charla.',
+  },
+  opinion: {
+    contexto: 'Columna de opinión o editorial analizada (medio, firma/autor, titular y tesis explícita), aclarando que se evalúan los hechos base, no su postura.',
+    encuadre: 'Cómo construye su argumento y si distingue con transparencia qué es valoración personal y qué pretende presentar como dato fáctico.',
+    omisiones: 'Datos de base erróneos, incompletos o sesgados, saltos lógicos y eventuales conflictos de interés (nunca neutralidad ni equilibrio de voces).',
+    observacion: 'Columna o editorial (opinion) con firma concreta, tesis defendida y problema fáctico o lógico en sus premisas.',
+    falta: 'Verificación de los datos duros usados para sostener la columna, falacias detectadas o conflictos de interés no aclarados.',
+  },
+  gacetilla: {
+    contexto: 'Pieza de tono promocional/institucional analizada (medio, entidad emisora, titular exacto y si lleva o no rótulo comercial).',
+    encuadre: 'Si presenta discurso corporativo o propaganda institucional con estética de noticia independiente sin advertir al lector.',
+    omisiones: 'Ausencia total de preguntas incómodas o verificación independiente frente a promesas comerciales/oficiales (evaluado como gacetilla).',
+    observacion: 'Pieza gacetilla/patrocinada identificada, quién la firma o promueve y qué afirma sin contraste.',
+    falta: 'Falta de aviso comercial explícito al lector y respaldo verificable de las afirmaciones promocionales repetidas.',
+  },
+};
+
 function bloquesConRangos(notas: NotasEditor): string {
   const regla = REGLAS[notas.formato];
-  const guias: Record<string, string> = {
+  const genero = notas.genero ?? 'reportaje';
+  const enfoqueGenero = ENFOQUE_BLOQUE_POR_GENERO[genero];
+  const guiasBase: Record<string, string> = {
     contexto: 'Qué pieza o tema se analiza (medio, titular exacto si figura en notas, fecha, actores concretos) y la pregunta que guía la auditoría. Sin fórmulas repetidas.',
     documentos: 'Solo hechos y cifras respaldados en las fuentes y notas del editor; si hubo citas cargadas en el cajón citas, inclúyelas textualmente con precisión.',
     encuadre: 'Cómo encuadra el tema la cobertura analizada según las observaciones y el género clasificado (sin exigir criterios de otro género).',
@@ -143,8 +184,8 @@ function bloquesConRangos(notas: NotasEditor): string {
     .map((bloque, idx) => {
       const r = regla.porParrafo[idx]!;
       const claveGuia = notas.formato === 'nota_breve' && bloque === 'documentos' ? 'documentos_nota' : bloque;
-      const guia = guias[claveGuia] ? ` — ${guias[claveGuia]}` : '';
-      return `${idx + 1}. ${bloque} (${r.min}–${r.max} palabras)${guia}`;
+      const guia = enfoqueGenero[claveGuia] ?? guiasBase[claveGuia] ?? '';
+      return `${idx + 1}. ${bloque} (${r.min}–${r.max} palabras)${guia ? ` — ${guia}` : ''}`;
     })
     .join('\n');
 }
@@ -345,6 +386,10 @@ export async function generateEditorialDraft(
     };
     if (borrador.formato !== notas.formato) {
       lastErrors = [`El formato devuelto (${borrador.formato}) no coincide con el formato solicitado (${notas.formato}).`];
+      continue;
+    }
+    if (notas.genero && schemaCheck.data.genero && schemaCheck.data.genero !== notas.genero) {
+      lastErrors = [`El género devuelto (${schemaCheck.data.genero}) no coincide con la clasificación (${notas.genero}).`];
       continue;
     }
 

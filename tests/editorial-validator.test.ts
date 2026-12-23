@@ -286,4 +286,52 @@ test('nota_breve allows reviewed cobertura_analizada without primary source, enf
   assert.equal(NotasEditorGeneracionSchema.safeParse({ ...notaBreveSinPrimaria, lectura_completa: false }).success, false);
   // Fails without genero (Paso 1)
   assert.equal(NotasEditorGeneracionSchema.safeParse({ ...notaBreveSinPrimaria, genero: undefined }).success, false);
+
+  // URL + headline classifier heuristics
+  assert.equal(sugerirGeneroPorTitular('Titular general', 'https://medio.example/opinion/columna-fiscal'), 'opinion');
+  assert.equal(sugerirGeneroPorTitular('Diálogo abierto con autoridades', 'https://medio.example/entrevistas/123'), 'entrevista');
+  assert.equal(sugerirGeneroPorTitular('En diálogo con la prensa, anunció medidas', 'https://medio.example/politica'), 'entrevista');
+  assert.equal(sugerirGeneroPorTitular('Nuevo plan industrial', 'https://medio.example/brand-studio/plan'), 'gacetilla');
+
+  // Expanded genre consistency guards (entrevista variants, noticia_dura, gacetilla)
+  const sampleParrafos = REGLAS.nota_breve.porParrafo.map((r) => rel(Math.round((r.min + r.max) / 2)));
+  assert.equal(
+    validarBorrador(
+      {
+        formato: 'nota_breve',
+        genero: 'entrevista',
+        titulo: 'Entrevista con datos',
+        bajada: 'Bajada concisa.',
+        parrafos: [`${sampleParrafos[0]} sufre falta de otras voces`, ...sampleParrafos.slice(1)],
+      },
+      { genero: 'entrevista', citas: [], textoNotas: '' },
+    ).errores.some((e) => e.includes('Inconsistencia de género (entrevista)')),
+    true,
+  );
+  assert.equal(
+    validarBorrador(
+      {
+        formato: 'nota_breve',
+        genero: 'noticia_dura',
+        titulo: 'Noticia de coyuntura',
+        bajada: 'Bajada concisa.',
+        parrafos: [`${sampleParrafos[0]} evidencia falta de análisis histórico extenso`, ...sampleParrafos.slice(1)],
+      },
+      { genero: 'noticia_dura', citas: [], textoNotas: '' },
+    ).errores.some((e) => e.includes('Inconsistencia de género (noticia dura)')),
+    true,
+  );
+  assert.equal(
+    validarBorrador(
+      {
+        formato: 'nota_breve',
+        genero: 'gacetilla',
+        titulo: 'Contenido comercial',
+        bajada: 'Bajada concisa.',
+        parrafos: [`${sampleParrafos[0]} muestra falta de investigación profunda`, ...sampleParrafos.slice(1)],
+      },
+      { genero: 'gacetilla', citas: [], textoNotas: '' },
+    ).errores.some((e) => e.includes('Inconsistencia de género (gacetilla)')),
+    true,
+  );
 });

@@ -9,6 +9,7 @@ import {
   type ClaseFuenteType,
   type FuenteNota,
   type GeneroPeriodistico,
+  type PreAnalisisResultado,
 } from '../lib/editorial-schemas';
 import { contarPalabras, REGLAS, type Formato } from '../lib/editorial-validator';
 
@@ -96,6 +97,9 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
   const [discoverError, setDiscoverError] = useState('');
   const [candidates, setCandidates] = useState<DiscoveredCandidate[]>([]);
   const [discoverStats, setDiscoverStats] = useState<{ gdeltCount: number; rssCount: number; errors: number; gdeltError?: string | null } | null>(null);
+  const [preanalyzing, setPreanalyzing] = useState<{ title: string; publisher: string; url: string } | null>(null);
+  const [preanalysis, setPreanalysis] = useState<PreAnalisisResultado | null>(null);
+  const [preanalysisError, setPreanalysisError] = useState('');
 
   const maxObs = formato === 'nota_breve' ? 5 : 8;
   const maxCitas = formato === 'nota_breve' ? 3 : 6;
@@ -174,44 +178,180 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
     }
   }
 
+  function mergeCoverageFuente(
+    prev: FuenteRow[],
+    coverageRow: FuenteRow,
+    origin: 'gdelt' | 'rss' | 'manual',
+  ): FuenteRow[] {
+    const cleanUrl = coverageRow.url;
+    const isRadar = origin !== 'manual';
+    const filtered = prev.filter((f) => {
+      if (f.clase === 'cobertura_analizada') {
+        if (isRadar) return false;
+        return Boolean(f.url.trim() || f.titulo_corto.trim()) && sanitizeSourceUrl(f.url) !== cleanUrl;
+      }
+      if (isRadar && f.clase === 'contexto' && f.url === GDELT_URL && origin !== 'gdelt') {
+        return false;
+      }
+      return true;
+    });
+    const next = [coverageRow, ...filtered];
+    if (origin === 'gdelt' && !next.some((f) => f.url === GDELT_URL)) {
+      next.push({
+        url: GDELT_URL,
+        clase: 'contexto',
+        titulo_corto: 'Descubrimiento de cobertura en índice abierto GDELT DOC 2.0',
+        organismo_o_medio: GDELT_NAME,
+        fecha_documento: coverageRow.fecha_documento,
+        revisada: false,
+      });
+    }
+    return next;
+  }
+
+  async function analyzeAndLoadCoverage(target: {
+    url: string;
+    title: string;
+    publisher: string;
+    fecha_documento?: string;
+    origin: 'gdelt' | 'rss' | 'manual';
+  }) {
+    if (preanalyzing) return;
+    const cleanUrl = sanitizeSourceUrl(target.url);
+    const cleanTitle = target.title.trim() || 'Nota periodística seleccionada';
+    const cleanPublisher = target.publisher.trim() || 'Medio analizado';
+    const isRadar = target.origin !== 'manual';
+
+    setError('');
+    setErrorDetails([]);
+    setSuccess('');
+    setPreanalysisError('');
+    setPreanalyzing({ title: cleanTitle, publisher: cleanPublisher, url: cleanUrl });
+
+    try {
+      const response = await fetch('/api/admin/editorial/preanalyze', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        cache: 'no-store',
+        body: JSON.stringify({
+          url: cleanUrl,
+          title: cleanTitle.slice(0, 350),
+          publisher: cleanPublisher.slice(0, 120),
+          ...(target.fecha_documento ? { fecha_documento: target.fecha_documento } : {}),
+          origin: target.origin,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.preanalysis) {
+        if (response.status === 401) throw new Error('Sesión expirada. Volvé a iniciar sesión.');
+        const code = typeof data.error === 'string' && data.error ? ` (${data.error})` : '';
+        throw new Error(`No se pudo completar el análisis previo${code}. Podés cargar tus observaciones manualmente.`);
+      }
+
+      const result = data.preanalysis as PreAnalisisResultado;
+      setPreanalysis(result);
+      setGenero(result.genero);
+      setTitularAnalizado(result.titular_exacto.slice(0, 300));
+      setLecturaCompleta(result.estado_lectura === 'completa');
+      if (isRadar || result.actores_clave.length > 0) {
+        setActoresInput(result.actores_clave.join(', '));
+      }
+      if (result.observaciones_sugeridas.length > 0) {
+        const padded = [...result.observaciones_sugeridas];
+        while (padded.length < 3) padded.push('');
+        setObservaciones(padded.slice(0, maxObs));
+      } else if (isRadar) {
+        setObservaciones(['', '', '']);
+      }
+      if (isRadar || result.que_falta_sugerido) {
+        setQueFalta(result.que_falta_sugerido);
+      }
+      if (result.citas_sugeridas.length > 0) {
+        setCitas(result.citas_sugeridas.slice(0, maxCitas).map((c) => ({ texto: c.texto, url: c.url })));
+      } else {
+        setCitas([]);
+      }
+      if (result.cifras_sugeridas.length > 0) {
+        setCifras(
+          result.cifras_sugeridas.slice(0, 10).map((cf) => ({
+            valor: cf.valor,
+            unidad: cf.unidad,
+            periodo: cf.periodo,
+            base_comparativa: cf.base_comparativa ?? '',
+            url: cf.url,
+          })),
+        );
+      } else if (isRadar) {
+        setCifras([]);
+      }
+
+      const coverageRow: FuenteRow = {
+        url: cleanUrl,
+        clase: 'cobertura_analizada',
+        titulo_corto: result.titular_exacto.slice(0, 120),
+        organismo_o_medio: cleanPublisher.slice(0, 120),
+        fecha_documento: result.fecha_pieza || target.fecha_documento || todayIsoDate(),
+        revisada: false,
+      };
+      setFuentes((prev) => mergeCoverageFuente(prev, coverageRow, target.origin));
+      setSuccess(
+        `Diagnóstico completado (${GENERO_DEFINICIONES[result.genero].label} · lectura ${result.estado_lectura}). Revisá los puntos clave y marcá la casilla de fuente revisada antes de generar.`,
+      );
+    } catch (cause) {
+      const fallbackGenero = sugerirGeneroPorTitular(cleanTitle, cleanUrl);
+      const fecha = target.fecha_documento ?? todayIsoDate();
+      setGenero(fallbackGenero);
+      setTitularAnalizado(cleanTitle.slice(0, 300));
+      setLecturaCompleta(false);
+      if (isRadar) {
+        setActoresInput('');
+        setObservaciones(['', '', '']);
+        setQueFalta('');
+        setCitas([]);
+        setCifras([]);
+      }
+      setPreanalysis(null);
+      setPreanalysisError(cause instanceof Error ? cause.message : 'No se pudo completar el análisis previo.');
+      const coverageRow: FuenteRow = {
+        url: cleanUrl,
+        clase: 'cobertura_analizada',
+        titulo_corto: cleanTitle.slice(0, 120),
+        organismo_o_medio: cleanPublisher.slice(0, 120),
+        fecha_documento: fecha,
+        revisada: false,
+      };
+      setFuentes((prev) => mergeCoverageFuente(prev, coverageRow, target.origin));
+    } finally {
+      setPreanalyzing(null);
+    }
+  }
+
   function applyCandidateAsCoverage(item: DiscoveredCandidate) {
     const fecha = item.observedAt && !Number.isNaN(Date.parse(item.observedAt))
       ? new Date(item.observedAt).toISOString().slice(0, 10)
       : todayIsoDate();
-    const cleanUrl = sanitizeSourceUrl(item.sourceUrl);
-    const cleanTitle = item.title.trim();
-    const suggestedGenero = sugerirGeneroPorTitular(cleanTitle);
-
-    const coverageRow: FuenteRow = {
-      url: cleanUrl,
-      clase: 'cobertura_analizada',
-      titulo_corto: cleanTitle.slice(0, 120),
-      organismo_o_medio: item.publisher.trim().slice(0, 120),
+    void analyzeAndLoadCoverage({
+      url: item.sourceUrl,
+      title: item.title,
+      publisher: item.publisher,
       fecha_documento: fecha,
-      revisada: false,
-    };
-    setTitularAnalizado(cleanTitle.slice(0, 300));
-    setGenero(suggestedGenero);
-    setLecturaCompleta(false);
-    setFuentes((prev) => {
-      const withoutEmptyCoverage = prev.filter((f) => !(f.clase === 'cobertura_analizada' && !f.url.trim() && !f.titulo_corto.trim()));
-      const next = [...withoutEmptyCoverage, coverageRow];
-      if (item.origin === 'gdelt' && !next.some((f) => f.url === GDELT_URL)) {
-        next.push({
-          url: GDELT_URL,
-          clase: 'contexto',
-          titulo_corto: 'Descubrimiento de cobertura en índice abierto GDELT DOC 2.0',
-          organismo_o_medio: GDELT_NAME,
-          fecha_documento: fecha,
-          revisada: false,
-        });
-      }
-      return next;
+      origin: item.origin,
     });
-    setError('');
-    setSuccess(
-      `Cobertura cargada como «cobertura_analizada» (género sugerido: ${GENERO_DEFINICIONES[suggestedGenero].label}). Leé la pieza completa, marcá la casilla de revisión y si tenés un documento oficial externo cargalo como fuente primaria.`,
-    );
+  }
+
+  function analyzeManualCoverage() {
+    const firstCoverage = fuentes.find((f) => f.clase === 'cobertura_analizada') ?? fuentes[0];
+    if (!firstCoverage?.url.trim()) {
+      setPreanalysisError('Cargá primero la URL HTTPS de la cobertura analizada para analizarla.');
+      return;
+    }
+    void analyzeAndLoadCoverage({
+      url: firstCoverage.url,
+      title: titularAnalizado.trim() || firstCoverage.titulo_corto.trim() || 'Cobertura periodística',
+      publisher: firstCoverage.organismo_o_medio.trim() || 'Medio analizado',
+      fecha_documento: firstCoverage.fecha_documento || todayIsoDate(),
+      origin: 'manual',
+    });
   }
 
   function changeFormato(next: Formato) {
@@ -281,6 +421,7 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
       setTitularAnalizado('');
       setActoresInput('');
       setLecturaCompleta(false);
+      setPreanalysis(null);
       setCitas([]);
       setCifras([]);
       setFuentes([emptyFuente('cobertura_analizada')]);
@@ -333,23 +474,114 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
         )}
         {candidates.length > 0 && (
           <ul className="radar-list">
-            {candidates.map((item) => (
-              <li key={item.id}>
-                <div>
-                  <span className={`admin-pill ${item.origin === 'gdelt' ? 'gdelt' : 'approved'}`}>
-                    {item.origin === 'gdelt' ? 'GDELT' : 'RSS'}
-                  </span>
-                  <b>{item.title}</b>
-                  <small>{item.publisher} · {item.sourceUrl}</small>
-                </div>
-                <button type="button" className="secondary" onClick={() => applyCandidateAsCoverage(item)}>
-                  Cargar como cobertura analizada
-                </button>
-              </li>
-            ))}
+            {candidates.map((item) => {
+              const generoRadar = sugerirGeneroPorTitular(item.title, item.sourceUrl);
+              return (
+                <li key={item.id}>
+                  <div>
+                    <div className="admin-pill-row">
+                      <span className={`admin-pill ${item.origin === 'gdelt' ? 'gdelt' : 'approved'}`}>
+                        {item.origin === 'gdelt' ? 'GDELT' : 'RSS'}
+                      </span>
+                      <span className="admin-pill formato">
+                        {GENERO_DEFINICIONES[generoRadar].label}
+                      </span>
+                    </div>
+                    <b>{item.title}</b>
+                    <small>{item.publisher} · {item.sourceUrl}</small>
+                  </div>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={Boolean(preanalyzing)}
+                    onClick={() => applyCandidateAsCoverage(item)}
+                  >
+                    Analizar y cargar nota
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>
+
+      {preanalyzing && (
+        <div
+          className="preanalyze-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-busy="true"
+          aria-labelledby="preanalyze-loading-title"
+        >
+          <div className="preanalyze-dialog">
+            <div className="preanalyze-spinner" aria-hidden="true" />
+            <p className="eyebrow">Paso previo · Diagnóstico editorial</p>
+            <h3 id="preanalyze-loading-title">Analizando categoría y puntos clave de la nota…</h3>
+            <p className="preanalyze-target">
+              <strong>{preanalyzing.publisher}</strong> · {preanalyzing.title}
+            </p>
+            <ol className="preanalyze-steps">
+              <li>1. Validando lectura útil y metadatos de la URL (Regla 0)…</li>
+              <li>2. Identificando género periodístico y qué SÍ auditar / qué NO exigir…</li>
+              <li>3. Extrayendo actores concretos, cifras y ejes importantes para la crítica…</li>
+            </ol>
+          </div>
+        </div>
+      )}
+
+      {preanalysisError && (
+        <div role="alert" className="admin-error" style={{ marginBottom: 16 }}>
+          {preanalysisError}
+        </div>
+      )}
+
+      {preanalysis && (
+        <section className="preanalysis-panel" aria-label="Diagnóstico previo de la pieza">
+          <div className="preanalysis-head">
+            <div className="admin-pill-row">
+              <span className="admin-pill">{GENERO_DEFINICIONES[preanalysis.genero].label}</span>
+              <span className="admin-pill formato">Confianza {Math.round(preanalysis.confianza * 100)}%</span>
+              <span className={`admin-pill ${preanalysis.estado_lectura === 'completa' ? 'approved' : 'rejected'}`}>
+                Lectura: {preanalysis.estado_lectura}
+                {preanalysis.palabras_utiles > 0 ? ` (~${preanalysis.palabras_utiles} pal.)` : ''}
+              </span>
+              <span className="admin-pill gdelt">
+                {preanalysis.analisis_modo === 'ia_y_lectura'
+                  ? 'IA + lectura verificada'
+                  : preanalysis.analisis_modo === 'ia_solo_metadatos'
+                    ? 'IA (sin cuerpo completo)'
+                    : 'Heurístico'}
+              </span>
+            </div>
+            <button type="button" className="link-reset" onClick={() => setPreanalysis(null)}>
+              Ocultar diagnóstico
+            </button>
+          </div>
+          <h3>Puntos clave detectados para realizar la crítica</h3>
+          <p className="preanalysis-meta">
+            <strong>Titular:</strong> {preanalysis.titular_exacto} · <strong>Autor:</strong> {preanalysis.autor_pieza} ·{' '}
+            <strong>Fecha:</strong> {preanalysis.fecha_pieza}
+          </p>
+          <p className="preanalysis-reason">{preanalysis.evidencia_clasificacion}</p>
+          {preanalysis.aviso_lectura && (
+            <p className="preanalysis-warning">{preanalysis.aviso_lectura}</p>
+          )}
+          <div className="preanalysis-points">
+            {preanalysis.puntos_critica.map((pt, idx) => (
+              <article className="preanalysis-point-card" key={idx}>
+                <span className="source-meta">{pt.dimension}</span>
+                <strong>{pt.punto}</strong>
+                <small>{pt.por_que_importa}</small>
+              </article>
+            ))}
+          </div>
+          {preanalysis.fuente_primaria_recomendada && (
+            <p className="preanalysis-primary-hint">
+              <strong>Fuente primaria sugerida para contrastar:</strong> {preanalysis.fuente_primaria_recomendada}
+            </p>
+          )}
+        </section>
+      )}
 
       <form onSubmit={(event) => void submit(event)} className="editor-notes-form">
         <fieldset>
@@ -550,6 +782,9 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
             </div>
           ))}
           <div className="admin-actions">
+            <button type="button" className="secondary" disabled={Boolean(preanalyzing)} onClick={() => analyzeManualCoverage()}>
+              {preanalyzing ? 'Analizando enlace…' : 'Analizar enlace y clasificar'}
+            </button>
             <button type="button" className="secondary" onClick={() => setFuentes((prev) => [...prev, emptyFuente('cobertura_analizada')])}>
               + Cobertura analizada
             </button>

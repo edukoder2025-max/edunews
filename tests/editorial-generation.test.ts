@@ -265,3 +265,44 @@ test('first pass transient failure stops at 2 attempts; permanent errors and mis
     assert.equal(calls, 0);
   });
 });
+
+test('buildGenerationPrompt tailors paragraph guidance to classified genre and rejects genre drift from Gemini', async () => {
+  const entrevistaNotas: NotasEditor = {
+    ...sampleNotas,
+    formato: 'nota_breve',
+    genero: 'entrevista',
+    observaciones: [
+      'En la entrevista, el entrevistado atribuye demoras sin respaldo documental ni repregunta.',
+      'El titular presenta como hecho comprobado una estimación de 12 casos sin metodología.',
+      'El cuestionario omite contexto sobre el rol institucional de la persona entrevistada.',
+    ],
+    fuentes: [sampleNotas.fuentes[1]],
+  };
+  const promptEntrevista = buildGenerationPrompt(entrevistaNotas);
+  assert.match(promptEntrevista, /Qué entrevista auditas/);
+  assert.match(promptEntrevista, /repreguntas ausentes/i);
+
+  const validNotaBreve = REGLAS.nota_breve.porParrafo.map((r) => makeWords(Math.round((r.min + r.max) / 2)));
+  const roles: string[] = [];
+  const res = await generateEditorialDraft(entrevistaNotas, async (_prompt, role) => {
+    roles.push(role);
+    if (roles.length === 1) {
+      return JSON.stringify({
+        formato: 'nota_breve',
+        genero: 'noticia_dura',
+        titulo: 'Entrevista auditada',
+        bajada: 'Lectura de repregunta y encuadre.',
+        parrafos: validNotaBreve,
+      });
+    }
+    return JSON.stringify({
+      formato: 'nota_breve',
+      genero: 'entrevista',
+      titulo: 'Entrevista auditada',
+      bajada: 'Lectura de repregunta y encuadre.',
+      parrafos: validNotaBreve,
+    });
+  });
+  assert.deepEqual(roles, ['GENERADORA', 'EDITORA']);
+  assert.equal(res.borrador.genero, 'entrevista');
+});

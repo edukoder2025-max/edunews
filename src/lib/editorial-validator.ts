@@ -104,12 +104,20 @@ export const ATRIBUCION_DE_INTENCION: RegExp[] = [
 export const APERTURAS_PROHIBIDAS: RegExp[] = [/^\s*el presente an[aá]lisis/i];
 
 const CRITICAS_PROHIBIDAS_ENTREVISTA: RegExp[] = [
-  /\b(una sola visi[oó]n|una sola fuente|falta de contraparte|sin contracara|no incluye otras voces|relato [uú]nico)\b/i,
+  /\b(una sola visi[oó]n|una sola fuente|una [uú]nica voz|solo recoge una voz|falta de contraparte|ausencia de contraparte|sin contracara|no incluye otras voces|falta de otras voces|sin contraste de voces|visi[oó]n unilateral|relato [uú]nico)\b/i,
   /\b(?:omite|omiten|sin incluir) (?:la|las) versi[oó]n(?:es)? (?:oficial|institucional|de las empresas|de los actores)\b/i,
 ];
 
 const CRITICAS_PROHIBIDAS_OPINION: RegExp[] = [
   /\b(falta de neutralidad|sin equilibrio de voces|deber[ií]a ser neutral|exige imparcialidad)\b/i,
+];
+
+const CRITICAS_PROHIBIDAS_NOTICIA_DURA: RegExp[] = [
+  /\b(falta de an[aá]lisis hist[oó]rico extenso|ausencia de contexto hist[oó]rico profundo|debi[oó] incluir una investigaci[oó]n profunda)\b/i,
+];
+
+const CRITICAS_PROHIBIDAS_GACETILLA: RegExp[] = [
+  /\b(no cumple est[aá]ndares de investigaci[oó]n period[ií]stica|falta de investigaci[oó]n profunda)\b/i,
 ];
 
 const FRASES_VAGAS_ACTORES: RegExp[] = [
@@ -202,6 +210,20 @@ export function validarBorrador(
     for (const re of CRITICAS_PROHIBIDAS_OPINION) {
       if (re.test(todo)) {
         errores.push('Inconsistencia de género (opinión): no exijas neutralidad ni balance de voces a una columna de opinión; auditá datos base y consistencia lógica.');
+        break;
+      }
+    }
+  } else if (generoActivo === 'noticia_dura') {
+    for (const re of CRITICAS_PROHIBIDAS_NOTICIA_DURA) {
+      if (re.test(todo)) {
+        errores.push('Inconsistencia de género (noticia dura): no exijas análisis histórico extenso ni investigación de largo aliento a una cobertura de coyuntura.');
+        break;
+      }
+    }
+  } else if (generoActivo === 'gacetilla') {
+    for (const re of CRITICAS_PROHIBIDAS_GACETILLA) {
+      if (re.test(todo)) {
+        errores.push('Inconsistencia de género (gacetilla): auditá transparencia comercial/editorial y afirmaciones promocionales sin chequeo, no estándares de investigación.');
         break;
       }
     }
