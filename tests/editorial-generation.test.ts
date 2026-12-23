@@ -322,8 +322,8 @@ test('editorial generator fails over from overloaded primary model to fallback m
     });
     assert.equal(result.state, 'pending');
     assert.equal(requestedUrls.length, 2);
-    assert.match(requestedUrls[0]!, /models\/gemini-4-hydrogen:generateContent$/);
-    assert.match(requestedUrls[1]!, /models\/gemini-2\.5-flash-lite:generateContent$/);
-    assert.deepEqual(recordedModels, ['gemini-4-hydrogen', 'gemini-2.5-flash-lite']);
+    assert.match(requestedUrls[0]!, /models\/gemini-2\.5-flash:generateContent$/);
+    assert.match(requestedUrls[1]!, /models\/gemini-2\.5-pro:generateContent$/);
+    assert.deepEqual(recordedModels, ['gemini-2.5-flash', 'gemini-2.5-pro']);
   });
 });

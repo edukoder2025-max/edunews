@@ -252,7 +252,9 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.preanalysis) {
         if (response.status === 401) throw new Error('Sesión expirada. Volvé a iniciar sesión.');
-        const code = typeof data.error === 'string' && data.error ? ` (${data.error})` : '';
+        const code = typeof data.error === 'string' && data.error
+          ? ` (${data.error})`
+          : ` (HTTP ${response.status})`;
         throw new Error(`No se pudo completar el análisis previo${code}. Podés cargar tus observaciones manualmente.`);
       }
 

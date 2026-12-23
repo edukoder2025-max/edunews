@@ -13,11 +13,11 @@ import {
   type PreAnalisisResultado,
 } from './editorial-schemas';
 import { contarPalabras } from './editorial-validator';
-import { assertGeminiRolesConfigured, callGemini, type GeminiTextGenerator } from './gemini';
+import { assertGeminiRolesConfigured, callGemini, warmGeminiModelCache, type GeminiTextGenerator } from './gemini';
 
 const MAX_PREANALYZE_BODY_BYTES = 64_000;
 const MAX_HTML_BYTES = 750_000;
-const FETCH_TIMEOUT_MS = 7_000;
+const FETCH_TIMEOUT_MS = 4_500;
 const MIN_COMPLETE_WORDS = 150;
 const MAX_EPHEMERAL_CHARS_FOR_GEMINI = 9_000;
 
@@ -347,6 +347,7 @@ async function fetchEphemeralArticleSignals(
 ): Promise<EphemeralArticleSignals> {
   const fetcher = deps.fetcher ?? fetch;
   const skipDnsLookup = Boolean(deps.fetcher) && !deps.lookupHost;
+  const deadlineSignal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
   let currentUrl = cleanUrl;
 
   try {
@@ -356,7 +357,7 @@ async function fetchEphemeralArticleSignals(
         method: 'GET',
         cache: 'no-store',
         redirect: 'manual',
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        signal: deadlineSignal,
         headers: {
           Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
           'Accept-Language': 'es-AR,es;q=0.9',
@@ -718,17 +719,21 @@ export async function runEditorialPreanalysis(
     return buildHeuristicPreanalysis(metaInput, fallbackSignals);
   }
 
-  const signals = await fetchEphemeralArticleSignals(cleanUrl, metaInput.title, deps);
+  const [signals] = await Promise.all([
+    fetchEphemeralArticleSignals(cleanUrl, metaInput.title, deps),
+    deps.generator || deps.fetcher ? Promise.resolve([]) : warmGeminiModelCache('GENERADORA'),
+  ]);
 
   try {
     const generator: GeminiTextGenerator = deps.generator ?? (() => {
       assertGeminiRolesConfigured(['GENERADORA']);
       return (prompt, role) => callGemini(prompt, role, deps.fetcher, deps.sleeper, {
-        maxAttempts: 3,
-        baseDelayMs: 1_000,
+        maxAttempts: 2,
+        baseDelayMs: 600,
+        timeoutMs: 12_000,
         retryMalformedResponse: false,
-        onBeforeAttempt: async (_attemptRole, model) => {
-          await deps.recordAttempt?.(model);
+        onBeforeAttempt: (_attemptRole, model) => {
+          void Promise.resolve(deps.recordAttempt?.(model)).catch(() => undefined);
         },
       });
     })();

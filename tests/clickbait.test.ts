@@ -201,12 +201,50 @@ test('callGemini rotates through active default and fallback models on 503 and 4
     });
     assert.equal(JSON.parse(out).criterios.length, 5);
     assert.deepEqual(urls, [
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent',
     ]);
     // 404 advances immediately (0 delay recorded), 503 sleeps 700ms (attempt index 1 -> 350 * 2).
     assert.deepEqual(delays, [700]);
+  } finally {
+    if (oldGenerator === undefined) delete process.env.GEMINI_GENERADORA_API_KEY;
+    else process.env.GEMINI_GENERADORA_API_KEY = oldGenerator;
+  }
+});
+
+test('callGemini dynamically discovers live generateContent models from GET /v1beta/models on 404 or 503', async () => {
+  const oldGenerator = process.env.GEMINI_GENERADORA_API_KEY;
+  process.env.GEMINI_GENERADORA_API_KEY = 'synthetic-discovery-unique-key-123';
+  const calls: string[] = [];
+  try {
+    const out = await callGemini(
+      'synthetic discovery prompt',
+      'GENERADORA',
+      async (input, init) => {
+        const url = String(input);
+        calls.push(`${init?.method ?? 'GET'} ${url}`);
+        if (url.includes('/v1beta/models?pageSize=')) {
+          return Response.json({
+            models: [
+              { name: 'models/embedding-001', supportedGenerationMethods: ['embedContent'] },
+              { name: 'models/gemini-live-test', supportedGenerationMethods: ['generateContent'] },
+              { name: 'models/gemini-3.5-flash-synth', supportedGenerationMethods: ['generateContent'] },
+            ],
+          });
+        }
+        if (calls.length === 1) return new Response('missing model', { status: 404 });
+        return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(fixtureAnalysis) }] } }] });
+      },
+      async () => undefined,
+      { enableModelDiscovery: true },
+    );
+    assert.equal(JSON.parse(out).criterios.length, 5);
+    assert.deepEqual(calls, [
+      'POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+      'GET https://generativelanguage.googleapis.com/v1beta/models?pageSize=100',
+      'POST https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-synth:generateContent',
+    ]);
   } finally {
     if (oldGenerator === undefined) delete process.env.GEMINI_GENERADORA_API_KEY;
     else process.env.GEMINI_GENERADORA_API_KEY = oldGenerator;

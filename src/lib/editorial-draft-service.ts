@@ -88,11 +88,13 @@ function mapUnavailableError(error: unknown): { status: number; body: Record<str
         },
       };
     }
+    const modelNoteMatch = /\(modelo ([a-zA-Z0-9._-]+)\)/.exec(message);
+    const modelNote = modelNoteMatch?.[1] ? ` (modelo ${modelNoteMatch[1]})` : '';
     return {
       status: 502,
       body: {
         error: 'gemini_upstream_rejected',
-        detail: `Gemini rechazó la solicitud con HTTP ${upstreamStatus}.`,
+        detail: `Gemini rechazó la solicitud con HTTP ${upstreamStatus}${modelNote}.`,
       },
     };
   }
