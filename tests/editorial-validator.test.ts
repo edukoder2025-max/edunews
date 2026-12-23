@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   BorradorSchema,
   construirTextoNotas,
+  normalizeTablaContrasteRow,
   NotasEditorGeneracionSchema,
   NotasEditorSchema,
   sanitizeSourceUrl,
@@ -334,4 +335,70 @@ test('nota_breve allows reviewed cobertura_analizada without primary source, enf
     ).errores.some((e) => e.includes('Inconsistencia de género (gacetilla)')),
     true,
   );
+});
+
+test('validator rejects outlet-only contrast rows, moral condemnations, and normalizes lo_que_dice_el_medio', () => {
+  const parrafos = REGLAS.nota_breve.porParrafo.map((r) => rel(Math.round((r.min + r.max) / 2)));
+
+  const normalizedNew = normalizeTablaContrasteRow({
+    dimension: 'Enfoque',
+    lo_que_dice_el_medio: 'Afirma que el gasto creció sin citar base',
+    evidencia: 'El acta no detalla el acumulado previo',
+  });
+  assert.equal(normalizedNew?.lo_que_dice_el_medio, 'Afirma que el gasto creció sin citar base');
+
+  const normalizedLegacy = normalizeTablaContrasteRow({
+    dimension: 'Enfoque',
+    medio: 'Sostiene una lectura parcial',
+    evidencia: 'Falta documento oficial',
+  });
+  assert.equal(normalizedLegacy?.lo_que_dice_el_medio, 'Sostiene una lectura parcial');
+
+  const outletOnly = validarBorrador(
+    {
+      formato: 'nota_breve',
+      genero: 'noticia_dura',
+      titulo: 'Auditoría sobre cobertura de coyuntura',
+      bajada: 'Una bajada propia concisa.',
+      parrafos,
+      tabla_contraste: [
+        { dimension: 'Foco', lo_que_dice_el_medio: 'CIPER Chile', evidencia: 'Sin documento adjunto' },
+      ],
+    },
+    { genero: 'noticia_dura', mediosAnalizados: ['CIPER Chile'], citas: [], textoNotas: '' },
+  );
+  assert.equal(outletOnly.ok, false);
+  assert.ok(outletOnly.errores.some((e) => e.includes('no puede limitarse al nombre del medio')));
+
+  const validContrast = validarBorrador(
+    {
+      formato: 'nota_breve',
+      genero: 'noticia_dura',
+      titulo: 'Auditoría sobre cobertura de coyuntura',
+      bajada: 'Una bajada propia concisa.',
+      parrafos,
+      tabla_contraste: [
+        {
+          dimension: 'Foco',
+          lo_que_dice_el_medio: 'Afirma demoras sin fecha oficial de cierre',
+          evidencia: 'No cita resolución vigente',
+        },
+      ],
+    },
+    { genero: 'noticia_dura', mediosAnalizados: ['CIPER Chile'], citas: [], textoNotas: '' },
+  );
+  assert.equal(validContrast.ok, true);
+
+  const moralCondemn = validarBorrador(
+    {
+      formato: 'nota_breve',
+      genero: 'noticia_dura',
+      titulo: 'Auditoría sobre cobertura',
+      bajada: 'Una bajada propia concisa.',
+      parrafos: [...parrafos.slice(0, 3), `${parrafos[3]} parece dictar condenas morales sin contexto.`],
+    },
+    { genero: 'noticia_dura', citas: [], textoNotas: '' },
+  );
+  assert.equal(moralCondemn.ok, false);
+  assert.ok(moralCondemn.errores.some((e) => e.includes('Atribución de intención')));
 });

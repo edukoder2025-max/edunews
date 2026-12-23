@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   assertSafePublicHttpsUrl,
+  buildPreAnalysisPrompt,
   extractEphemeralArticleSignals,
   handleEditorialPreanalysisRequest,
   runEditorialPreanalysis,
@@ -83,6 +84,16 @@ test('extractEphemeralArticleSignals classifies completa, incompleta, and bloque
   assert.equal(ok.autorExtraido, 'Periodista Demo');
   assert.equal(ok.fechaExtraida, '2026-12-22');
   assert.equal(ok.textoEphemero.includes('window.__SECRET_SCRIPT'), false);
+
+  const prePrompt = buildPreAnalysisPrompt({
+    url: 'https://medio.example.org/test',
+    title: 'Titular de prueba',
+    publisher: 'Medio Demo',
+    fecha: '2026-12-23',
+    signals: ok,
+  });
+  assert.match(prePrompt, /base_comparativa/);
+  assert.match(prePrompt, /veinte mil inscriptos/);
 
   const shortHtml = '<html><body><article><p>Solo veinte palabras breves de adelanto insuficiente para auditar.</p></article></body></html>';
   const shortRes = extractEphemeralArticleSignals(shortHtml, 'Corta');

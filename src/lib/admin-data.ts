@@ -7,6 +7,7 @@ import {
   GeneroSchema,
   NotasEditorSchema,
   type GeneroPeriodistico,
+  type TablaContrasteFila,
 } from './editorial-schemas';
 import { validarBorrador, type Formato } from './editorial-validator';
 import { listRecentPublishedAperturas } from './editorial-draft-persistence';
@@ -154,7 +155,7 @@ export async function decideEditorialItem(value: string, decision: AdminDecision
 }
 
 export type InformeUpdateInput =
-  | { titulo: string; bajada: string; parrafos: string[] }
+  | { titulo: string; bajada: string; parrafos: string[]; tabla_contraste?: TablaContrasteFila[] }
   | { title: string; reportText: string; comparisonText: string };
 
 export async function updateEditorialInforme(value: string, changes: InformeUpdateInput) {
@@ -193,6 +194,7 @@ export async function updateEditorialInforme(value: string, changes: InformeUpda
       bajada: nextBajada,
       parrafos: cleanParrafos,
       report_text: cleanParrafos.join('\n\n'),
+      ...(changes.tabla_contraste !== undefined ? { tabla_contraste: changes.tabla_contraste } : {}),
     };
   } else {
     nextTitulo = changes.title.trim();
@@ -356,6 +358,9 @@ export async function publishEditorialInforme(value: string, adminEmail: string,
     {
       genero: notasParsed.data.genero,
       actoresClave: notasParsed.data.actores_clave,
+      mediosAnalizados: notasParsed.data.fuentes
+        .filter((f) => f.clase === 'cobertura_analizada')
+        .map((f) => f.organismo_o_medio),
       citas: notasParsed.data.citas,
       textoNotas: construirTextoNotas(notasParsed.data),
     },

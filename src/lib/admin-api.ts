@@ -1,6 +1,7 @@
 import { requireAdmin } from './admin-auth';
 import type { SupabaseRuntimeProbeResult } from './admin-data';
 import { isBrevoConfigured } from './brevo-newsletter';
+import { normalizeTablaContrasteRow, type TablaContrasteFila } from './editorial-schemas';
 import { isGoogleDonationsConfigured } from './google-donations';
 import { isGoogleSearchConsoleConfigured } from './google-search-console';
 
@@ -74,7 +75,7 @@ export async function updateItem(request: Request, id: string): Promise<Response
   };
 
   let changes:
-    | { titulo: string; bajada: string; parrafos: string[] }
+    | { titulo: string; bajada: string; parrafos: string[]; tabla_contraste?: TablaContrasteFila[] }
     | { title: string; reportText: string; comparisonText: string };
 
   if ('parrafos' in body) {
@@ -92,7 +93,23 @@ export async function updateItem(request: Request, id: string): Promise<Response
     ) {
       return json({ error: 'invalid_parrafos' }, 400);
     }
-    changes = { titulo: body.titulo, bajada: body.bajada, parrafos: body.parrafos as string[] };
+    let cleanTabla: TablaContrasteFila[] | undefined;
+    if ('tabla_contraste' in body && body.tabla_contraste !== undefined) {
+      if (!Array.isArray(body.tabla_contraste) || body.tabla_contraste.length > 5) {
+        return json({ error: 'invalid_tabla_contraste' }, 400);
+      }
+      const normalized = body.tabla_contraste.map((row) => normalizeTablaContrasteRow(row));
+      if (normalized.some((r) => r === null)) {
+        return json({ error: 'invalid_tabla_contraste' }, 400);
+      }
+      cleanTabla = normalized.filter((r): r is TablaContrasteFila => r !== null);
+    }
+    changes = {
+      titulo: body.titulo,
+      bajada: body.bajada,
+      parrafos: body.parrafos as string[],
+      ...(cleanTabla !== undefined ? { tabla_contraste: cleanTabla } : {}),
+    };
   } else {
     const { title, reportText, comparisonText } = body;
     if (typeof title !== 'string' || !title.trim() || title.trim().length > 240) return json({ error: 'invalid_title' }, 400);

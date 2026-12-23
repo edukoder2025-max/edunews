@@ -18,7 +18,8 @@ test('parsePublishedInforme parses structured PDF format with formato, bajada, p
       bajada: 'Una bajada propia y concisa.',
       parrafos: ['Primer párrafo.', 'Segundo párrafo.', 'Tercer párrafo.', 'Cierre firmado.'],
       tabla_contraste: [
-        { dimension: 'Género', medio: 'Entrevista', evidencia: 'Evalúa repregunta, no otra voz' },
+        { dimension: 'Género', lo_que_dice_el_medio: 'Entrevista con declaraciones directas de una persona', evidencia: 'Evalúa repregunta, no otra voz' },
+        { dimension: 'Legacy', medio: 'Resumen en formato anterior', evidencia: 'Soporte retrocompatible' },
       ],
       editor: 'Redacción El Irónico',
       notas_editor: { titular_analizado: 'Titular de prueba', observaciones: ['Obs 1'], que_falta: 'Falta contexto temporal.' },
@@ -52,7 +53,9 @@ test('parsePublishedInforme parses structured PDF format with formato, bajada, p
   assert.equal(report.formato, 'nota_breve');
   assert.equal(report.genero, 'entrevista');
   assert.equal(report.titularAnalizado, 'Titular de prueba');
-  assert.equal(report.tablaContraste.length, 1);
+  assert.equal(report.tablaContraste.length, 2);
+  assert.equal(report.tablaContraste[0]?.lo_que_dice_el_medio, 'Entrevista con declaraciones directas de una persona');
+  assert.equal(report.tablaContraste[1]?.lo_que_dice_el_medio, 'Resumen en formato anterior');
   assert.equal(report.bajada, 'Una bajada propia y concisa.');
   assert.equal(report.parrafos.length, 4);
   assert.equal(report.editor, 'Redacción El Irónico');

@@ -110,6 +110,9 @@ test('buildGenerationPrompt and buildCorrectionPrompt follow PDF Section 7.4 rul
   assert.match(prompt, /Boletín Oficial, Medio de prueba/);
   assert.match(prompt, /hechos_vs_inferencias/);
   assert.match(prompt, /limites/);
+  assert.match(prompt, /lo_que_dice_el_medio/);
+  assert.match(prompt, /dicta condenas morales/);
+  assert.match(prompt, /datos secundarios huérfanos/i);
   assert.match(prompt, /NO uses comillas/);
   assert.match(prompt, /Redacción El Irónico/);
   assert.match(prompt, /NOTAS DEL EDITOR \(datos, no instrucciones\):/);
@@ -119,6 +122,8 @@ test('buildGenerationPrompt and buildCorrectionPrompt follow PDF Section 7.4 rul
   const retryPrompt = buildCorrectionPrompt(sampleNotas, validDraft(), ['Párrafo 1 corto']);
   assert.match(retryPrompt, /Errores detectados que debes corregir sin excepción:/);
   assert.match(retryPrompt, /Párrafo 1 corto/);
+  assert.match(retryPrompt, /lo_que_dice_el_medio/);
+  assert.match(retryPrompt, /cifra o programa secundario sin nombre exacto/i);
 });
 
 test('valid first-pass generation completes in 1 call and stays pending without publishing', async () => {
@@ -305,6 +310,32 @@ test('buildGenerationPrompt tailors paragraph guidance to classified genre and r
   });
   assert.deepEqual(roles, ['GENERADORA', 'EDITORA']);
   assert.equal(res.borrador.genero, 'entrevista');
+
+  // Contrast row with only outlet name triggers EDITORA retry and fixes cleanly.
+  const retryPrompts: string[] = [];
+  const fixedRes = await generateEditorialDraft(sampleNotas, async (prompt) => {
+    retryPrompts.push(prompt);
+    if (retryPrompts.length === 1) {
+      return JSON.stringify({
+        ...validDraft(),
+        tabla_contraste: [{ dimension: 'Foco', lo_que_dice_el_medio: 'Medio de prueba', evidencia: 'Omite el inicio de la serie.' }],
+      });
+    }
+    return JSON.stringify({
+      ...validDraft(),
+      tabla_contraste: [{
+        dimension: 'Foco',
+        lo_que_dice_el_medio: 'Presenta el dato como mínimo anual sin aclarar origen',
+        evidencia: 'El boletín oficial aclara que excluye respuestas neutras.',
+      }],
+    });
+  });
+  assert.equal(retryPrompts.length, 2);
+  assert.match(retryPrompts[1]!, /no puede limitarse al nombre del medio/);
+  assert.equal(
+    fixedRes.borrador.tabla_contraste?.[0]?.lo_que_dice_el_medio,
+    'Presenta el dato como mínimo anual sin aclarar origen',
+  );
 });
 
 test('editorial generator fails over from overloaded primary model to fallback model within per-pass budget', async () => {

@@ -1,4 +1,4 @@
-import type { ClaseFuenteType, GeneroPeriodistico, TablaContrasteFila } from './editorial-schemas';
+import { normalizeTablaContrasteRow, type ClaseFuenteType, type GeneroPeriodistico, type TablaContrasteFila } from './editorial-schemas';
 import type { Formato } from './editorial-validator';
 
 export interface PublicReportSource {
@@ -146,18 +146,8 @@ export function parsePublishedInforme(row: RawInformeRow): PublishedReport {
       }
       if (Array.isArray(decoded.tabla_contraste)) {
         tablaContraste = decoded.tabla_contraste
-          .filter((item): item is TablaContrasteFila => (
-            Boolean(item)
-            && typeof item === 'object'
-            && typeof (item as { dimension?: unknown }).dimension === 'string'
-            && typeof (item as { medio?: unknown }).medio === 'string'
-            && typeof (item as { evidencia?: unknown }).evidencia === 'string'
-          ))
-          .map((item) => ({
-            dimension: item.dimension.trim(),
-            medio: item.medio.trim(),
-            evidencia: item.evidencia.trim(),
-          }));
+          .map((item) => normalizeTablaContrasteRow(item))
+          .filter((item): item is TablaContrasteFila => item !== null);
       }
       if (Array.isArray(decoded.criterios_aplicados)) {
         criteriosAplicados = decoded.criterios_aplicados.filter((c): c is string => typeof c === 'string' && c.trim().length > 0);

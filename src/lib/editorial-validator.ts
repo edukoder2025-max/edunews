@@ -5,7 +5,8 @@ export type Genero = 'noticia_dura' | 'reportaje' | 'entrevista' | 'opinion' | '
 
 export interface FilaContrasteValidar {
   dimension: string;
-  medio: string;
+  lo_que_dice_el_medio?: string;
+  medio?: string;
   evidencia: string;
 }
 
@@ -21,6 +22,7 @@ export interface Borrador {
 export interface NotasParaValidar {
   genero?: Genero;
   actoresClave?: string[];
+  mediosAnalizados?: string[];
   citas: { texto: string; url: string }[]; // citas cargadas por el editor (<= 15 palabras)
   textoNotas: string; // observaciones + cifras + "qué falta" + fechas de fuentes + actores, todo en un solo texto
 }
@@ -99,6 +101,10 @@ export const ATRIBUCION_DE_INTENCION: RegExp[] = [
   /\b(miente|mienten|enga(ñ|n)a|enga(ñ|n)an)\b/i,
   /\bcorrupt[oa]s?\b/i,
   /\bpropaganda\b/i,
+  /\b(dicta(?:r|n|ndo)?|emite|imparte)\s+condenas?\s+morales?\b/i,
+  /\bcondena\s+moral\b/i,
+  /\bjuzga(?:r|ndo)?\s+moralmente\b/i,
+  /\b(busca|pretende|intenta)\s+(adoctrinar|moralizar|desprestigiar)\b/i,
 ];
 
 export const APERTURAS_PROHIBIDAS: RegExp[] = [/^\s*el presente an[aá]lisis/i];
@@ -187,9 +193,21 @@ export function validarBorrador(
   if (contarPalabras(b.bajada) > 35) errores.push('La bajada supera las 35 palabras.');
 
   const tablaTexto = Array.isArray(b.tabla_contraste)
-    ? b.tabla_contraste.map((f) => `${f.dimension} ${f.medio} ${f.evidencia}`).join('\n')
+    ? b.tabla_contraste.map((f) => `${f.dimension} ${f.lo_que_dice_el_medio ?? f.medio ?? ''} ${f.evidencia}`).join('\n')
     : '';
   const todo = [b.titulo, b.bajada, ...b.parrafos, tablaTexto].filter(Boolean).join('\n');
+
+  const mediosNorm = (notas.mediosAnalizados ?? []).map(normalizar).filter(Boolean);
+  for (const fila of b.tabla_contraste ?? []) {
+    const diceText = (fila.lo_que_dice_el_medio ?? fila.medio ?? '').trim();
+    const diceNorm = normalizar(diceText);
+    if (!diceNorm || (mediosNorm.length > 0 && mediosNorm.includes(diceNorm)) || contarPalabras(diceText) < 3) {
+      errores.push(
+        `En tabla_contraste ("${fila.dimension}"), "lo_que_dice_el_medio" no puede limitarse al nombre del medio; sintetizá qué afirma o enfoca la pieza.`,
+      );
+      break;
+    }
+  }
 
   for (const re of FRASES_PROHIBIDAS) if (re.test(todo)) errores.push(`Frase prohibida: ${re}`);
   for (const re of ATRIBUCION_DE_INTENCION) if (re.test(todo)) errores.push(`Atribución de intención o acusación sin base: ${re}`);

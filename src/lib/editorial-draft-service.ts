@@ -9,6 +9,7 @@ import {
 } from './editorial-generation';
 import {
   GENERO_DEFINICIONES,
+  normalizeTablaContrasteRow,
   type BorradorGenerado,
   type GeneroPeriodistico,
   type NotasEditor,
@@ -185,7 +186,11 @@ function buildAnalisisPayload(borrador: BorradorGenerado, notas: NotasEditor): s
       bajada: borrador.bajada,
       parrafos: borrador.parrafos,
       ...(Array.isArray(borrador.tabla_contraste) && borrador.tabla_contraste.length > 0
-        ? { tabla_contraste: borrador.tabla_contraste }
+        ? {
+            tabla_contraste: borrador.tabla_contraste
+              .map((row) => normalizeTablaContrasteRow(row))
+              .filter((row): row is NonNullable<typeof row> => row !== null),
+          }
         : {}),
       ...(def
         ? {

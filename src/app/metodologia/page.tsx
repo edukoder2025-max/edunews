@@ -12,7 +12,7 @@ const steps = [
   { num: '01', title: 'Validación de lectura y género', body: 'Verificamos que la pieza haya sido leída completa (~150+ palabras útiles, sin paywall ni corte) y la clasificamos en su género (noticia dura, reportaje, entrevista, opinión o gacetilla) para aplicar solo criterios válidos para ese formato.' },
   { num: '02', title: 'Medio analizado vs. fuente primaria', body: 'Nunca confundimos el artículo del medio criticado (cobertura analizada) con una fuente primaria externa. Los informes verificados exigen al menos una fuente primaria oficial revisada; las notas breves auditan rigor interno y encuadre.' },
   { num: '03', title: 'Nombres concretos, pasajes y cifras', body: 'Nombramos explícitamente a las personas, empresas y organismos involucrados. Toda cita textual tiene hasta 15 palabras con enlace exacto, y toda cifra incluye valor, unidad, período y fuente.' },
-  { num: '04', title: 'Hechos separados de inferencias', body: 'No atribuimos intenciones ocultas ni acusamos sin pruebas. Contrastamos qué afirma la cobertura frente a la evidencia y los criterios del género, dejando la ironía únicamente para el cierre.' },
+  { num: '04', title: 'Hechos separados de inferencias', body: 'No atribuimos intenciones ocultas ni dictamos condenas morales sin pruebas. Contrastamos qué afirma la cobertura frente a la evidencia y los criterios del género, dejando la ironía únicamente en el cierre sobre el oficio periodístico.' },
   { num: '05', title: 'Validación y aprobación humana', body: 'Un validador determinista comprueba extensión, género, pasajes, cifras y aperturas no repetidas. La publicación exige además aprobación humana registrada con fecha y firma.' },
 ];
 

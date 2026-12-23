@@ -602,7 +602,7 @@ REGLAS DE SEGURIDAD Y ORIGINALIDAD:
 - Nombra actores con nombre propio (personas, empresas, organismos públicos, lugares). Prohibido "una activista", "ciertas autoridades", "las empresas mencionadas".
 - "observaciones_sugeridas": escribe de 3 a 5 apuntes ANALÍTICOS breves (entre 25 y 260 caracteres c/u) redactados con palabras propias sobre técnicas periodísticas, omisiones, repreguntas faltantes o encuadres a revisar. NUNCA copies párrafos del artículo.
 - "citas_sugeridas": como máximo 3 frases literales muy breves (<= 15 palabras cada una, SIN comillas externas) SOLO si aparecen textualmente en el texto leído; si no hubo lectura completa, devuelve [].
-- "cifras_sugeridas": solo cifras numéricas reales presentes en el texto leído o en el titular.
+- "cifras_sugeridas": incluye únicamente cifras numéricas reales cuyo programa/organismo exacto y vínculo con el tema central queden explícitos en el texto leído (explica ese nombre exacto y su relación en "base_comparativa"). Si aparece una cifra o programa secundario (ej. "veinte mil inscriptos") sin nombre exacto ni relación clara con la nota, OMÍTELA por completo.
 
 DATOS DE LA PIEZA SELECCIONADA:
 - Medio (cobertura_analizada): ${input.publisher}

@@ -117,7 +117,7 @@ export default async function ReportPage({ params }: Props) {
                     {published.tablaContraste.map((row, idx) => (
                       <tr key={idx}>
                         <td><strong>{row.dimension}</strong></td>
-                        <td>{row.medio}</td>
+                        <td>{row.lo_que_dice_el_medio}</td>
                         <td>{row.evidencia}</td>
                       </tr>
                     ))}

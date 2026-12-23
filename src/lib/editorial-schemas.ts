@@ -202,11 +202,69 @@ export const CifraSchema = z.object({
   url: httpsUrlSchema,
 });
 
-export const TablaContrasteFilaSchema = z.object({
-  dimension: z.string().trim().min(2).max(90),
-  medio: z.string().trim().min(2).max(260),
-  evidencia: z.string().trim().min(2).max(260),
-});
+export interface TablaContrasteFila {
+  dimension: string;
+  lo_que_dice_el_medio: string;
+  medio?: string;
+  evidencia: string;
+}
+
+/** Normalizes contrast-table rows (preferring `lo_que_dice_el_medio` over legacy `medio`). */
+export function normalizeTablaContrasteRow(raw: unknown): TablaContrasteFila | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as {
+    dimension?: unknown;
+    lo_que_dice_el_medio?: unknown;
+    medio?: unknown;
+    evidencia?: unknown;
+    lo_que_muestra_la_evidencia?: unknown;
+  };
+  const dimension = typeof obj.dimension === 'string' ? obj.dimension.trim() : '';
+  const dice = typeof obj.lo_que_dice_el_medio === 'string' && obj.lo_que_dice_el_medio.trim()
+    ? obj.lo_que_dice_el_medio.trim()
+    : (typeof obj.medio === 'string' ? obj.medio.trim() : '');
+  const evidencia = typeof obj.evidencia === 'string' && obj.evidencia.trim()
+    ? obj.evidencia.trim()
+    : (typeof obj.lo_que_muestra_la_evidencia === 'string' ? obj.lo_que_muestra_la_evidencia.trim() : '');
+  if (dimension.length < 2 || dimension.length > 90) return null;
+  if (dice.length < 2 || dice.length > 280) return null;
+  if (evidencia.length < 2 || evidencia.length > 280) return null;
+  return { dimension, lo_que_dice_el_medio: dice, evidencia };
+}
+
+export const TablaContrasteFilaSchema = z
+  .object({
+    dimension: z.string().trim().min(2).max(90),
+    lo_que_dice_el_medio: z.string().trim().min(2).max(280).optional(),
+    medio: z.string().trim().min(2).max(280).optional(),
+    evidencia: z.string().trim().min(2).max(280).optional(),
+    lo_que_muestra_la_evidencia: z.string().trim().min(2).max(280).optional(),
+  })
+  .transform((raw, ctx) => {
+    const dice = raw.lo_que_dice_el_medio?.trim() || raw.medio?.trim() || '';
+    const evidencia = raw.evidencia?.trim() || raw.lo_que_muestra_la_evidencia?.trim() || '';
+    if (dice.length < 2) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['lo_que_dice_el_medio'],
+        message: 'Falta la síntesis en lo_que_dice_el_medio',
+      });
+      return z.NEVER;
+    }
+    if (evidencia.length < 2) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['evidencia'],
+        message: 'Falta la columna evidencia en tabla_contraste',
+      });
+      return z.NEVER;
+    }
+    return {
+      dimension: raw.dimension.trim(),
+      lo_que_dice_el_medio: dice,
+      evidencia,
+    };
+  });
 
 export const NotasEditorSchema = z
   .object({
@@ -355,7 +413,6 @@ export type ClaseFuenteType = z.infer<typeof ClaseFuente>;
 export type FuenteNota = z.infer<typeof FuenteSchema>;
 export type CitaNota = z.infer<typeof CitaSchema>;
 export type CifraNota = z.infer<typeof CifraSchema>;
-export type TablaContrasteFila = z.infer<typeof TablaContrasteFilaSchema>;
 export type NotasEditor = z.infer<typeof NotasEditorSchema>;
 export type BorradorGenerado = z.infer<typeof BorradorSchema>;
 

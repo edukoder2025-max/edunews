@@ -12,6 +12,7 @@ import {
 import {
   construirTextoNotas,
   GENERO_DEFINICIONES,
+  normalizeTablaContrasteRow,
   NotasEditorSchema,
   type CifraNota,
   type CitaNota,
@@ -148,7 +149,9 @@ function parseDraftSummary(
       ? (parsed.cifras as CifraNota[]).filter((c) => Boolean(c) && typeof c.valor === 'string' && typeof c.unidad === 'string')
       : [];
     const tablaContraste = Array.isArray(parsed.tabla_contraste)
-      ? (parsed.tabla_contraste as TablaContrasteFila[]).filter((t) => Boolean(t) && typeof t.dimension === 'string' && typeof t.medio === 'string' && typeof t.evidencia === 'string')
+      ? parsed.tabla_contraste
+          .map((row) => normalizeTablaContrasteRow(row))
+          .filter((row): row is TablaContrasteFila => row !== null)
       : [];
     const criteriosAplicados = Array.isArray(parsed.criterios_aplicados)
       ? parsed.criterios_aplicados.filter((c): c is string => typeof c === 'string')
@@ -238,6 +241,7 @@ export function AdminWorkspace({ view, itemId }: Props) {
   const [editTitle, setEditTitle] = useState('');
   const [editBajada, setEditBajada] = useState('');
   const [editParrafos, setEditParrafos] = useState<string[]>([]);
+  const [editTablaContraste, setEditTablaContraste] = useState<TablaContrasteFila[]>([]);
   const [editReport, setEditReport] = useState('');
   const [editComparison, setEditComparison] = useState('');
   const [editStructured, setEditStructured] = useState(false);
@@ -311,8 +315,10 @@ export function AdminWorkspace({ view, itemId }: Props) {
       setEditStructured(true);
       setEditBajada(parsed.bajada);
       setEditParrafos(parsed.parrafos);
+      setEditTablaContraste(parsed.tablaContraste);
     } else {
       setEditStructured(false);
+      setEditTablaContraste([]);
       setEditReport(parsed ? parsed.reportText : item.summary);
       setEditComparison(parsed ? parsed.comparisonText : '');
     }
@@ -327,7 +333,7 @@ export function AdminWorkspace({ view, itemId }: Props) {
     setBusy(true); setError(''); setMessage('Guardando cambios del borrador…');
     try {
       const payload = editStructured
-        ? { titulo: editTitle, bajada: editBajada, parrafos: editParrafos }
+        ? { titulo: editTitle, bajada: editBajada, parrafos: editParrafos, tabla_contraste: editTablaContraste }
         : { title: editTitle, reportText: editReport, comparisonText: editComparison };
       const response = await fetch(`/api/admin/items/${encodeURIComponent(selected.id)}`, {
         method: 'PATCH',
@@ -532,6 +538,7 @@ export function AdminWorkspace({ view, itemId }: Props) {
         const borradorParrafos = editing && editStructured ? editParrafos : parsed.parrafos;
         const borradorTitulo = editing && editStructured ? editTitle : selected.title;
         const borradorBajada = editing && editStructured ? editBajada : parsed.bajada;
+        const borradorTabla = editing && editStructured ? editTablaContraste : parsed.tablaContraste;
         if (notasCandidate.success) {
           liveValidation = validarBorrador(
             {
@@ -540,11 +547,14 @@ export function AdminWorkspace({ view, itemId }: Props) {
               titulo: borradorTitulo,
               bajada: borradorBajada,
               parrafos: borradorParrafos,
-              tabla_contraste: parsed.tablaContraste,
+              tabla_contraste: borradorTabla,
             },
             {
               genero: notasCandidate.data.genero,
               actoresClave: notasCandidate.data.actores_clave,
+              mediosAnalizados: notasCandidate.data.fuentes
+                .filter((f) => f.clase === 'cobertura_analizada')
+                .map((f) => f.organismo_o_medio),
               citas: notasCandidate.data.citas,
               textoNotas: construirTextoNotas(notasCandidate.data),
             },
@@ -594,6 +604,58 @@ export function AdminWorkspace({ view, itemId }: Props) {
                     </div>
                   );
                 })}
+                <fieldset>
+                  <legend>Cuadro de contraste rápido ({editTablaContraste.length})</legend>
+                  {editTablaContraste.map((row, idx) => (
+                    <div className="editor-subcard" key={idx}>
+                      <div className="editor-subcard-head">
+                        <small>Fila #{idx + 1}</small>
+                        <button
+                          type="button"
+                          className="link-reset"
+                          onClick={() => setEditTablaContraste((prev) => prev.filter((_, i) => i !== idx))}
+                        >
+                          Quitar
+                        </button>
+                      </div>
+                      <label htmlFor={`edit-tc-dim-${idx}`}>Dimensión</label>
+                      <input
+                        id={`edit-tc-dim-${idx}`}
+                        required
+                        maxLength={90}
+                        value={row.dimension}
+                        onChange={(e) => setEditTablaContraste((prev) => prev.map((r, i) => (i === idx ? { ...r, dimension: e.target.value } : r)))}
+                      />
+                      <label htmlFor={`edit-tc-medio-${idx}`}>Qué plantea la pieza (síntesis de la nota, no solo el nombre del medio)</label>
+                      <textarea
+                        id={`edit-tc-medio-${idx}`}
+                        required
+                        rows={2}
+                        maxLength={280}
+                        value={row.lo_que_dice_el_medio}
+                        onChange={(e) => setEditTablaContraste((prev) => prev.map((r, i) => (i === idx ? { ...r, lo_que_dice_el_medio: e.target.value } : r)))}
+                      />
+                      <label htmlFor={`edit-tc-ev-${idx}`}>Evidencia / Auditoría</label>
+                      <textarea
+                        id={`edit-tc-ev-${idx}`}
+                        required
+                        rows={2}
+                        maxLength={280}
+                        value={row.evidencia}
+                        onChange={(e) => setEditTablaContraste((prev) => prev.map((r, i) => (i === idx ? { ...r, evidencia: e.target.value } : r)))}
+                      />
+                    </div>
+                  ))}
+                  {editTablaContraste.length < 5 && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => setEditTablaContraste((prev) => [...prev, { dimension: '', lo_que_dice_el_medio: '', evidencia: '' }])}
+                    >
+                      + Agregar fila de contraste
+                    </button>
+                  )}
+                </fieldset>
               </>
             ) : (
               <>
@@ -661,11 +723,11 @@ export function AdminWorkspace({ view, itemId }: Props) {
                     <div className="contrast-table-wrap">
                       <table className="contrast-table">
                         <thead>
-                          <tr><th>Dimensión</th><th>Pieza analizada</th><th>Evidencia / Auditoría</th></tr>
+                          <tr><th>Dimensión</th><th>Qué plantea la pieza</th><th>Evidencia / Auditoría</th></tr>
                         </thead>
                         <tbody>
                           {parsed.tablaContraste.map((row, idx) => (
-                            <tr key={idx}><td><strong>{row.dimension}</strong></td><td>{row.medio}</td><td>{row.evidencia}</td></tr>
+                            <tr key={idx}><td><strong>{row.dimension}</strong></td><td>{row.lo_que_dice_el_medio}</td><td>{row.evidencia}</td></tr>
                           ))}
                         </tbody>
                       </table>

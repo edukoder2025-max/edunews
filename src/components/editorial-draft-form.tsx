@@ -1087,7 +1087,7 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
 
         <fieldset>
           <legend>Cifras verificadas opcionales (hasta 10)</legend>
-          <small>Toda cifra numérica o monto mencionado en el borrador y en la tabla de contraste debe figurar aquí con unidad, período y enlace.</small>
+          <small>Toda cifra numérica o monto mencionado en el borrador y en la tabla de contraste debe figurar aquí con unidad, período, enlace y contexto exacto en «Base comparativa» (si es un dato secundario sin programa ni vínculo claro, omitilo).</small>
           {cifras.map((cifra, index) => (
             <div className="editor-subcard" key={index}>
               <div className="editor-subcard-head">
