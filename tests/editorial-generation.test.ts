@@ -322,9 +322,9 @@ test('editorial generator fails over from overloaded primary model to fallback m
     });
     assert.equal(result.state, 'pending');
     assert.equal(requestedUrls.length, 2);
-    assert.match(requestedUrls[0]!, /models\/gemini-3\.6-flash:generateContent$/);
+    assert.match(requestedUrls[0]!, /models\/gemini-2\.5-flash:generateContent$/);
     assert.match(requestedUrls[1]!, /models\/gemini-3\.5-flash-lite:generateContent$/);
-    assert.deepEqual(recordedModels, ['gemini-3.6-flash', 'gemini-3.5-flash-lite']);
+    assert.deepEqual(recordedModels, ['gemini-2.5-flash', 'gemini-3.5-flash-lite']);
   });
 });
 
@@ -342,7 +342,7 @@ test('editorial generator rotates to fallback model when primary attempt hits Ti
       },
     });
     assert.equal(result.state, 'pending');
-    assert.deepEqual(modelsSeen, ['gemini-3.6-flash', 'gemini-3.5-flash-lite']);
+    assert.deepEqual(modelsSeen, ['gemini-2.5-flash', 'gemini-3.5-flash-lite']);
   });
 });
 
@@ -369,7 +369,7 @@ test('editorial generator rotates to backup API key on HTTP 503 within budget', 
       });
       assert.equal(result.state, 'pending');
       assert.deepEqual(keysSeen, ['synthetic-gen-key', 'synthetic-backup-key']);
-      assert.deepEqual(modelsSeen, ['gemini-3.6-flash', 'gemini-3.5-flash-lite']);
+      assert.deepEqual(modelsSeen, ['gemini-2.5-flash', 'gemini-3.5-flash-lite']);
     });
   } finally {
     if (prevBackup === undefined) delete process.env.GEMINI_BACKUP_API_KEY;

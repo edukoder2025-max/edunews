@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   GENERO_DEFINICIONES,
   NotasEditorGeneracionSchema,
@@ -33,6 +33,24 @@ type FuenteRow = {
 
 type CitaRow = { texto: string; url: string };
 type CifraRow = { valor: string; unidad: string; periodo: string; base_comparativa: string; url: string };
+type ModalKeyProgress = {
+  currentSlot: number;
+  totalSlots: number | null;
+  statusText: string;
+  attemptsLog: string[];
+};
+
+type PreanalyzeModalState = ModalKeyProgress & {
+  title: string;
+  publisher: string;
+  url: string;
+};
+
+type GenerateModalState = ModalKeyProgress & {
+  titulo: string;
+  generoLabel: string;
+  formatoLabel: string;
+};
 
 const GDELT_NAME = 'GDELT Project (GDELT DOC 2.0)';
 const GDELT_URL = 'https://www.gdeltproject.org/';
@@ -105,9 +123,11 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
   const [discoverError, setDiscoverError] = useState('');
   const [candidates, setCandidates] = useState<DiscoveredCandidate[]>([]);
   const [discoverStats, setDiscoverStats] = useState<{ gdeltCount: number; rssCount: number; errors: number; gdeltError?: string | null } | null>(null);
-  const [preanalyzing, setPreanalyzing] = useState<{ title: string; publisher: string; url: string } | null>(null);
+  const [preanalyzing, setPreanalyzing] = useState<PreanalyzeModalState | null>(null);
   const [preanalysis, setPreanalysis] = useState<PreAnalisisResultado | null>(null);
   const [preanalysisError, setPreanalysisError] = useState('');
+  const [generatingModal, setGeneratingModal] = useState<GenerateModalState | null>(null);
+  const activeAbortRef = useRef<AbortController | null>(null);
 
   const maxObs = formato === 'nota_breve' ? 5 : 8;
   const maxCitas = formato === 'nota_breve' ? 3 : 6;
@@ -217,6 +237,10 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
     return next;
   }
 
+  function cancelActiveModal() {
+    activeAbortRef.current?.abort();
+  }
+
   async function analyzeAndLoadCoverage(target: {
     url: string;
     title: string;
@@ -224,41 +248,92 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
     fecha_documento?: string;
     origin: 'gdelt' | 'rss' | 'manual';
   }) {
-    if (preanalyzing) return;
+    if (preanalyzing || generatingModal) return;
     const cleanUrl = sanitizeSourceUrl(target.url);
     const cleanTitle = target.title.trim() || 'Nota periodística seleccionada';
     const cleanPublisher = target.publisher.trim() || 'Medio analizado';
     const isRadar = target.origin !== 'manual';
 
+    const controller = new AbortController();
+    activeAbortRef.current = controller;
     setError('');
     setErrorDetails([]);
     setSuccess('');
     setPreanalysisError('');
-    setPreanalyzing({ title: cleanTitle, publisher: cleanPublisher, url: cleanUrl });
+    setPreanalyzing({
+      title: cleanTitle,
+      publisher: cleanPublisher,
+      url: cleanUrl,
+      currentSlot: 0,
+      totalSlots: null,
+      statusText: 'Probando clave #1 con gemini-2.5-flash…',
+      attemptsLog: [],
+    });
 
     try {
-      const response = await fetch('/api/admin/editorial/preanalyze', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        cache: 'no-store',
-        body: JSON.stringify({
-          url: cleanUrl,
-          title: cleanTitle.slice(0, 350),
-          publisher: cleanPublisher.slice(0, 120),
-          ...(target.fecha_documento ? { fecha_documento: target.fecha_documento } : {}),
-          origin: target.origin,
-        }),
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || !data.preanalysis) {
+      let slot = 0;
+      let data: {
+        preanalysis?: PreAnalisisResultado;
+        error?: string;
+        detail?: string;
+        retryNextKey?: boolean;
+        nextKeySlot?: number | null;
+        totalKeySlots?: number;
+        keySlotUsed?: number;
+      } = {};
+      let responseOk = false;
+      let lastHttpStatus = 500;
+
+      while (slot < 20) {
+        const response = await fetch('/api/admin/editorial/preanalyze', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          cache: 'no-store',
+          signal: controller.signal,
+          body: JSON.stringify({
+            url: cleanUrl,
+            title: cleanTitle.slice(0, 350),
+            publisher: cleanPublisher.slice(0, 120),
+            ...(target.fecha_documento ? { fecha_documento: target.fecha_documento } : {}),
+            origin: target.origin,
+            keySlot: slot,
+          }),
+        });
+        lastHttpStatus = response.status;
+        data = await response.json().catch(() => ({}));
+        if (response.ok && data.preanalysis) {
+          responseOk = true;
+          break;
+        }
         if (response.status === 401) throw new Error('Sesión expirada. Volvé a iniciar sesión.');
+        if (data.retryNextKey === true && typeof data.nextKeySlot === 'number' && data.nextKeySlot > slot) {
+          const total = typeof data.totalKeySlots === 'number' ? data.totalKeySlots : null;
+          const totalLabel = total ? ` de ${total}` : '';
+          const stepLog = `Clave #${slot + 1}${totalLabel}: fallo (${data.detail ?? `HTTP ${response.status}`}). Cambiando a clave #${data.nextKeySlot + 1}…`;
+          setPreanalyzing((prev) => (prev
+            ? {
+                ...prev,
+                currentSlot: data.nextKeySlot!,
+                totalSlots: total,
+                statusText: `Clave #${slot + 1} saturada o sin respuesta. Probando clave #${data.nextKeySlot! + 1}${totalLabel} (gemini-2.5-flash)…`,
+                attemptsLog: [...prev.attemptsLog.slice(-6), stepLog],
+              }
+            : prev));
+          slot = data.nextKeySlot;
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          continue;
+        }
+        break;
+      }
+
+      if (!responseOk || !data.preanalysis) {
         const code = typeof data.error === 'string' && data.error
           ? ` (${data.error})`
-          : ` (HTTP ${response.status})`;
+          : ` (HTTP ${lastHttpStatus})`;
         throw new Error(`No se pudo completar el análisis previo${code}. Podés cargar tus observaciones manualmente.`);
       }
 
-      const result = data.preanalysis as PreAnalisisResultado;
+      const result = data.preanalysis;
       setPreanalysis(result);
       setGenero(result.genero);
       setTitularAnalizado(result.titular_exacto.slice(0, 300));
@@ -304,10 +379,17 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
         revisada: false,
       };
       setFuentes((prev) => mergeCoverageFuente(prev, coverageRow, target.origin));
+      const keySummary = typeof data.keySlotUsed === 'number' && typeof data.totalKeySlots === 'number' && data.totalKeySlots > 1
+        ? ` · clave #${data.keySlotUsed + 1}/${data.totalKeySlots}`
+        : '';
       setSuccess(
-        `Diagnóstico completado (${GENERO_DEFINICIONES[result.genero].label} · lectura ${result.estado_lectura}). Revisá los puntos clave y marcá la casilla de fuente revisada antes de generar.`,
+        `Diagnóstico completado (${GENERO_DEFINICIONES[result.genero].label} · lectura ${result.estado_lectura}${keySummary}). Revisá los puntos clave y marcá la casilla de fuente revisada antes de generar.`,
       );
     } catch (cause) {
+      if (cause instanceof Error && cause.name === 'AbortError') {
+        setPreanalysisError('Pre-análisis cancelado por el usuario.');
+        return;
+      }
       const fallbackGenero = sugerirGeneroPorTitular(cleanTitle, cleanUrl);
       const fecha = target.fecha_documento ?? todayIsoDate();
       setGenero(fallbackGenero);
@@ -332,6 +414,7 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
       };
       setFuentes((prev) => mergeCoverageFuente(prev, coverageRow, target.origin));
     } finally {
+      activeAbortRef.current = null;
       setPreanalyzing(null);
     }
   }
@@ -392,27 +475,61 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !validation.success) return;
+    if (busy || preanalyzing || !validation.success) return;
     setError('');
     setErrorDetails([]);
     setSuccess('');
 
     const labelEtiqueta = formato === 'informe' ? 'Informe verificado' : 'Nota breve';
-    const confirmed = window.confirm(
-      `Se generará un borrador "${labelEtiqueta}" para el género "${defGenero.label}" usando solo tus observaciones, pasajes y cifras (máx. 4 intentos HTTP). Quedará pendiente y no se publicará. ¿Confirmar?`,
-    );
-    if (!confirmed) return;
-
+    const controller = new AbortController();
+    activeAbortRef.current = controller;
     setBusy(true);
+    setGeneratingModal({
+      titulo: titularAnalizado.trim() || fuentes.find((f) => f.clase === 'cobertura_analizada')?.titulo_corto || 'Borrador editorial',
+      generoLabel: defGenero.label,
+      formatoLabel: labelEtiqueta,
+      currentSlot: 0,
+      totalSlots: null,
+      statusText: 'Probando clave #1 con gemini-2.5-flash…',
+      attemptsLog: [],
+    });
+
     try {
-      const response = await fetch('/api/admin/editorial/generate', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        cache: 'no-store',
-        body: JSON.stringify(validation.data),
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) {
+      let slot = 0;
+      let result: Record<string, unknown> = {};
+      let responseOk = false;
+
+      while (slot < 20) {
+        const response = await fetch('/api/admin/editorial/generate', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          cache: 'no-store',
+          signal: controller.signal,
+          body: JSON.stringify({ ...validation.data, keySlot: slot }),
+        });
+        result = await response.json().catch(() => ({}));
+        if (response.ok) {
+          responseOk = true;
+          break;
+        }
+        if (result.retryNextKey === true && typeof result.nextKeySlot === 'number' && result.nextKeySlot > slot) {
+          const total = typeof result.totalKeySlots === 'number' ? result.totalKeySlots : null;
+          const totalLabel = total ? ` de ${total}` : '';
+          const stepLog = `Clave #${slot + 1}${totalLabel}: fallo HTTP ${response.status} — rotando a clave #${result.nextKeySlot + 1}…`;
+          setGeneratingModal((prev) => (prev
+            ? {
+                ...prev,
+                currentSlot: result.nextKeySlot as number,
+                totalSlots: total,
+                statusText: `Clave #${slot + 1} saturada o sin respuesta (HTTP ${response.status}). Probando clave #${(result.nextKeySlot as number) + 1}${totalLabel} con gemini-2.5-flash…`,
+                attemptsLog: [...prev.attemptsLog.slice(-6), stepLog],
+              }
+            : prev));
+          slot = result.nextKeySlot;
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          continue;
+        }
+
         const msg = errorMessage(
           typeof result.error === 'string' ? result.error : 'error',
           typeof result.detail === 'string' ? result.detail : undefined,
@@ -426,8 +543,18 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
         setErrorDetails(details);
         throw new Error(msg);
       }
+
+      if (!responseOk) {
+        throw new Error('Se agotaron todas las claves configuradas sin poder completar el borrador.');
+      }
+
+      const keyUsed = typeof result.keySlotUsed === 'number' ? result.keySlotUsed : slot;
+      const keySummary = typeof result.totalKeySlots === 'number' && result.totalKeySlots > 1
+        ? ` · clave #${keyUsed + 1}/${result.totalKeySlots}`
+        : '';
+      const metricas = result.metricas as { totalPalabras?: number } | undefined;
       setSuccess(
-        `Borrador ${result.id ? `#${result.id} ` : ''}(${result.formato ?? formato} · ${defGenero.label}) guardado como pendiente de revisión. Total: ${result.metricas?.totalPalabras ?? 0} palabras.`,
+        `Borrador ${result.id ? `#${String(result.id)} ` : ''}(${String(result.formato ?? formato)} · ${defGenero.label}${keySummary}) guardado como pendiente de revisión. Total: ${metricas?.totalPalabras ?? 0} palabras.`,
       );
       setObservaciones(['', '', '']);
       setQueFalta('');
@@ -440,8 +567,14 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
       setFuentes([emptyFuente('cobertura_analizada')]);
       await onCreated();
     } catch (cause) {
+      if (cause instanceof Error && cause.name === 'AbortError') {
+        setError('Generación cancelada por el usuario. No se guardó ningún borrador.');
+        return;
+      }
       setError(cause instanceof Error ? cause.message : 'Error inesperado. No se confirmó el resultado.');
     } finally {
+      activeAbortRef.current = null;
+      setGeneratingModal(null);
       setBusy(false);
     }
   }
@@ -527,17 +660,79 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
           aria-labelledby="preanalyze-loading-title"
         >
           <div className="preanalyze-dialog">
-            <div className="preanalyze-spinner" aria-hidden="true" />
+            <div className="modal-head-row">
+              <div className="preanalyze-spinner" aria-hidden="true" />
+              <span className="admin-pill gdelt">
+                Clave #{preanalyzing.currentSlot + 1}
+                {preanalyzing.totalSlots ? ` / ${preanalyzing.totalSlots}` : ''} · gemini-2.5-flash
+              </span>
+            </div>
             <p className="eyebrow">Paso previo · Diagnóstico editorial</p>
             <h3 id="preanalyze-loading-title">Analizando categoría y puntos clave de la nota…</h3>
             <p className="preanalyze-target">
               <strong>{preanalyzing.publisher}</strong> · {preanalyzing.title}
             </p>
+            <p className="modal-key-status">{preanalyzing.statusText}</p>
+            {preanalyzing.attemptsLog.length > 0 && (
+              <ul className="modal-attempts-log" aria-label="Historial de rotación de claves">
+                {preanalyzing.attemptsLog.map((line, i) => (
+                  <li key={i}>{line}</li>
+                ))}
+              </ul>
+            )}
             <ol className="preanalyze-steps">
               <li>1. Validando lectura útil y metadatos de la URL (Regla 0)…</li>
               <li>2. Identificando género periodístico y qué SÍ auditar / qué NO exigir…</li>
               <li>3. Extrayendo actores concretos, cifras y ejes importantes para la crítica…</li>
             </ol>
+            <div className="modal-actions">
+              <button type="button" className="secondary" onClick={cancelActiveModal}>
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {generatingModal && (
+        <div
+          className="preanalyze-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-busy="true"
+          aria-labelledby="generate-loading-title"
+        >
+          <div className="preanalyze-dialog">
+            <div className="modal-head-row">
+              <div className="preanalyze-spinner" aria-hidden="true" />
+              <span className="admin-pill gdelt">
+                Clave #{generatingModal.currentSlot + 1}
+                {generatingModal.totalSlots ? ` / ${generatingModal.totalSlots}` : ''} · gemini-2.5-flash
+              </span>
+            </div>
+            <p className="eyebrow">Paso editorial · Redacción y verificación</p>
+            <h3 id="generate-loading-title">Generando y validando borrador pendiente…</h3>
+            <p className="preanalyze-target">
+              <strong>{generatingModal.formatoLabel}</strong> · {generatingModal.generoLabel} — {generatingModal.titulo}
+            </p>
+            <p className="modal-key-status">{generatingModal.statusText}</p>
+            {generatingModal.attemptsLog.length > 0 && (
+              <ul className="modal-attempts-log" aria-label="Historial de rotación de claves">
+                {generatingModal.attemptsLog.map((line, i) => (
+                  <li key={i}>{line}</li>
+                ))}
+              </ul>
+            )}
+            <ol className="preanalyze-steps">
+              <li>1. Consultando gemini-2.5-flash con rotación de claves ante fallos o saturación…</li>
+              <li>2. Validando bloques, género ({generatingModal.generoLabel}), citas y cifras…</li>
+              <li>3. Guardando borrador como pendiente en Supabase (sin publicar)…</li>
+            </ol>
+            <div className="modal-actions">
+              <button type="button" className="secondary" onClick={cancelActiveModal}>
+                Cancelar
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -959,7 +1154,7 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
           </div>
         )}
 
-        <button type="submit" disabled={!validation.success || busy}>
+        <button type="submit" disabled={!validation.success || busy || Boolean(preanalyzing)}>
           {busy ? 'Generando y validando…' : 'Generar borrador'}
         </button>
       </form>

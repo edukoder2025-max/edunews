@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { EditorialAttemptRecord } from '../src/lib/editorial-generation';
-import { handleEditorialDraftGeneration, type EditorialDraftDependencies } from '../src/lib/editorial-draft-service';
+import { handleEditorialDraftGeneration, type EditorialDraftDependencies, type PendingEditorialRecord } from '../src/lib/editorial-draft-service';
 import type { NotasEditor } from '../src/lib/editorial-schemas';
 import { REGLAS } from '../src/lib/editorial-validator';
 
@@ -197,24 +197,25 @@ test('repeated opening from recent published informes fails validation after ret
 });
 
 test('disabled generation or missing Gemini keys never call provider, record attempts, or persist', async () => {
-  const prevGen = process.env.GEMINI_GENERADORA_API_KEY;
-  const prevEd = process.env.GEMINI_EDITORA_API_KEY;
-  const prevShared = process.env.GEMINI_API_KEY;
-  const prevBackup = process.env.GEMINI_BACKUP_API_KEY;
-  const prevFallback = process.env.GEMINI_FALLBACK_API_KEY;
-  const prevSecondary = process.env.GEMINI_SECONDARY_API_KEY;
-  const prevKey2 = process.env.GEMINI_API_KEY_2;
-  const prevGoogleGen = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
-  const prevGoogle = process.env.GOOGLE_API_KEY;
-  delete process.env.GEMINI_GENERADORA_API_KEY;
-  delete process.env.GEMINI_EDITORA_API_KEY;
-  delete process.env.GEMINI_API_KEY;
-  delete process.env.GEMINI_BACKUP_API_KEY;
-  delete process.env.GEMINI_FALLBACK_API_KEY;
-  delete process.env.GEMINI_SECONDARY_API_KEY;
-  delete process.env.GEMINI_API_KEY_2;
-  delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
-  delete process.env.GOOGLE_API_KEY;
+  const prevEnv: Record<string, string | undefined> = {};
+  const varsToClear = [
+    'GEMINI_GENERADORA_API_KEY',
+    'GEMINI_EDITORA_API_KEY',
+    'GEMINI_API_KEY',
+    'GEMINI_BACKUP_API_KEY',
+    'GEMINI_BACKUP_API_KEYS',
+    'GEMINI_FALLBACK_API_KEY',
+    'GEMINI_SECONDARY_API_KEY',
+    'GEMINI_API_KEY_2',
+    'GOOGLE_GENERATIVE_AI_API_KEY',
+    'GOOGLE_API_KEY',
+    ...Array.from({ length: 8 }, (_, idx) => `GEMINI_BACKUP_API_KEY_${idx + 1}`),
+    ...Array.from({ length: 8 }, (_, idx) => `GEMINI_API_KEY_${idx + 1}`),
+  ];
+  for (const name of varsToClear) {
+    prevEnv[name] = process.env[name];
+    delete process.env[name];
+  }
   const writes: unknown[] = [];
   const attempts: EditorialAttemptRecord[] = [];
   let httpCalls = 0;
@@ -233,24 +234,10 @@ test('disabled generation or missing Gemini keys never call provider, record att
     assert.equal(attempts.length, 0);
     assert.equal(writes.length, 0);
   } finally {
-    if (prevGen === undefined) delete process.env.GEMINI_GENERADORA_API_KEY;
-    else process.env.GEMINI_GENERADORA_API_KEY = prevGen;
-    if (prevEd === undefined) delete process.env.GEMINI_EDITORA_API_KEY;
-    else process.env.GEMINI_EDITORA_API_KEY = prevEd;
-    if (prevShared === undefined) delete process.env.GEMINI_API_KEY;
-    else process.env.GEMINI_API_KEY = prevShared;
-    if (prevBackup === undefined) delete process.env.GEMINI_BACKUP_API_KEY;
-    else process.env.GEMINI_BACKUP_API_KEY = prevBackup;
-    if (prevFallback === undefined) delete process.env.GEMINI_FALLBACK_API_KEY;
-    else process.env.GEMINI_FALLBACK_API_KEY = prevFallback;
-    if (prevSecondary === undefined) delete process.env.GEMINI_SECONDARY_API_KEY;
-    else process.env.GEMINI_SECONDARY_API_KEY = prevSecondary;
-    if (prevKey2 === undefined) delete process.env.GEMINI_API_KEY_2;
-    else process.env.GEMINI_API_KEY_2 = prevKey2;
-    if (prevGoogleGen === undefined) delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
-    else process.env.GOOGLE_GENERATIVE_AI_API_KEY = prevGoogleGen;
-    if (prevGoogle === undefined) delete process.env.GOOGLE_API_KEY;
-    else process.env.GOOGLE_API_KEY = prevGoogle;
+    for (const name of varsToClear) {
+      if (prevEnv[name] === undefined) delete process.env[name];
+      else process.env[name] = prevEnv[name];
+    }
   }
 });
 
@@ -289,7 +276,7 @@ test('Gemini HTTP 429, 503, and persistence errors return actionable non-secret 
     const body503 = await overloaded.json() as { error: string; detail: string };
     assert.equal(body503.error, 'gemini_temporarily_unavailable');
     assert.match(body503.detail, /503/);
-    assert.match(body503.detail, /gemini-3\.6-flash, gemini-3\.5-flash-lite/);
+    assert.match(body503.detail, /gemini-2\.5-flash, gemini-3\.5-flash-lite/);
 
     const dbFail = await handleEditorialDraftGeneration(
       request(),
@@ -308,5 +295,85 @@ test('Gemini HTTP 429, 503, and persistence errors return actionable non-secret 
     else process.env.GEMINI_GENERADORA_API_KEY = prevGen;
     if (prevEd === undefined) delete process.env.GEMINI_EDITORA_API_KEY;
     else process.env.GEMINI_EDITORA_API_KEY = prevEd;
+  }
+});
+
+test('handleEditorialDraftGeneration rotates across 5+ keys one by one using gemini-2.5-flash without partial saves', async () => {
+  const vars = [
+    'GEMINI_GENERADORA_API_KEY',
+    'GEMINI_EDITORA_API_KEY',
+    'GEMINI_BACKUP_API_KEY_1',
+    'GEMINI_BACKUP_API_KEY_2',
+    'GEMINI_BACKUP_API_KEY_3',
+    'GEMINI_BACKUP_API_KEY_4',
+    'GEMINI_BACKUP_API_KEY_5',
+  ] as const;
+  const prev: Record<string, string | undefined> = {};
+  for (const name of vars) prev[name] = process.env[name];
+  process.env.GEMINI_GENERADORA_API_KEY = 'gen-key-0';
+  process.env.GEMINI_EDITORA_API_KEY = 'ed-key-main';
+  process.env.GEMINI_BACKUP_API_KEY_1 = 'gen-key-1';
+  process.env.GEMINI_BACKUP_API_KEY_2 = 'gen-key-2';
+  process.env.GEMINI_BACKUP_API_KEY_3 = 'gen-key-3';
+  process.env.GEMINI_BACKUP_API_KEY_4 = 'gen-key-4';
+  process.env.GEMINI_BACKUP_API_KEY_5 = 'gen-key-5';
+
+  const keysSeen: string[] = [];
+  const modelsSeen: string[] = [];
+  const writes: PendingEditorialRecord[] = [];
+
+  try {
+    const fakeFetcher = async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = String(input);
+      modelsSeen.push(/models\/([^:]+):generateContent/.exec(url)?.[1] ?? '');
+      keysSeen.push(new Headers(init?.headers).get('x-goog-api-key') ?? '');
+      if (keysSeen.length <= 4) {
+        return new Response('saturated', { status: keysSeen.length % 2 === 0 ? 429 : 503 });
+      }
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(validBorrador) }] } }] });
+    };
+
+    const env = { VERCEL_ENV: 'production', EDITORIAL_GENERATION_ENABLED: 'true' };
+    for (let slot = 0; slot < 4; slot += 1) {
+      const res = await handleEditorialDraftGeneration(
+        request({ ...notas, keySlot: slot }),
+        'admin@example.test',
+        env,
+        {
+          fetcher: fakeFetcher,
+          sleeper: async () => undefined,
+          persist: async (rec) => { writes.push(rec); return { id: 'unexpected' }; },
+        },
+      );
+      const body = await res.json() as { retryNextKey: boolean; nextKeySlot: number; totalKeySlots: number };
+      assert.equal(body.retryNextKey, true);
+      assert.equal(body.nextKeySlot, slot + 1);
+      assert.equal(body.totalKeySlots, 6);
+      assert.equal(writes.length, 0);
+    }
+
+    const okRes = await handleEditorialDraftGeneration(
+      request({ ...notas, keySlot: 4 }),
+      'admin@example.test',
+      env,
+      {
+        fetcher: fakeFetcher,
+        sleeper: async () => undefined,
+        persist: async (rec) => { writes.push(rec); return { id: 'saved-slot-4' }; },
+      },
+    );
+    assert.equal(okRes.status, 201);
+    const okBody = await okRes.json() as { id: string; keySlotUsed: number; totalKeySlots: number };
+    assert.equal(okBody.id, 'saved-slot-4');
+    assert.equal(okBody.keySlotUsed, 4);
+    assert.equal(okBody.totalKeySlots, 6);
+    assert.equal(writes.length, 1);
+    assert.deepEqual(keysSeen, ['gen-key-0', 'gen-key-1', 'gen-key-2', 'gen-key-3', 'gen-key-4']);
+    assert.deepEqual(modelsSeen, ['gemini-2.5-flash', 'gemini-2.5-flash', 'gemini-2.5-flash', 'gemini-2.5-flash', 'gemini-2.5-flash']);
+  } finally {
+    for (const name of vars) {
+      if (prev[name] === undefined) delete process.env[name];
+      else process.env[name] = prev[name];
+    }
   }
 });

@@ -13,7 +13,24 @@ import {
   type PreAnalisisResultado,
 } from './editorial-schemas';
 import { contarPalabras } from './editorial-validator';
-import { assertGeminiRolesConfigured, callGemini, warmGeminiModelCache, type GeminiTextGenerator } from './gemini';
+import { assertGeminiRolesConfigured, callGemini, getGeminiKeySlotCount, warmGeminiModelCache, type GeminiTextGenerator } from './gemini';
+
+export class PreanalysisKeySlotRetryError extends Error {
+  readonly status: number;
+  readonly failedKeySlot: number;
+  readonly nextKeySlot: number;
+  readonly totalKeySlots: number;
+  readonly detail: string;
+
+  constructor(params: { status: number; failedKeySlot: number; nextKeySlot: number; totalKeySlots: number; detail: string }) {
+    super(params.detail);
+    this.status = params.status;
+    this.failedKeySlot = params.failedKeySlot;
+    this.nextKeySlot = params.nextKeySlot;
+    this.totalKeySlots = params.totalKeySlots;
+    this.detail = params.detail;
+  }
+}
 
 const MAX_PREANALYZE_BODY_BYTES = 64_000;
 const MAX_HTML_BYTES = 750_000;
@@ -703,6 +720,11 @@ export async function runEditorialPreanalysis(
 
   const allowedEnv = env.VERCEL_ENV === 'preview' || env.VERCEL_ENV === 'production';
   const aiEnabled = allowedEnv && env.EDITORIAL_GENERATION_ENABLED === 'true';
+  const requestedKeySlot = parsedInput.data.keySlot;
+  const totalKeySlots = deps.generator ? 1 : getGeminiKeySlotCount('GENERADORA');
+  if (requestedKeySlot !== undefined && totalKeySlots > 0 && requestedKeySlot >= totalKeySlots) {
+    throw new Error('invalid_key_slot');
+  }
 
   if (!aiEnabled && !deps.generator) {
     const fallbackSignals: EphemeralArticleSignals = {
@@ -724,13 +746,18 @@ export async function runEditorialPreanalysis(
     deps.generator || deps.fetcher ? Promise.resolve([]) : warmGeminiModelCache('GENERADORA'),
   ]);
 
+  const isStepped = requestedKeySlot !== undefined;
+  const hasNextKey = isStepped && requestedKeySlot + 1 < totalKeySlots;
+
   try {
     const generator: GeminiTextGenerator = deps.generator ?? (() => {
       assertGeminiRolesConfigured(['GENERADORA']);
       return (prompt, role) => callGemini(prompt, role, deps.fetcher, deps.sleeper, {
-        maxAttempts: 2,
+        maxAttempts: hasNextKey ? 1 : 2,
         baseDelayMs: 600,
-        timeoutMs: 12_000,
+        timeoutMs: isStepped ? 14_000 : 12_000,
+        model: isStepped ? 'gemini-2.5-flash' : undefined,
+        keySlot: requestedKeySlot,
         retryMalformedResponse: false,
         onBeforeAttempt: (_attemptRole, model) => {
           void Promise.resolve(deps.recordAttempt?.(model)).catch(() => undefined);
@@ -743,7 +770,26 @@ export async function runEditorialPreanalysis(
     const decoded = JSON.parse(raw) as unknown;
     const validRaw = GeminiPreAnalysisRawSchema.parse(decoded);
     return sanitizeAiResult(validRaw, metaInput, signals);
-  } catch {
+  } catch (error) {
+    if (isStepped && hasNextKey) {
+      const msg = error instanceof Error ? error.message : '';
+      const httpMatch = /Gemini returned HTTP (\d{3})/.exec(msg);
+      const upstreamStatus = httpMatch ? Number(httpMatch[1]) : 503;
+      const isTimeout = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError' || /timeout|aborted/i.test(msg));
+      const status = isTimeout ? 504 : upstreamStatus === 429 ? 429 : 503;
+      const detail = isTimeout
+        ? 'Tiempo agotado (14 s) con gemini-2.5-flash.'
+        : httpMatch
+          ? `Gemini devolvió HTTP ${upstreamStatus} con gemini-2.5-flash.`
+          : 'Respuesta inválida o fallo temporal con gemini-2.5-flash.';
+      throw new PreanalysisKeySlotRetryError({
+        status,
+        failedKeySlot: requestedKeySlot,
+        nextKeySlot: requestedKeySlot + 1,
+        totalKeySlots,
+        detail,
+      });
+    }
     return buildHeuristicPreanalysis(metaInput, signals);
   }
 }
@@ -775,12 +821,33 @@ export async function handleEditorialPreanalysisRequest(
     return json(400, { error: 'invalid_json' });
   }
 
+  const parsedSlot = body && typeof body === 'object' && !Array.isArray(body) && typeof (body as { keySlot?: unknown }).keySlot === 'number'
+    ? (body as { keySlot: number }).keySlot
+    : undefined;
+  const totalKeySlots = deps.generator ? 1 : getGeminiKeySlotCount('GENERADORA');
+
   try {
     const result = await runEditorialPreanalysis(body, env, deps);
-    return json(200, { ok: true, preanalysis: result });
+    return json(200, {
+      ok: true,
+      preanalysis: result,
+      ...(totalKeySlots > 0 ? { keySlotUsed: parsedSlot ?? 0, totalKeySlots } : {}),
+    });
   } catch (error) {
+    if (error instanceof PreanalysisKeySlotRetryError) {
+      return json(error.status, {
+        ok: false,
+        error: 'preanalysis_key_failed',
+        detail: error.detail,
+        failedKeySlot: error.failedKeySlot,
+        nextKeySlot: error.nextKeySlot,
+        totalKeySlots: error.totalKeySlots,
+        retryNextKey: true,
+        modelTried: 'gemini-2.5-flash',
+      });
+    }
     const message = error instanceof Error ? error.message : 'preanalysis_failed';
-    if (message === 'invalid_preanalysis_input' || message.startsWith('unsafe_')) {
+    if (message === 'invalid_preanalysis_input' || message === 'invalid_key_slot' || message.startsWith('unsafe_')) {
       return json(400, { error: message });
     }
     return json(502, { error: 'preanalysis_unavailable' });

@@ -321,6 +321,7 @@ export const PreAnalisisSolicitudSchema = z.object({
   publisher: z.string().trim().min(1).max(120).optional().default('Medio analizado'),
   fecha_documento: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   origin: z.enum(['gdelt', 'rss', 'manual']).optional().default('manual'),
+  keySlot: z.number().int().min(0).max(20).optional(),
 });
 
 export const PreAnalisisResultadoSchema = z.object({

@@ -58,6 +58,9 @@ export interface EditorialGenerationOptions {
   recordAttempt?: EditorialAttemptRecorder;
   budget?: EditorialRequestBudget;
   aperturasPrevias?: string[];
+  keySlot?: number;
+  model?: string;
+  generadoraMaxAttempts?: number;
 }
 
 export interface EditorialGenerationResult {
@@ -98,16 +101,23 @@ export function createEditorialRequestBudget(
 /** Isolated Gemini transport for manual editorial drafts: at most 4 HTTP attempts total, 2 per role, transient retries only. */
 export function createEditorialGeminiGenerator(options?: Omit<EditorialGenerationOptions, 'generator'>): GeminiTextGenerator {
   const budget = options?.budget ?? createEditorialRequestBudget();
-  return (prompt, role) => callGemini(prompt, role, options?.fetcher, options?.sleeper, {
-    maxAttempts: budget.maxPerPass,
-    retryMalformedResponse: false,
-    baseDelayMs: 1_500,
-    timeoutMs: 26_000,
-    onBeforeAttempt: async (attemptRole, model) => {
-      const record = budget.reserve(attemptRole);
-      await options?.recordAttempt?.(record, model);
-    },
-  });
+  return (prompt, role) => {
+    const maxAttempts = role === 'GENERADORA' && typeof options?.generadoraMaxAttempts === 'number'
+      ? Math.min(Math.max(1, Math.trunc(options.generadoraMaxAttempts)), budget.maxPerPass)
+      : budget.maxPerPass;
+    return callGemini(prompt, role, options?.fetcher, options?.sleeper, {
+      maxAttempts,
+      retryMalformedResponse: false,
+      baseDelayMs: 1_500,
+      timeoutMs: options?.keySlot !== undefined ? 20_000 : 26_000,
+      model: options?.model,
+      keySlot: role === 'GENERADORA' ? options?.keySlot : undefined,
+      onBeforeAttempt: async (attemptRole, model) => {
+        const record = budget.reserve(attemptRole);
+        await options?.recordAttempt?.(record, model);
+      },
+    });
+  };
 }
 
 /** Validates editor notes before calling Gemini. By default requires Regla 0 (lectura_completa) + Paso 1 (genero). */

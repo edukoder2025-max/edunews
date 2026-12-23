@@ -14,7 +14,7 @@ import {
   type NotasEditor,
 } from './editorial-schemas';
 import type { Formato } from './editorial-validator';
-import { GeminiConfigurationError, GeminiResponseError, warmGeminiModelCache, type GeminiTextGenerator } from './gemini';
+import { GeminiConfigurationError, GeminiResponseError, getGeminiKeySlotCount, warmGeminiModelCache, type GeminiTextGenerator } from './gemini';
 
 const MAX_BODY_BYTES = 256_000;
 
@@ -245,14 +245,34 @@ export async function handleEditorialDraftGeneration(
     return json(large ? 413 : 400, { error: large ? 'request_too_large' : 'invalid_json' });
   }
 
+  let requestedKeySlot: number | undefined;
+  let notasInput: unknown = raw;
+  if (raw && typeof raw === 'object' && !Array.isArray(raw) && 'keySlot' in raw) {
+    const candidate = (raw as { keySlot?: unknown }).keySlot;
+    if (candidate !== undefined) {
+      if (typeof candidate !== 'number' || !Number.isInteger(candidate) || candidate < 0) {
+        return json(400, { error: 'invalid_key_slot' });
+      }
+      requestedKeySlot = candidate;
+    }
+    const cleanCopy = { ...(raw as Record<string, unknown>) };
+    delete cleanCopy.keySlot;
+    notasInput = cleanCopy;
+  }
+
   let notas: NotasEditor;
   try {
-    notas = validateNotasEditorInput(raw, { requireGenre: true });
+    notas = validateNotasEditorInput(notasInput, { requireGenre: true });
   } catch (error) {
     if (error instanceof EditorialGenerationError) {
       return json(400, { error: error.message, detalles: error.validationErrors ?? [] });
     }
     return json(400, { error: 'invalid_editor_notes', detalles: [] });
+  }
+
+  const totalKeySlots = dependencies.generator ? 1 : getGeminiKeySlotCount('GENERADORA');
+  if (requestedKeySlot !== undefined && totalKeySlots > 0 && requestedKeySlot >= totalKeySlots) {
+    return json(400, { error: 'invalid_key_slot', totalKeySlots });
   }
 
   try {
@@ -261,6 +281,8 @@ export async function handleEditorialDraftGeneration(
       dependencies.getRecentAperturas?.() ?? Promise.resolve([]),
       shouldWarmCache ? warmGeminiModelCache('GENERADORA') : Promise.resolve([]),
     ]);
+    const isSteppedSlot = requestedKeySlot !== undefined;
+    const isLastSlot = requestedKeySlot !== undefined && requestedKeySlot >= Math.max(0, totalKeySlots - 1);
     const generationOptions: EditorialGenerationOptions = dependencies.generator
       ? { generator: dependencies.generator, aperturasPrevias }
       : {
@@ -268,6 +290,9 @@ export async function handleEditorialDraftGeneration(
           sleeper: dependencies.sleeper,
           recordAttempt: dependencies.recordAttempt,
           aperturasPrevias,
+          model: isSteppedSlot ? 'gemini-2.5-flash' : undefined,
+          keySlot: requestedKeySlot,
+          generadoraMaxAttempts: isSteppedSlot ? (isLastSlot ? 2 : 1) : undefined,
         };
 
     const generated = await (dependencies.generate ?? generateEditorialDraft)(notas, generationOptions);
@@ -311,6 +336,7 @@ export async function handleEditorialDraftGeneration(
       metricas: generated.validation.metricas,
       advertencias: generated.validation.advertencias,
       intentos_validacion: generated.intentosValidacion,
+      ...(totalKeySlots > 0 ? { keySlotUsed: requestedKeySlot ?? 0, totalKeySlots } : {}),
     });
   } catch (error) {
     if (error instanceof EditorialGenerationError) {
@@ -328,6 +354,29 @@ export async function handleEditorialDraftGeneration(
       : 'unknown_error';
     console.error('[editorial-generate] unavailable:', safeCode);
     const mapped = mapUnavailableError(error);
-    return json(mapped.status, mapped.body);
+    const retryableUpstreamCodes = new Set([
+      'gemini_temporarily_unavailable',
+      'gemini_rate_limited',
+      'gemini_timeout',
+      'gemini_upstream_rejected',
+      'gemini_invalid_response',
+    ]);
+    const hasNextSlot = (
+      requestedKeySlot !== undefined
+      && requestedKeySlot + 1 < totalKeySlots
+      && retryableUpstreamCodes.has(mapped.body.error ?? '')
+    );
+    return json(mapped.status, {
+      ...mapped.body,
+      ...(requestedKeySlot !== undefined
+        ? {
+            failedKeySlot: requestedKeySlot,
+            nextKeySlot: hasNextSlot ? requestedKeySlot + 1 : null,
+            totalKeySlots,
+            retryNextKey: hasNextSlot,
+            modelTried: 'gemini-2.5-flash',
+          }
+        : {}),
+    });
   }
 }

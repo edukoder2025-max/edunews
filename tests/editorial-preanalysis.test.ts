@@ -276,11 +276,101 @@ test('runEditorialPreanalysis fails over to backup Gemini model when primary ret
     );
     assert.equal(res.analisis_modo, 'ia_y_lectura');
     assert.equal(res.genero, 'entrevista');
-    assert.match(requestedUrls[0]!, /gemini-3\.6-flash/);
+    assert.match(requestedUrls[0]!, /gemini-2\.5-flash/);
     assert.match(requestedUrls[1]!, /gemini-3\.5-flash-lite/);
-    assert.deepEqual(recordedModels, ['gemini-3.6-flash', 'gemini-3.5-flash-lite']);
+    assert.deepEqual(recordedModels, ['gemini-2.5-flash', 'gemini-3.5-flash-lite']);
   } finally {
     if (prevGen === undefined) delete process.env.GEMINI_GENERADORA_API_KEY;
     else process.env.GEMINI_GENERADORA_API_KEY = prevGen;
+  }
+});
+
+test('handleEditorialPreanalysisRequest walks 5+ keys one by one using gemini-2.5-flash', async () => {
+  const keysList = [
+    'GEMINI_GENERADORA_API_KEY',
+    'GEMINI_BACKUP_API_KEY_1',
+    'GEMINI_BACKUP_API_KEY_2',
+    'GEMINI_BACKUP_API_KEY_3',
+    'GEMINI_BACKUP_API_KEY_4',
+    'GEMINI_BACKUP_API_KEY_5',
+  ] as const;
+  const prev: Record<string, string | undefined> = {};
+  for (const k of keysList) prev[k] = process.env[k];
+  process.env.GEMINI_GENERADORA_API_KEY = 'pre-key-0';
+  process.env.GEMINI_BACKUP_API_KEY_1 = 'pre-key-1';
+  process.env.GEMINI_BACKUP_API_KEY_2 = 'pre-key-2';
+  process.env.GEMINI_BACKUP_API_KEY_3 = 'pre-key-3';
+  process.env.GEMINI_BACKUP_API_KEY_4 = 'pre-key-4';
+  process.env.GEMINI_BACKUP_API_KEY_5 = 'pre-key-5';
+  const keysTried: string[] = [];
+  const modelsTried: string[] = [];
+  try {
+    const fakeFetch = async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = String(input);
+      if (!url.includes('generativelanguage.googleapis.com')) {
+        return new Response(sampleInterviewHtml(), { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
+      }
+      const key = new Headers(init?.headers).get('x-goog-api-key') ?? '';
+      keysTried.push(key);
+      const m = /models\/([^:]+):generateContent/.exec(url)?.[1] ?? '';
+      modelsTried.push(m);
+      if (keysTried.length < 3) return new Response('overloaded', { status: 503 });
+      return Response.json({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    estado_lectura: 'completa',
+                    genero: 'entrevista',
+                    confianza: 0.92,
+                    evidencia_clasificacion: 'Clasificada con clave de respaldo.',
+                    actores_clave: ['Flavia Liberona'],
+                    puntos_critica: [
+                      { dimension: 'Encuadre', punto: 'Evaluar titular de entrevista.', por_que_importa: 'Separar cita de hecho.' },
+                    ],
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      });
+    };
+
+    const makeReq = (keySlot: number) => new Request('https://preview.example.test/api/admin/editorial/preanalyze', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url: 'https://medio.example.org/entrevista-pool', title: 'Entrevista pool', publisher: 'Medio Demo', keySlot }),
+    });
+
+    const env = { VERCEL_ENV: 'production', EDITORIAL_GENERATION_ENABLED: 'true' };
+    const r0 = await handleEditorialPreanalysisRequest(makeReq(0), 'admin@example.test', env, { fetcher: fakeFetch, sleeper: async () => undefined });
+    assert.equal(r0.status, 503);
+    const b0 = await r0.json() as { retryNextKey: boolean; nextKeySlot: number; totalKeySlots: number };
+    assert.equal(b0.retryNextKey, true);
+    assert.equal(b0.nextKeySlot, 1);
+    assert.equal(b0.totalKeySlots, 6);
+
+    const r1 = await handleEditorialPreanalysisRequest(makeReq(1), 'admin@example.test', env, { fetcher: fakeFetch, sleeper: async () => undefined });
+    assert.equal(r1.status, 503);
+    const b1 = await r1.json() as { retryNextKey: boolean; nextKeySlot: number };
+    assert.equal(b1.retryNextKey, true);
+    assert.equal(b1.nextKeySlot, 2);
+
+    const r2 = await handleEditorialPreanalysisRequest(makeReq(2), 'admin@example.test', env, { fetcher: fakeFetch, sleeper: async () => undefined });
+    assert.equal(r2.status, 200);
+    const b2 = await r2.json() as { ok: boolean; keySlotUsed: number; totalKeySlots: number };
+    assert.equal(b2.ok, true);
+    assert.equal(b2.keySlotUsed, 2);
+    assert.equal(b2.totalKeySlots, 6);
+    assert.deepEqual(keysTried, ['pre-key-0', 'pre-key-1', 'pre-key-2']);
+    assert.deepEqual(modelsTried, ['gemini-2.5-flash', 'gemini-2.5-flash', 'gemini-2.5-flash']);
+  } finally {
+    for (const k of keysList) {
+      if (prev[k] === undefined) delete process.env[k];
+      else process.env[k] = prev[k];
+    }
   }
 });

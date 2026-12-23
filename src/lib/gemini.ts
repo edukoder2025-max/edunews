@@ -13,13 +13,14 @@ export interface GeminiCallOptions {
   models?: readonly string[];
   enableModelDiscovery?: boolean;
   useCooldowns?: boolean;
+  keySlot?: number;
 }
 
 export const DEFAULT_GEMINI_MODELS: readonly string[] = [
-  'gemini-3.6-flash',
-  'gemini-3.5-flash-lite',
-  'gemini-3.8-flash',
   'gemini-2.5-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.6-flash',
+  'gemini-3.8-flash',
   'gemini-2.5-flash-lite',
 ];
 const MAX_ATTEMPTS = 4;
@@ -36,18 +37,31 @@ export class GeminiConfigurationError extends Error {}
 export class GeminiQuotaError extends Error {}
 export class GeminiResponseError extends Error {}
 
-/** Returns primary role API key plus any distinct backup API keys configured in env. */
+function parseEnvKeyList(raw: string | undefined): string[] {
+  return (raw ?? '')
+    .split(/[\r\n,;]+/)
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
+/** Returns primary role API key plus any distinct backup API keys configured in env (supports numbered 1..8 and list slots). */
 export function resolveGeminiKeyPool(role: GeminiRole): string[] {
   const primaryName = role === 'GENERADORA' ? 'GEMINI_GENERADORA_API_KEY' : 'GEMINI_EDITORA_API_KEY';
   const primaryValue = process.env[primaryName]?.trim();
+  const numberedBackupKeys: Array<string | undefined> = [];
+  for (let i = 1; i <= 8; i += 1) {
+    numberedBackupKeys.push(process.env[`GEMINI_BACKUP_API_KEY_${i}`]?.trim());
+    numberedBackupKeys.push(process.env[`GEMINI_API_KEY_${i}`]?.trim());
+  }
   const candidates = [
     primaryValue,
     ...(!primaryValue && role === 'EDITORA' ? [process.env.GEMINI_GENERADORA_API_KEY?.trim()] : []),
+    ...parseEnvKeyList(process.env.GEMINI_BACKUP_API_KEYS),
+    ...numberedBackupKeys,
     process.env.GEMINI_API_KEY?.trim(),
     process.env.GEMINI_BACKUP_API_KEY?.trim(),
     process.env.GEMINI_FALLBACK_API_KEY?.trim(),
     process.env.GEMINI_SECONDARY_API_KEY?.trim(),
-    process.env.GEMINI_API_KEY_2?.trim(),
     process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim(),
     process.env.GOOGLE_API_KEY?.trim(),
   ];
@@ -60,6 +74,15 @@ export function resolveGeminiKeyPool(role: GeminiRole): string[] {
   }
   if (unique.length === 0) throw new GeminiConfigurationError(`Missing ${primaryName}`);
   return unique;
+}
+
+/** Non-secret count of distinct configured API key slots for the requested role. */
+export function getGeminiKeySlotCount(role: GeminiRole = 'GENERADORA'): number {
+  try {
+    return resolveGeminiKeyPool(role).length;
+  } catch {
+    return 0;
+  }
 }
 
 function apiKey(role: GeminiRole): string {
@@ -171,17 +194,22 @@ export async function warmGeminiModelCache(role: GeminiRole, fetcher: typeof fet
   }
 }
 
-function deprioritizeCooledModels(models: string[], useCooldowns: boolean): string[] {
+function cooldownKey(key: string, model: string): string {
+  return `${keyHash(key)}:${model}`;
+}
+
+function deprioritizeCooledModels(models: string[], key: string, useCooldowns: boolean): string[] {
   if (!useCooldowns || transientModelCooldowns.size === 0) return models;
   const now = Date.now();
   const ready: string[] = [];
   const cooling: string[] = [];
   for (const model of models) {
-    const until = transientModelCooldowns.get(model);
+    const ck = cooldownKey(key, model);
+    const until = transientModelCooldowns.get(ck);
     if (until !== undefined && until > now) {
       cooling.push(model);
     } else {
-      if (until !== undefined) transientModelCooldowns.delete(model);
+      if (until !== undefined) transientModelCooldowns.delete(ck);
       ready.push(model);
     }
   }
@@ -231,7 +259,12 @@ export async function callGemini(
   sleeper: (ms: number) => Promise<void> = wait,
   options?: GeminiCallOptions,
 ): Promise<string> {
-  const keys = resolveGeminiKeyPool(role);
+  const allKeys = resolveGeminiKeyPool(role);
+  const hasPinnedSlot = typeof options?.keySlot === 'number' && Number.isInteger(options.keySlot);
+  if (hasPinnedSlot && (options.keySlot! < 0 || options.keySlot! >= allKeys.length)) {
+    throw new GeminiConfigurationError(`Invalid Gemini key slot (${options.keySlot})`);
+  }
+  const keys = hasPinnedSlot ? [allKeys[options.keySlot!]!] : allKeys;
   const maxAttempts = options?.maxAttempts ?? MAX_ATTEMPTS;
   const retryMalformedResponse = options?.retryMalformedResponse ?? true;
   const baseDelayMs = options?.baseDelayMs ?? BASE_DELAY_MS;
@@ -243,7 +276,7 @@ export async function callGemini(
     .map((k) => discoveredModelsCache.get(keyHash(k)))
     .find((entry) => entry && entry.expiresAt > Date.now());
   const initialDiscovered = cachedEntry ? cachedEntry.models : [];
-  let models = deprioritizeCooledModels(resolveGeminiModels(options, initialDiscovered), useCooldowns);
+  let models = deprioritizeCooledModels(resolveGeminiModels(options, initialDiscovered), keys[0]!, useCooldowns);
   const failedModels = new Set<string>();
   const failedKeys = new Set<string>();
   const attemptedModels: string[] = [];
@@ -256,9 +289,10 @@ export async function callGemini(
     immediateModelSwitch = false;
     const keyIdx = keys.findIndex((k) => !failedKeys.has(k));
     const activeKey = keys[keyIdx >= 0 ? keyIdx : Math.min(attempt, keys.length - 1)]!;
-    const candidateIdx = models.findIndex((m) => !failedModels.has(m));
-    const modelIdx = candidateIdx >= 0 ? candidateIdx : Math.min(attempt, models.length - 1);
-    const activeModel = models[modelIdx]!;
+    const rankedForActiveKey = deprioritizeCooledModels(models, activeKey, useCooldowns && !hasPinnedSlot);
+    const candidateIdx = rankedForActiveKey.findIndex((m) => !failedModels.has(m));
+    const modelIdx = candidateIdx >= 0 ? candidateIdx : Math.min(attempt, rankedForActiveKey.length - 1);
+    const activeModel = rankedForActiveKey[modelIdx]!;
     attemptedModels.push(activeModel);
     await options?.onBeforeAttempt?.(role, activeModel);
 
@@ -284,7 +318,7 @@ export async function callGemini(
         }),
       });
       if (response.ok) {
-        transientModelCooldowns.delete(activeModel);
+        transientModelCooldowns.delete(cooldownKey(activeKey, activeModel));
         let data: unknown;
         try { data = await response.json(); } catch { throw new GeminiResponseError('Gemini returned invalid JSON'); }
         if (!data || typeof data !== 'object' || !('candidates' in data)) throw new GeminiResponseError('Gemini returned no candidate');
@@ -316,7 +350,7 @@ export async function callGemini(
       lastError = new GeminiResponseError(`Gemini returned HTTP ${response.status} (modelos ${triedLabel})${reasonSuffix}`);
       failedModels.add(activeModel);
       if (useCooldowns && (response.status === 404 || response.status === 408 || response.status === 429 || response.status >= 500)) {
-        transientModelCooldowns.set(activeModel, Date.now() + MODEL_COOLDOWN_MS);
+        transientModelCooldowns.set(cooldownKey(activeKey, activeModel), Date.now() + MODEL_COOLDOWN_MS);
       }
       if (
         response.status === 401
@@ -332,11 +366,11 @@ export async function callGemini(
         const discoveryKey = nextKey ?? activeKey;
         const liveModels = await discoverLiveGeminiModels(discoveryKey, fetcher);
         if (liveModels.length > 0) {
-          models = deprioritizeCooledModels(resolveGeminiModels(options, liveModels), useCooldowns);
+          models = resolveGeminiModels(options, liveModels);
         }
       }
 
-      const hasFallbackModel = models.some((m) => !failedModels.has(m)) || modelIdx + 1 < models.length;
+      const hasFallbackModel = rankedForActiveKey.some((m) => !failedModels.has(m)) || modelIdx + 1 < rankedForActiveKey.length;
       if ((response.status === 404 && hasFallbackModel) || ((response.status === 401 || response.status === 403) && Boolean(nextKey))) {
         immediateModelSwitch = true;
       } else if (!retryable(response.status)) {
@@ -347,13 +381,13 @@ export async function callGemini(
       if (error instanceof GeminiConfigurationError) throw error;
       if (!retryMalformedResponse && error instanceof GeminiResponseError) throw error;
       failedModels.add(activeModel);
-      if (useCooldowns) transientModelCooldowns.set(activeModel, Date.now() + MODEL_COOLDOWN_MS);
+      if (useCooldowns) transientModelCooldowns.set(cooldownKey(activeKey, activeModel), Date.now() + MODEL_COOLDOWN_MS);
       if (keys.length > 1) failedKeys.add(activeKey);
       if (attempt < maxAttempts - 1 && allowDiscovery) {
         const nextKey = keys.find((k) => !failedKeys.has(k)) ?? activeKey;
         const liveModels = await discoverLiveGeminiModels(nextKey, fetcher);
         if (liveModels.length > 0) {
-          models = deprioritizeCooledModels(resolveGeminiModels(options, liveModels), useCooldowns);
+          models = resolveGeminiModels(options, liveModels);
         }
       }
       if (attempt === maxAttempts - 1) break;

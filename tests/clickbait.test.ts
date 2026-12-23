@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CLICKBAIT_CRITERIA, ClickbaitAnalysisSchema, ClickbaitHeadlineSchema, overallClickbaitScore } from '../schemas/clickbait';
 import { CLICKBAIT_BATCH_SIZE, handleClickbaitJob, type ClickbaitJobRepository, type ClickbaitScoreRow } from '../src/lib/clickbait-job';
-import { callGemini, createClickbaitAnalyzer, GeminiQuotaError, parseGeminiAnalysis, type UsageLedger } from '../src/lib/gemini';
+import { callGemini, createClickbaitAnalyzer, GeminiQuotaError, getGeminiKeySlotCount, parseGeminiAnalysis, resolveGeminiKeyPool, type UsageLedger } from '../src/lib/gemini';
 
 const SECRET = 'synthetic-cron-secret-32-chars-or-more';
 const HEADLINE_ID = 'cbf8b6e7-6c9d-40f1-b512-1ccf76987c80';
@@ -201,9 +201,9 @@ test('callGemini rotates through active default and fallback models on 503 and 4
     });
     assert.equal(JSON.parse(out).criterios.length, 5);
     assert.deepEqual(urls, [
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
       'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent',
     ]);
     // 404 advances immediately (0 delay recorded), 503 sleeps 700ms (attempt index 1 -> 350 * 2).
     assert.deepEqual(delays, [700]);
@@ -243,24 +243,24 @@ test('callGemini rotates to distinct backup API key on 503/429 and sets model-ap
     );
     assert.equal(JSON.parse(out).criterios.length, 5);
     assert.deepEqual(usedKeys, ['primary-key-test', 'backup-key-test']);
-    assert.deepEqual(usedModels, ['gemini-3.6-flash', 'gemini-3.5-flash-lite']);
-    assert.deepEqual(seenThinkingConfig, [{ thinkingLevel: 'low' }, null]);
+    assert.deepEqual(usedModels, ['gemini-2.5-flash', 'gemini-3.5-flash-lite']);
+    assert.deepEqual(seenThinkingConfig, [{ thinkingBudget: 512 }, null]);
 
-    const legacyThinkingSeen: Array<unknown> = [];
+    const flash3ThinkingSeen: Array<unknown> = [];
     await callGemini(
-      'synthetic legacy 2.5 prompt',
+      'synthetic 3.6 flash prompt',
       'GENERADORA',
       async (_input, init) => {
         const parsedBody = JSON.parse(String(init?.body ?? '{}')) as {
           generationConfig?: { thinkingConfig?: unknown };
         };
-        legacyThinkingSeen.push(parsedBody.generationConfig?.thinkingConfig ?? null);
+        flash3ThinkingSeen.push(parsedBody.generationConfig?.thinkingConfig ?? null);
         return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(fixtureAnalysis) }] } }] });
       },
       async () => undefined,
-      { models: ['gemini-2.5-flash'] },
+      { models: ['gemini-3.6-flash'] },
     );
-    assert.deepEqual(legacyThinkingSeen, [{ thinkingBudget: 512 }]);
+    assert.deepEqual(flash3ThinkingSeen, [{ thinkingLevel: 'low' }]);
   } finally {
     if (prevGen === undefined) delete process.env.GEMINI_GENERADORA_API_KEY;
     else process.env.GEMINI_GENERADORA_API_KEY = prevGen;
@@ -297,7 +297,7 @@ test('callGemini dynamically discovers live generateContent models from GET /v1b
     );
     assert.equal(JSON.parse(out).criterios.length, 5);
     assert.deepEqual(calls, [
-      'POST https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent',
+      'POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
       'GET https://generativelanguage.googleapis.com/v1beta/models?pageSize=100',
       'POST https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-synth:generateContent',
     ]);
@@ -336,7 +336,7 @@ test('callGemini deprioritizes recently-503 models when useCooldowns is active a
       async () => undefined,
       { enableModelDiscovery: true, useCooldowns: true },
     );
-    assert.match(calls[0]!, /gemini-3\.6-flash:generateContent/);
+    assert.match(calls[0]!, /gemini-2\.5-flash:generateContent/);
     assert.match(calls[2]!, /gemini-3\.8-flash:generateContent/);
     assert.equal(calls.some((u) => u.includes('cyber') || u.includes('flash-latest')), false);
 
@@ -349,11 +349,53 @@ test('callGemini deprioritizes recently-503 models when useCooldowns is active a
         return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(fixtureAnalysis) }] } }] });
       },
       async () => undefined,
-      { models: ['gemini-3.6-flash', 'gemini-3.8-flash'], useCooldowns: true },
+      { models: ['gemini-2.5-flash', 'gemini-3.8-flash'], useCooldowns: true },
     );
     assert.match(secondCalls[0]!, /gemini-3\.8-flash:generateContent/);
   } finally {
     if (prevGen === undefined) delete process.env.GEMINI_GENERADORA_API_KEY;
     else process.env.GEMINI_GENERADORA_API_KEY = prevGen;
+  }
+});
+
+test('resolveGeminiKeyPool loads 5+ numbered backup keys and keySlot pins each key independently', async () => {
+  const keysToClear = [
+    'GEMINI_GENERADORA_API_KEY',
+    'GEMINI_BACKUP_API_KEY_1',
+    'GEMINI_BACKUP_API_KEY_2',
+    'GEMINI_BACKUP_API_KEY_3',
+    'GEMINI_BACKUP_API_KEY_4',
+    'GEMINI_BACKUP_API_KEY_5',
+  ] as const;
+  const prev: Record<string, string | undefined> = {};
+  for (const k of keysToClear) prev[k] = process.env[k];
+  process.env.GEMINI_GENERADORA_API_KEY = 'slot-0-key';
+  process.env.GEMINI_BACKUP_API_KEY_1 = 'slot-1-key';
+  process.env.GEMINI_BACKUP_API_KEY_2 = 'slot-2-key';
+  process.env.GEMINI_BACKUP_API_KEY_3 = 'slot-3-key';
+  process.env.GEMINI_BACKUP_API_KEY_4 = 'slot-4-key';
+  process.env.GEMINI_BACKUP_API_KEY_5 = 'slot-5-key';
+  try {
+    const pool = resolveGeminiKeyPool('GENERADORA');
+    assert.equal(getGeminiKeySlotCount('GENERADORA'), 6);
+    assert.deepEqual(pool.slice(0, 6), ['slot-0-key', 'slot-1-key', 'slot-2-key', 'slot-3-key', 'slot-4-key', 'slot-5-key']);
+
+    let sentKey = '';
+    await callGemini(
+      'pinned slot prompt',
+      'GENERADORA',
+      async (_input, init) => {
+        sentKey = new Headers(init?.headers).get('x-goog-api-key') ?? '';
+        return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(fixtureAnalysis) }] } }] });
+      },
+      async () => undefined,
+      { keySlot: 4, model: 'gemini-2.5-flash', maxAttempts: 1 },
+    );
+    assert.equal(sentKey, 'slot-4-key');
+  } finally {
+    for (const k of keysToClear) {
+      if (prev[k] === undefined) delete process.env[k];
+      else process.env[k] = prev[k];
+    }
   }
 });
