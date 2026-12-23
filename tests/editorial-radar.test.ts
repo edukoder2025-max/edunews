@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildCoverageSourceFromCandidate,
+  buildGdeltSearchQuery,
   discoverEditorialRadarTopics,
   GDELT_ATTRIBUTION_NAME,
   GDELT_ATTRIBUTION_URL,
+  GDELT_DEFAULT_QUERIES,
   RADAR_RSS_SOURCES,
 } from '../src/lib/editorial-radar';
 
@@ -77,4 +79,37 @@ test('buildCoverageSourceFromCandidate classifies media links strictly as cobert
   assert.equal(sources[1]?.clase, 'contexto');
   assert.equal(sources[1]?.url, GDELT_ATTRIBUTION_URL);
   assert.equal(sources.some((s) => s.clase === 'fuente_primaria'), false);
+});
+
+test('buildGdeltSearchQuery uses single default query and omits parentheses around single terms', () => {
+  assert.equal(GDELT_DEFAULT_QUERIES.length, 1);
+  assert.equal(buildGdeltSearchQuery(''), GDELT_DEFAULT_QUERIES[0]);
+  assert.equal(buildGdeltSearchQuery('presupuesto'), 'sourcelang:spanish presupuesto');
+  assert.equal(buildGdeltSearchQuery('litio argentina'), 'sourcelang:spanish litio argentina');
+  assert.equal(buildGdeltSearchQuery('litio OR cobre'), 'sourcelang:spanish (litio OR cobre)');
+  assert.equal(buildGdeltSearchQuery('(inflacion)'), 'sourcelang:spanish inflacion');
+});
+
+test('discoverEditorialRadarTopics reports GDELT 429 error while keeping filtered RSS results', async () => {
+  const rssXml = `<?xml version="1.0"?><rss version="2.0"><channel><title>Feed</title>
+    <item><title>Debate sobre presupuesto nacional 2027</title><link>https://factcheck.example.org/p1</link><pubDate>Sun, 20 Dec 2026 01:05:00 GMT</pubDate></item>
+    <item><title>Resultados de partido de tenis</title><link>https://factcheck.example.org/p2</link><pubDate>Sun, 20 Dec 2026 01:06:00 GMT</pubDate></item>
+  </channel></rss>`;
+
+  const result = await discoverEditorialRadarTopics({
+    gdeltQueries: ['sourcelang:spanish presupuesto'],
+    searchQuery: 'presupuesto',
+    sleeper: async () => undefined,
+    rssSources: [{ name: 'Chequeado Prueba', slug: 'chequeado-prueba', country: 'AR', feedUrl: 'https://factcheck.example.org/rss', kind: 'factcheck' }],
+    fetcher: async (input) => {
+      const url = String(input);
+      if (url.startsWith('https://api.gdeltproject.org/')) return new Response('rate limit', { status: 429 });
+      return new Response(rssXml, { status: 200, headers: { 'content-type': 'application/xml' } });
+    },
+  });
+
+  assert.equal(result.stats.gdeltCount, 0);
+  assert.equal(result.stats.rssCount, 1);
+  assert.match(String(result.stats.gdeltError), /429/);
+  assert.equal(result.candidates[0]?.title, 'Debate sobre presupuesto nacional 2027');
 });

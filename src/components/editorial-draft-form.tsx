@@ -76,7 +76,7 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
   const [discoverBusy, setDiscoverBusy] = useState(false);
   const [discoverError, setDiscoverError] = useState('');
   const [candidates, setCandidates] = useState<DiscoveredCandidate[]>([]);
-  const [discoverStats, setDiscoverStats] = useState<{ gdeltCount: number; rssCount: number; errors: number } | null>(null);
+  const [discoverStats, setDiscoverStats] = useState<{ gdeltCount: number; rssCount: number; errors: number; gdeltError?: string | null } | null>(null);
 
   const maxObs = formato === 'nota_breve' ? 5 : 8;
   const maxCitas = formato === 'nota_breve' ? 3 : 6;
@@ -263,8 +263,8 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
           <div className="radar-controls">
             <input
               type="search"
-              aria-label="Buscar tema en GDELT"
-              placeholder="Filtro opcional en GDELT (ej: presupuesto)"
+              aria-label="Filtrar tema en GDELT y RSS"
+              placeholder="Filtrar por tema en GDELT y RSS (ej: presupuesto, litio)"
               value={radarQuery}
               onChange={(event) => setRadarQuery(event.target.value)}
             />
@@ -279,6 +279,9 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
             Resultados: {discoverStats.gdeltCount} de GDELT Project · {discoverStats.rssCount} de feeds RSS
             {discoverStats.errors > 0 ? ` (${discoverStats.errors} fuentes sin respuesta)` : ''}
           </small>
+        )}
+        {discoverStats?.gdeltError && (
+          <p role="alert" className="admin-error" style={{ margin: 0 }}>{discoverStats.gdeltError}</p>
         )}
         {candidates.length > 0 && (
           <ul className="radar-list">

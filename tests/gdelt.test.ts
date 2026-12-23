@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createGdeltProvider } from '../src/lib/gdelt';
+import { createGdeltProvider, GdeltRateLimitError } from '../src/lib/gdelt';
 import { normalizeProviderRecords } from '../src/lib/source-provider';
 
 const gdeltResponse = {
@@ -103,4 +103,47 @@ test('GDELT adapter excludes records that carry article text, summaries, or exce
   assert.equal(records.length, 1);
   assert.equal((records[0] as { title: string }).title, 'Metadata only');
   assert.doesNotMatch(JSON.stringify(records), /article body|copied excerpt|summary text|socialimage/);
+});
+
+test('GDELT adapter handles empty {} payload, forwards timespan, and retries HTTP 429 once', async () => {
+  const seenUrls: URL[] = [];
+  const emptyProvider = createGdeltProvider({
+    query: 'sourcelang:spanish presupuesto',
+    timespan: '7d',
+    fetchImpl: async (input) => {
+      seenUrls.push(new URL(String(input)));
+      return Response.json({});
+    },
+  });
+  assert.deepEqual(await emptyProvider.discover(), []);
+  assert.equal(seenUrls[0]?.searchParams.get('timespan'), '7d');
+
+  let attempts = 0;
+  const delays: number[] = [];
+  const retryProvider = createGdeltProvider({
+    query: 'sourcelang:spanish litio',
+    retryDelayMs: 5200,
+    sleeper: async (ms) => { delays.push(ms); },
+    fetchImpl: async () => {
+      attempts += 1;
+      if (attempts === 1) return new Response('rate limit', { status: 429 });
+      return Response.json({ articles: [{ url: 'https://medio.example/ok', title: 'OK tras reintento', domain: 'medio.example' }] });
+    },
+  });
+  const retried = await retryProvider.discover();
+  assert.equal(retried.length, 1);
+  assert.equal(attempts, 2);
+  assert.deepEqual(delays, [5200]);
+
+  let always429Calls = 0;
+  const failingProvider = createGdeltProvider({
+    query: 'sourcelang:spanish litio',
+    sleeper: async () => undefined,
+    fetchImpl: async () => {
+      always429Calls += 1;
+      return new Response('rate limit', { status: 429 });
+    },
+  });
+  await assert.rejects(() => failingProvider.discover(), GdeltRateLimitError);
+  assert.equal(always429Calls, 2);
 });

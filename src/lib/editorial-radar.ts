@@ -1,6 +1,6 @@
-import { createGdeltProvider, type GdeltProviderOptions } from './gdelt';
+import { createGdeltProvider, GdeltRateLimitError, type GdeltProviderOptions } from './gdelt';
 import { parseRss } from './rss';
-import { normalizeProviderRecords, type HeadlineProvider } from './source-provider';
+import { normalizeProviderRecords, type HeadlineProvider, type NormalizedProviderHeadline } from './source-provider';
 import type { FuenteNota } from './editorial-schemas';
 
 export type DiscoveryOrigin = 'gdelt' | 'rss';
@@ -44,10 +44,64 @@ export const RADAR_RSS_SOURCES: readonly RadarRssSource[] = [
   { name: 'OjoPúblico', slug: 'ojo-publico', country: 'PE', feedUrl: 'https://ojo-publico.com/rss.xml', kind: 'factcheck' },
 ];
 
+/** Single combined query so default discovery triggers only 1 GDELT request (limit: 1 req / 5 s). */
 export const GDELT_DEFAULT_QUERIES: readonly string[] = [
-  'sourcelang:spa (transparencia OR presupuesto OR licitacion OR auditoria)',
-  'sourcelang:spa (desinformacion OR verificacion OR periodismo OR medios)',
+  'sourcelang:spanish (transparencia OR presupuesto OR licitacion OR auditoria OR desinformacion OR verificacion)',
 ];
+
+const GDELT_CACHE_TTL_MS = 60_000;
+const gdeltQueryCache = new Map<string, { expiresAt: number; records: NormalizedProviderHeadline[] }>();
+
+/**
+ * Builds valid GDELT DOC 2.0 search syntax:
+ * parentheses are used ONLY around multi-term OR clauses (never around a single term).
+ */
+export function buildGdeltSearchQuery(customQuery?: string): string {
+  const raw = (customQuery ?? '')
+    .replace(/[\u0000-\u001f\u007f"()]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!raw) return GDELT_DEFAULT_QUERIES[0]!;
+
+  if (/\bOR\b/i.test(raw)) {
+    const terms = raw
+      .split(/\s+\bOR\b\s+/i)
+      .map((term) => term.trim())
+      .filter(Boolean);
+    if (terms.length >= 2) {
+      return `sourcelang:spanish (${terms.join(' OR ')})`;
+    }
+    return terms.length === 1 ? `sourcelang:spanish ${terms[0]}` : GDELT_DEFAULT_QUERIES[0]!;
+  }
+
+  return `sourcelang:spanish ${raw}`;
+}
+
+function normalizeForMatch(value: string): string {
+  return value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+function extractSearchTokens(searchQuery?: string): string[] {
+  if (!searchQuery?.trim()) return [];
+  const raw = normalizeForMatch(searchQuery);
+  return raw
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length >= 3 && token !== 'and' && token !== 'not');
+}
+
+function classifyGdeltError(error: unknown): string {
+  if (error instanceof GdeltRateLimitError) {
+    return 'GDELT limitó las consultas temporalmente (HTTP 429 · máximo 1 cada 5 s). Reintentá en unos segundos.';
+  }
+  const msg = error instanceof Error ? `${error.name} ${error.message}` : '';
+  if (/429/.test(msg)) {
+    return 'GDELT limitó las consultas temporalmente (HTTP 429 · máximo 1 cada 5 s). Reintentá en unos segundos.';
+  }
+  if (/AbortError|TimeoutError|timed? ?out/i.test(msg)) {
+    return 'GDELT no respondió dentro del tiempo límite (15 s). Reintentá o acotá el filtro.';
+  }
+  return 'GDELT no devolvió resultados válidos en este intento.';
+}
 
 const MAX_RSS_BYTES = 1_000_000;
 
@@ -94,6 +148,9 @@ export interface DiscoverRadarOptions {
   gdeltQueries?: readonly string[];
   gdeltProviders?: readonly HeadlineProvider[];
   rssSources?: readonly RadarRssSource[];
+  searchQuery?: string;
+  timespan?: string;
+  sleeper?: (ms: number) => Promise<void>;
   maxPerGdeltQuery?: number;
   maxPerRssFeed?: number;
   maxTotal?: number;
@@ -105,6 +162,7 @@ export interface DiscoverRadarResult {
     gdeltCount: number;
     rssCount: number;
     errors: number;
+    gdeltError: string | null;
   };
 }
 
@@ -114,24 +172,47 @@ export interface DiscoverRadarResult {
  */
 export async function discoverEditorialRadarTopics(options: DiscoverRadarOptions = {}): Promise<DiscoverRadarResult> {
   const fetcher = options.fetcher ?? fetch;
-  const maxPerGdeltQuery = Math.min(Math.max(1, options.maxPerGdeltQuery ?? 12), 50);
+  const maxPerGdeltQuery = Math.min(Math.max(1, options.maxPerGdeltQuery ?? 15), 50);
   const maxPerRssFeed = Math.min(Math.max(1, options.maxPerRssFeed ?? 5), 25);
   const maxTotal = Math.min(Math.max(1, options.maxTotal ?? 24), 100);
   const rssSources = options.rssSources ?? RADAR_RSS_SOURCES;
+  const timespan = options.timespan ?? '7d';
+  const searchTokens = extractSearchTokens(options.searchQuery);
+  const useCache = !options.gdeltProviders && !options.fetcher;
 
-  const providers: readonly HeadlineProvider[] = options.gdeltProviders ?? (options.gdeltQueries ?? GDELT_DEFAULT_QUERIES)
-    .map((query) => createGdeltProvider({ query, maxRecords: maxPerGdeltQuery, fetchImpl: fetcher } satisfies GdeltProviderOptions));
+  const queries = options.gdeltQueries ?? GDELT_DEFAULT_QUERIES;
+  const providers: readonly HeadlineProvider[] = options.gdeltProviders ?? queries.map((query) =>
+    createGdeltProvider({
+      query,
+      maxRecords: maxPerGdeltQuery,
+      timespan,
+      sleeper: options.sleeper,
+      fetchImpl: fetcher,
+    } satisfies GdeltProviderOptions),
+  );
 
   const seenUrls = new Set<string>();
   const seenHashes = new Set<string>();
   const gdeltCandidates: RadarCandidate[] = [];
   const rssCandidates: RadarCandidate[] = [];
   let errors = 0;
+  let gdeltError: string | null = null;
 
-  for (const provider of providers) {
+  for (let idx = 0; idx < providers.length; idx += 1) {
+    const provider = providers[idx]!;
+    const cacheKey = `${queries[idx] ?? ''}|${maxPerGdeltQuery}|${timespan}`;
     try {
-      const raw = await provider.discover();
-      const normalized = normalizeProviderRecords(raw);
+      let normalized: NormalizedProviderHeadline[];
+      const cached = useCache ? gdeltQueryCache.get(cacheKey) : undefined;
+      if (cached && cached.expiresAt > Date.now()) {
+        normalized = cached.records;
+      } else {
+        const raw = await provider.discover();
+        normalized = normalizeProviderRecords(raw);
+        if (useCache) {
+          gdeltQueryCache.set(cacheKey, { expiresAt: Date.now() + GDELT_CACHE_TTL_MS, records: normalized });
+        }
+      }
       for (const item of normalized) {
         if (!item.sourceUrl.startsWith('https://')) continue;
         if (seenUrls.has(item.sourceUrl) || seenHashes.has(item.sha256)) continue;
@@ -150,16 +231,23 @@ export async function discoverEditorialRadarTopics(options: DiscoverRadarOptions
           attributionUrl: GDELT_ATTRIBUTION_URL,
         });
       }
-    } catch {
+    } catch (error) {
       errors += 1;
+      gdeltError = classifyGdeltError(error);
     }
   }
 
   for (const source of rssSources) {
     try {
       const xml = await fetchRssXml(source.feedUrl, fetcher);
-      const parsed = parseRss(xml).slice(0, maxPerRssFeed);
-      for (const item of parsed) {
+      const parsed = parseRss(xml);
+      const matching = searchTokens.length > 0
+        ? parsed.filter((item) => {
+            const titleNorm = normalizeForMatch(item.title);
+            return searchTokens.some((token) => titleNorm.includes(token));
+          })
+        : parsed;
+      for (const item of matching.slice(0, maxPerRssFeed)) {
         if (!item.sourceUrl.startsWith('https://')) continue;
         if (seenUrls.has(item.sourceUrl) || seenHashes.has(item.sha256)) continue;
         seenUrls.add(item.sourceUrl);
@@ -195,6 +283,7 @@ export async function discoverEditorialRadarTopics(options: DiscoverRadarOptions
       gdeltCount: combined.filter((item) => item.origin === 'gdelt').length,
       rssCount: combined.filter((item) => item.origin === 'rss').length,
       errors,
+      gdeltError,
     },
   };
 }
