@@ -3,8 +3,8 @@ import type { HeadlineProvider } from './source-provider';
 
 const GDELT_API = 'https://api.gdeltproject.org/api/v2/doc/doc';
 const MAX_RESPONSE_BYTES = 1_000_000;
-const DEFAULT_RETRY_DELAY_MS = 5_200;
-const DEFAULT_TIMEOUT_MS = 15_000;
+const DEFAULT_RETRY_DELAY_MS = 5_100;
+const DEFAULT_TIMEOUT_MS = 8_000;
 const USER_AGENT = 'ElIronicoEditorialRadar/1.0 (+https://elironico.com)';
 
 export class GdeltRateLimitError extends Error {

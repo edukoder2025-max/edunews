@@ -98,7 +98,7 @@ function classifyGdeltError(error: unknown): string {
     return 'GDELT limitó las consultas temporalmente (HTTP 429 · máximo 1 cada 5 s). Reintentá en unos segundos.';
   }
   if (/AbortError|TimeoutError|timed? ?out/i.test(msg)) {
-    return 'GDELT no respondió dentro del tiempo límite (15 s). Reintentá o acotá el filtro.';
+    return 'GDELT no respondió dentro del tiempo límite (8 s). Reintentá o acotá el filtro.';
   }
   return 'GDELT no devolvió resultados válidos en este intento.';
 }
@@ -112,7 +112,7 @@ async function fetchRssXml(feedUrl: string, fetcher: typeof fetch = fetch): Prom
     method: 'GET',
     cache: 'no-store',
     redirect: 'error',
-    signal: AbortSignal.timeout(10_000),
+    signal: AbortSignal.timeout(5_000),
     headers: {
       Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9',
       'User-Agent': 'ElIronicoEditorialRadar/1.0',
@@ -198,47 +198,24 @@ export async function discoverEditorialRadarTopics(options: DiscoverRadarOptions
   let errors = 0;
   let gdeltError: string | null = null;
 
-  for (let idx = 0; idx < providers.length; idx += 1) {
-    const provider = providers[idx]!;
-    const cacheKey = `${queries[idx] ?? ''}|${maxPerGdeltQuery}|${timespan}`;
-    try {
-      let normalized: NormalizedProviderHeadline[];
+  const gdeltTask = Promise.allSettled(
+    providers.map(async (provider, idx) => {
+      const cacheKey = `${queries[idx] ?? ''}|${maxPerGdeltQuery}|${timespan}`;
       const cached = useCache ? gdeltQueryCache.get(cacheKey) : undefined;
       if (cached && cached.expiresAt > Date.now()) {
-        normalized = cached.records;
-      } else {
-        const raw = await provider.discover();
-        normalized = normalizeProviderRecords(raw);
-        if (useCache) {
-          gdeltQueryCache.set(cacheKey, { expiresAt: Date.now() + GDELT_CACHE_TTL_MS, records: normalized });
-        }
+        return cached.records;
       }
-      for (const item of normalized) {
-        if (!item.sourceUrl.startsWith('https://')) continue;
-        if (seenUrls.has(item.sourceUrl) || seenHashes.has(item.sha256)) continue;
-        seenUrls.add(item.sourceUrl);
-        seenHashes.add(item.sha256);
-        gdeltCandidates.push({
-          id: `gdelt-${item.sha256.slice(0, 12)}`,
-          origin: 'gdelt',
-          publisher: item.publisher,
-          title: item.title,
-          sourceUrl: item.sourceUrl,
-          observedAt: item.providerObservedAt ?? item.publishedAt,
-          language: item.language,
-          sha256: item.sha256,
-          attributionName: GDELT_ATTRIBUTION_NAME,
-          attributionUrl: GDELT_ATTRIBUTION_URL,
-        });
+      const raw = await provider.discover();
+      const normalized = normalizeProviderRecords(raw);
+      if (useCache) {
+        gdeltQueryCache.set(cacheKey, { expiresAt: Date.now() + GDELT_CACHE_TTL_MS, records: normalized });
       }
-    } catch (error) {
-      errors += 1;
-      gdeltError = classifyGdeltError(error);
-    }
-  }
+      return normalized;
+    }),
+  );
 
-  for (const source of rssSources) {
-    try {
+  const rssTask = Promise.allSettled(
+    rssSources.map(async (source) => {
       const xml = await fetchRssXml(source.feedUrl, fetcher);
       const parsed = parseRss(xml);
       const matching = searchTokens.length > 0
@@ -247,26 +224,61 @@ export async function discoverEditorialRadarTopics(options: DiscoverRadarOptions
             return searchTokens.some((token) => titleNorm.includes(token));
           })
         : parsed;
-      for (const item of matching.slice(0, maxPerRssFeed)) {
-        if (!item.sourceUrl.startsWith('https://')) continue;
-        if (seenUrls.has(item.sourceUrl) || seenHashes.has(item.sha256)) continue;
-        seenUrls.add(item.sourceUrl);
-        seenHashes.add(item.sha256);
-        rssCandidates.push({
-          id: `rss-${item.sha256.slice(0, 12)}`,
-          origin: 'rss',
-          publisher: source.name,
-          title: item.title,
-          sourceUrl: item.sourceUrl,
-          observedAt: item.publishedAt,
-          language: 'Spanish',
-          sha256: item.sha256,
-          attributionName: source.name,
-          attributionUrl: source.feedUrl,
-        });
-      }
-    } catch {
+      return { source, items: matching.slice(0, maxPerRssFeed) };
+    }),
+  );
+
+  const [gdeltResults, rssResults] = await Promise.all([gdeltTask, rssTask]);
+
+  for (const outcome of gdeltResults) {
+    if (outcome.status === 'rejected') {
       errors += 1;
+      gdeltError = classifyGdeltError(outcome.reason);
+      continue;
+    }
+    for (const item of outcome.value) {
+      if (!item.sourceUrl.startsWith('https://')) continue;
+      if (seenUrls.has(item.sourceUrl) || seenHashes.has(item.sha256)) continue;
+      seenUrls.add(item.sourceUrl);
+      seenHashes.add(item.sha256);
+      gdeltCandidates.push({
+        id: `gdelt-${item.sha256.slice(0, 12)}`,
+        origin: 'gdelt',
+        publisher: item.publisher,
+        title: item.title,
+        sourceUrl: item.sourceUrl,
+        observedAt: item.providerObservedAt ?? item.publishedAt,
+        language: item.language,
+        sha256: item.sha256,
+        attributionName: GDELT_ATTRIBUTION_NAME,
+        attributionUrl: GDELT_ATTRIBUTION_URL,
+      });
+    }
+  }
+
+  for (const outcome of rssResults) {
+    if (outcome.status === 'rejected') {
+      errors += 1;
+      continue;
+    }
+    const { source, items } = outcome.value;
+    for (const item of items) {
+      if (!item.sourceUrl.startsWith('https://')) continue;
+      if (seenUrls.has(item.sourceUrl) || seenHashes.has(item.sha256)) continue;
+      seenUrls.add(item.sourceUrl);
+      seenHashes.add(item.sha256);
+      rssCandidates.push({
+        id: `rss-${item.sha256.slice(0, 12)}`,
+        origin: 'rss',
+        publisher: source.name,
+        title: item.title,
+        sourceUrl: item.sourceUrl,
+        observedAt: item.publishedAt,
+        language: 'Spanish',
+        sha256: item.sha256,
+        attributionName: source.name,
+        attributionUrl: source.feedUrl,
+      });
     }
   }
 

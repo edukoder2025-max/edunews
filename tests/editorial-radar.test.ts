@@ -113,3 +113,31 @@ test('discoverEditorialRadarTopics reports GDELT 429 error while keeping filtere
   assert.match(String(result.stats.gdeltError), /429/);
   assert.equal(result.candidates[0]?.title, 'Debate sobre presupuesto nacional 2027');
 });
+
+test('discoverEditorialRadarTopics fetches RSS feeds concurrently and tolerates failing feeds', async () => {
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const result = await discoverEditorialRadarTopics({
+    gdeltProviders: [],
+    rssSources: [
+      { name: 'Medio A', slug: 'a', country: 'AR', feedUrl: 'https://a.example.org/rss', kind: 'media' },
+      { name: 'Medio B', slug: 'b', country: 'AR', feedUrl: 'https://b.example.org/rss', kind: 'media' },
+      { name: 'Medio C', slug: 'c', country: 'AR', feedUrl: 'https://c.example.org/rss', kind: 'media' },
+    ],
+    fetcher: async (input) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      inFlight -= 1;
+      const url = String(input);
+      if (url.includes('b.example.org')) return new Response('fail', { status: 503 });
+      const title = url.includes('a.example.org') ? 'Nota de Medio A' : 'Nota de Medio C';
+      const xml = `<?xml version="1.0"?><rss version="2.0"><channel><title>Feed</title><item><title>${title}</title><link>${url}/item</link></item></channel></rss>`;
+      return new Response(xml, { status: 200, headers: { 'content-type': 'application/xml' } });
+    },
+  });
+
+  assert.ok(maxInFlight >= 2, `Expected concurrent RSS fetches, got maxInFlight=${maxInFlight}`);
+  assert.equal(result.stats.rssCount, 2);
+  assert.equal(result.stats.errors, 1);
+});

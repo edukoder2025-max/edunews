@@ -48,7 +48,7 @@ function errorMessage(code: string): string {
     case 'admin_authentication_required': return 'La sesión de administrador no está verificada. Volvé a iniciar sesión.';
     case 'preview_generation_disabled': return 'La generación no está habilitada en este entorno.';
     case 'invalid_editor_notes': return 'Las notas del editor están incompletas o no cumplen el esquema.';
-    case 'notas_insuficientes': return 'Las notas cargadas no alcanzan para cubrir todos los bloques obligatorios. Agregá observaciones o detalles de las fuentes.';
+    case 'notas_insuficientes': return 'El modelo consideró que las notas no alcanzan para cubrir todos los bloques obligatorios. Podés ampliar las observaciones o probar el formato Nota breve (4 párrafos).';
     case 'borrador_invalido': return 'El borrador generado no superó el validador editorial tras los reintentos y no se guardó.';
     case 'editorial_draft_generation_unavailable': return 'La generación o el guardado no están disponibles. No se confirmó ningún borrador.';
     default: return `No se pudo generar el borrador (${code || 'error'}). No se confirmó que se haya guardado.`;
@@ -132,7 +132,9 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
       const response = await fetch(`/api/admin/editorial/discover${qs}`, { cache: 'no-store' });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error(response.status === 401 ? 'Sesión expirada. Volvé a iniciar sesión.' : 'No se pudo consultar GDELT / RSS.');
+        if (response.status === 401) throw new Error('Sesión expirada. Volvé a iniciar sesión.');
+        const code = typeof data.error === 'string' && data.error.trim() ? `: ${data.error.trim()}` : '';
+        throw new Error(`No se pudo consultar GDELT / RSS (HTTP ${response.status}${code}).`);
       }
       setCandidates(Array.isArray(data.candidates) ? data.candidates : []);
       setDiscoverStats(data.stats ?? null);
@@ -220,13 +222,15 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) {
-        const details = Array.isArray(result.errores)
+        const msg = errorMessage(typeof result.error === 'string' ? result.error : 'error');
+        const rawDetails = Array.isArray(result.errores)
           ? result.errores.filter((e: unknown): e is string => typeof e === 'string')
           : Array.isArray(result.detalles)
             ? result.detalles.filter((e: unknown): e is string => typeof e === 'string')
             : [];
+        const details = rawDetails.filter((d: string) => !msg.includes(d));
         setErrorDetails(details);
-        throw new Error(errorMessage(typeof result.error === 'string' ? result.error : 'error'));
+        throw new Error(msg);
       }
       setSuccess(
         `Borrador ${result.id ? `#${result.id} ` : ''}(${result.formato ?? formato}) guardado como pendiente de revisión. Total: ${result.metricas?.totalPalabras ?? 0} palabras.`,
@@ -269,7 +273,7 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
               onChange={(event) => setRadarQuery(event.target.value)}
             />
             <button type="button" className="secondary" disabled={discoverBusy} onClick={() => void runDiscovery()}>
-              {discoverBusy ? 'Buscando…' : 'Buscar coberturas'}
+              {discoverBusy ? 'Buscando en GDELT y RSS…' : 'Buscar en GDELT y RSS'}
             </button>
           </div>
         </div>
