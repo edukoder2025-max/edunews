@@ -202,6 +202,8 @@ test('disabled generation or missing Gemini keys never call provider, record att
   const prevShared = process.env.GEMINI_API_KEY;
   const prevBackup = process.env.GEMINI_BACKUP_API_KEY;
   const prevFallback = process.env.GEMINI_FALLBACK_API_KEY;
+  const prevSecondary = process.env.GEMINI_SECONDARY_API_KEY;
+  const prevKey2 = process.env.GEMINI_API_KEY_2;
   const prevGoogleGen = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
   const prevGoogle = process.env.GOOGLE_API_KEY;
   delete process.env.GEMINI_GENERADORA_API_KEY;
@@ -209,6 +211,8 @@ test('disabled generation or missing Gemini keys never call provider, record att
   delete process.env.GEMINI_API_KEY;
   delete process.env.GEMINI_BACKUP_API_KEY;
   delete process.env.GEMINI_FALLBACK_API_KEY;
+  delete process.env.GEMINI_SECONDARY_API_KEY;
+  delete process.env.GEMINI_API_KEY_2;
   delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
   delete process.env.GOOGLE_API_KEY;
   const writes: unknown[] = [];
@@ -239,6 +243,10 @@ test('disabled generation or missing Gemini keys never call provider, record att
     else process.env.GEMINI_BACKUP_API_KEY = prevBackup;
     if (prevFallback === undefined) delete process.env.GEMINI_FALLBACK_API_KEY;
     else process.env.GEMINI_FALLBACK_API_KEY = prevFallback;
+    if (prevSecondary === undefined) delete process.env.GEMINI_SECONDARY_API_KEY;
+    else process.env.GEMINI_SECONDARY_API_KEY = prevSecondary;
+    if (prevKey2 === undefined) delete process.env.GEMINI_API_KEY_2;
+    else process.env.GEMINI_API_KEY_2 = prevKey2;
     if (prevGoogleGen === undefined) delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
     else process.env.GOOGLE_GENERATIVE_AI_API_KEY = prevGoogleGen;
     if (prevGoogle === undefined) delete process.env.GOOGLE_API_KEY;
@@ -281,6 +289,7 @@ test('Gemini HTTP 429, 503, and persistence errors return actionable non-secret 
     const body503 = await overloaded.json() as { error: string; detail: string };
     assert.equal(body503.error, 'gemini_temporarily_unavailable');
     assert.match(body503.detail, /503/);
+    assert.match(body503.detail, /gemini-3\.6-flash, gemini-3\.5-flash-lite/);
 
     const dbFail = await handleEditorialDraftGeneration(
       request(),

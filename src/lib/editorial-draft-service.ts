@@ -14,7 +14,7 @@ import {
   type NotasEditor,
 } from './editorial-schemas';
 import type { Formato } from './editorial-validator';
-import { GeminiConfigurationError, GeminiResponseError, type GeminiTextGenerator } from './gemini';
+import { GeminiConfigurationError, GeminiResponseError, warmGeminiModelCache, type GeminiTextGenerator } from './gemini';
 
 const MAX_BODY_BYTES = 256_000;
 
@@ -70,12 +70,15 @@ function mapUnavailableError(error: unknown): { status: number; body: Record<str
   const httpMatch = /Gemini returned HTTP (\d{3})/.exec(message);
   if (httpMatch) {
     const upstreamStatus = Number(httpMatch[1]);
+    const modelNoteMatch = /\(modelos? ([^)]+)\)(?:: (.+))?$/.exec(message);
+    const modelNote = modelNoteMatch?.[1] ? ` (modelos: ${modelNoteMatch[1]})` : '';
+    const reasonNote = modelNoteMatch?.[2]?.trim() ? ` [${modelNoteMatch[2].trim().slice(0, 90)}]` : '';
     if (upstreamStatus === 429) {
       return {
         status: 429,
         body: {
           error: 'gemini_rate_limited',
-          detail: 'Gemini alcanzó su límite temporal de peticiones o cuota (HTTP 429). Esperá 30–60 s y reintentá.',
+          detail: `Gemini alcanzó su límite temporal de peticiones o cuota (HTTP 429)${modelNote}${reasonNote}. Esperá 30–60 s y reintentá.`,
         },
       };
     }
@@ -84,17 +87,15 @@ function mapUnavailableError(error: unknown): { status: number; body: Record<str
         status: 503,
         body: {
           error: 'gemini_temporarily_unavailable',
-          detail: `El servicio de Gemini devolvió HTTP ${upstreamStatus} (saturación temporal). Reintentá en unos segundos.`,
+          detail: `El servicio de Gemini devolvió HTTP ${upstreamStatus}${modelNote}${reasonNote} (saturación temporal). Reintentá en unos segundos.`,
         },
       };
     }
-    const modelNoteMatch = /\(modelo ([a-zA-Z0-9._-]+)\)/.exec(message);
-    const modelNote = modelNoteMatch?.[1] ? ` (modelo ${modelNoteMatch[1]})` : '';
     return {
       status: 502,
       body: {
         error: 'gemini_upstream_rejected',
-        detail: `Gemini rechazó la solicitud con HTTP ${upstreamStatus}${modelNote}.`,
+        detail: `Gemini rechazó la solicitud con HTTP ${upstreamStatus}${modelNote}${reasonNote}.`,
       },
     };
   }
@@ -255,7 +256,11 @@ export async function handleEditorialDraftGeneration(
   }
 
   try {
-    const aperturasPrevias = await (dependencies.getRecentAperturas?.() ?? Promise.resolve([]));
+    const shouldWarmCache = !dependencies.generator && !dependencies.fetcher;
+    const [aperturasPrevias] = await Promise.all([
+      dependencies.getRecentAperturas?.() ?? Promise.resolve([]),
+      shouldWarmCache ? warmGeminiModelCache('GENERADORA') : Promise.resolve([]),
+    ]);
     const generationOptions: EditorialGenerationOptions = dependencies.generator
       ? { generator: dependencies.generator, aperturasPrevias }
       : {

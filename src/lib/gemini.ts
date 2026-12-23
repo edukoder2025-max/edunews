@@ -12,20 +12,25 @@ export interface GeminiCallOptions {
   model?: string;
   models?: readonly string[];
   enableModelDiscovery?: boolean;
+  useCooldowns?: boolean;
 }
 
 export const DEFAULT_GEMINI_MODELS: readonly string[] = [
+  'gemini-3.6-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
   'gemini-2.5-flash',
-  'gemini-2.0-flash',
-  'gemini-2.0-flash-lite',
-  'gemini-2.5-pro',
+  'gemini-2.5-flash-lite',
 ];
 const MAX_ATTEMPTS = 4;
 const BASE_DELAY_MS = 350;
 const MAX_DELAY_MS = 5_000;
 const DAILY_QUOTA = 250;
 const MODEL_CACHE_TTL_MS = 15 * 60 * 1000;
+const MODEL_COOLDOWN_MS = 3 * 60 * 1000;
+const DISALLOWED_MODEL_PATTERN = /(embedding|imagen|veo|tts|audio|(?:^|-)live(?:-|$)|aqa|bisect|robotics|computer-use|image|customtools|deep-research|cyber)/i;
 const discoveredModelsCache = new Map<string, { expiresAt: number; models: string[] }>();
+const transientModelCooldowns = new Map<string, number>();
 
 export class GeminiConfigurationError extends Error {}
 export class GeminiQuotaError extends Error {}
@@ -41,6 +46,8 @@ export function resolveGeminiKeyPool(role: GeminiRole): string[] {
     process.env.GEMINI_API_KEY?.trim(),
     process.env.GEMINI_BACKUP_API_KEY?.trim(),
     process.env.GEMINI_FALLBACK_API_KEY?.trim(),
+    process.env.GEMINI_SECONDARY_API_KEY?.trim(),
+    process.env.GEMINI_API_KEY_2?.trim(),
     process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim(),
     process.env.GOOGLE_API_KEY?.trim(),
   ];
@@ -74,17 +81,22 @@ function keyHash(key: string): string {
 function rankDiscoveredModel(modelId: string): number {
   const lower = modelId.toLowerCase();
   if (!lower.startsWith('gemini-')) return 900;
-  if (/(embedding|imagen|veo|tts|audio|(?:^|-)live(?:-|$)|aqa|bisect|robotics|computer-use|image|customtools|deep-research)/i.test(lower)) {
+  if (DISALLOWED_MODEL_PATTERN.test(lower)) {
     return 1000;
   }
   let score = 100;
   if (lower.includes('flash')) score -= 40;
-  if (lower.includes('lite')) score += 15;
+  if (lower.includes('lite')) score += 12;
   if (/\bpro\b|-pro/i.test(lower)) score += 60;
-  if (lower.includes('-exp') || lower.includes('preview')) score += 15;
+  if (lower.includes('-latest')) score += 45;
+  if (lower.includes('-exp') || lower.includes('preview')) score += 18;
   if (/-\d{3}$/.test(lower) || /-\d{2}-\d{2}/.test(lower)) score += 20;
   const verMatch = /gemini-(\d+(?:\.\d+)?)/.exec(lower);
-  if (verMatch?.[1]) score -= Math.round(Number(verMatch[1]) * 5);
+  if (verMatch?.[1]) {
+    const ver = Number(verMatch[1]);
+    score -= Math.round(ver * 10);
+    if (ver < 3) score += 12;
+  }
   return score;
 }
 
@@ -120,7 +132,7 @@ export async function discoverLiveGeminiModels(
       .filter((name) => (
         /^[a-zA-Z0-9._-]+$/.test(name)
         && name.toLowerCase().startsWith('gemini-')
-        && !/(embedding|imagen|veo|tts|audio|(?:^|-)live(?:-|$)|aqa|bisect|robotics|computer-use|image|customtools|deep-research)/i.test(name)
+        && !DISALLOWED_MODEL_PATTERN.test(name)
       ))
       .sort((a, b) => rankDiscoveredModel(a) - rankDiscoveredModel(b));
 
@@ -137,13 +149,43 @@ export async function discoverLiveGeminiModels(
   }
 }
 
-/** Pre-warms live Gemini model discovery cache for the given role (used in parallel during pre-analysis). */
+/** Pre-warms live Gemini model discovery cache for the given role (used in parallel before calling generateContent). */
 export async function warmGeminiModelCache(role: GeminiRole, fetcher: typeof fetch = fetch): Promise<string[]> {
   try {
-    return await discoverLiveGeminiModels(apiKey(role), fetcher);
+    const keys = resolveGeminiKeyPool(role);
+    for (const candidateKey of keys) {
+      const models = await discoverLiveGeminiModels(candidateKey, fetcher);
+      if (models.length > 0) {
+        if (candidateKey !== keys[0]) {
+          discoveredModelsCache.set(keyHash(keys[0]!), {
+            expiresAt: Date.now() + MODEL_CACHE_TTL_MS,
+            models,
+          });
+        }
+        return models;
+      }
+    }
+    return [];
   } catch {
     return [];
   }
+}
+
+function deprioritizeCooledModels(models: string[], useCooldowns: boolean): string[] {
+  if (!useCooldowns || transientModelCooldowns.size === 0) return models;
+  const now = Date.now();
+  const ready: string[] = [];
+  const cooling: string[] = [];
+  for (const model of models) {
+    const until = transientModelCooldowns.get(model);
+    if (until !== undefined && until > now) {
+      cooling.push(model);
+    } else {
+      if (until !== undefined) transientModelCooldowns.delete(model);
+      ready.push(model);
+    }
+  }
+  return [...ready, ...cooling];
 }
 
 /** Builds an ordered, deduplicated Gemini fallback chain from options, env, cached live models, and defaults. */
@@ -195,12 +237,16 @@ export async function callGemini(
   const baseDelayMs = options?.baseDelayMs ?? BASE_DELAY_MS;
   const timeoutMs = options?.timeoutMs ?? 20_000;
   const allowDiscovery = options?.enableModelDiscovery ?? (fetcher === fetch);
+  const useCooldowns = options?.useCooldowns ?? (fetcher === fetch);
 
-  const primaryCached = discoveredModelsCache.get(keyHash(keys[0]!));
-  const initialDiscovered = primaryCached && primaryCached.expiresAt > Date.now() ? primaryCached.models : [];
-  let models = resolveGeminiModels(options, initialDiscovered);
+  const cachedEntry = keys
+    .map((k) => discoveredModelsCache.get(keyHash(k)))
+    .find((entry) => entry && entry.expiresAt > Date.now());
+  const initialDiscovered = cachedEntry ? cachedEntry.models : [];
+  let models = deprioritizeCooledModels(resolveGeminiModels(options, initialDiscovered), useCooldowns);
   const failedModels = new Set<string>();
   const failedKeys = new Set<string>();
+  const attemptedModels: string[] = [];
 
   let lastError: Error = new GeminiResponseError('Gemini request failed');
   let retryAfterMs = 0;
@@ -213,14 +259,17 @@ export async function callGemini(
     const candidateIdx = models.findIndex((m) => !failedModels.has(m));
     const modelIdx = candidateIdx >= 0 ? candidateIdx : Math.min(attempt, models.length - 1);
     const activeModel = models[modelIdx]!;
+    attemptedModels.push(activeModel);
     await options?.onBeforeAttempt?.(role, activeModel);
 
     const generationConfig: Record<string, unknown> = {
       responseMimeType: 'application/json',
       temperature: 0.1,
     };
-    if (/^gemini-2\.5-flash/i.test(activeModel)) {
+    if (/^gemini-2\.5-flash(?!-lite)/i.test(activeModel)) {
       generationConfig.thinkingConfig = { thinkingBudget: 512 };
+    } else if (/^gemini-3(?:\.\d+)?-flash(?!-lite)/i.test(activeModel)) {
+      generationConfig.thinkingConfig = { thinkingLevel: 'low' };
     }
 
     try {
@@ -235,6 +284,7 @@ export async function callGemini(
         }),
       });
       if (response.ok) {
+        transientModelCooldowns.delete(activeModel);
         let data: unknown;
         try { data = await response.json(); } catch { throw new GeminiResponseError('Gemini returned invalid JSON'); }
         if (!data || typeof data !== 'object' || !('candidates' in data)) throw new GeminiResponseError('Gemini returned no candidate');
@@ -247,9 +297,33 @@ export async function callGemini(
       if (Number.isFinite(retryAfterSec) && retryAfterSec > 0) {
         retryAfterMs = Math.min(Math.round(retryAfterSec * 1000), MAX_DELAY_MS);
       }
-      lastError = new GeminiResponseError(`Gemini returned HTTP ${response.status} (modelo ${activeModel})`);
+      let upstreamReason = '';
+      try {
+        const errPayload = (await response.json()) as { error?: { message?: unknown } };
+        if (typeof errPayload?.error?.message === 'string') {
+          upstreamReason = errPayload.error.message
+            .replace(/AIza[A-Za-z0-9_-]{10,}/g, '[redacted]')
+            .replace(/[^\p{L}\p{N} _.,:;()/-]/gu, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 120);
+        }
+      } catch {
+        // Upstream error body may not be JSON; ignore cleanly.
+      }
+      const triedLabel = Array.from(new Set(attemptedModels)).join(', ');
+      const reasonSuffix = upstreamReason ? `: ${upstreamReason}` : '';
+      lastError = new GeminiResponseError(`Gemini returned HTTP ${response.status} (modelos ${triedLabel})${reasonSuffix}`);
       failedModels.add(activeModel);
-      if (response.status === 401 || response.status === 403 || response.status === 429) {
+      if (useCooldowns && (response.status === 404 || response.status === 408 || response.status === 429 || response.status >= 500)) {
+        transientModelCooldowns.set(activeModel, Date.now() + MODEL_COOLDOWN_MS);
+      }
+      if (
+        response.status === 401
+        || response.status === 403
+        || response.status === 429
+        || (keys.length > 1 && (response.status === 408 || response.status >= 500))
+      ) {
         failedKeys.add(activeKey);
       }
 
@@ -258,7 +332,7 @@ export async function callGemini(
         const discoveryKey = nextKey ?? activeKey;
         const liveModels = await discoverLiveGeminiModels(discoveryKey, fetcher);
         if (liveModels.length > 0) {
-          models = resolveGeminiModels(options, liveModels);
+          models = deprioritizeCooledModels(resolveGeminiModels(options, liveModels), useCooldowns);
         }
       }
 
@@ -273,12 +347,13 @@ export async function callGemini(
       if (error instanceof GeminiConfigurationError) throw error;
       if (!retryMalformedResponse && error instanceof GeminiResponseError) throw error;
       failedModels.add(activeModel);
+      if (useCooldowns) transientModelCooldowns.set(activeModel, Date.now() + MODEL_COOLDOWN_MS);
       if (keys.length > 1) failedKeys.add(activeKey);
       if (attempt < maxAttempts - 1 && allowDiscovery) {
         const nextKey = keys.find((k) => !failedKeys.has(k)) ?? activeKey;
         const liveModels = await discoverLiveGeminiModels(nextKey, fetcher);
         if (liveModels.length > 0) {
-          models = resolveGeminiModels(options, liveModels);
+          models = deprioritizeCooledModels(resolveGeminiModels(options, liveModels), useCooldowns);
         }
       }
       if (attempt === maxAttempts - 1) break;

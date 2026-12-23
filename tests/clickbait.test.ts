@@ -201,9 +201,9 @@ test('callGemini rotates through active default and fallback models on 503 and 4
     });
     assert.equal(JSON.parse(out).criterios.length, 5);
     assert.deepEqual(urls, [
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-lite:generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent',
     ]);
     // 404 advances immediately (0 delay recorded), 503 sleeps 700ms (attempt index 1 -> 350 * 2).
     assert.deepEqual(delays, [700]);
@@ -213,7 +213,7 @@ test('callGemini rotates through active default and fallback models on 503 and 4
   }
 });
 
-test('callGemini rotates to distinct backup API key on 429/TimeoutError and scopes thinkingBudget only to 2.5-flash', async () => {
+test('callGemini rotates to distinct backup API key on 503/429 and sets model-appropriate thinkingConfig', async () => {
   const prevGen = process.env.GEMINI_GENERADORA_API_KEY;
   const prevBackup = process.env.GEMINI_BACKUP_API_KEY;
   process.env.GEMINI_GENERADORA_API_KEY = 'primary-key-test';
@@ -235,7 +235,7 @@ test('callGemini rotates to distinct backup API key on 429/TimeoutError and scop
         };
         seenThinkingConfig.push(parsedBody.generationConfig?.thinkingConfig ?? null);
         if (usedKeys.length === 1) {
-          return new Response('rate limit', { status: 429 });
+          return new Response('model overloaded', { status: 503 });
         }
         return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(fixtureAnalysis) }] } }] });
       },
@@ -243,8 +243,24 @@ test('callGemini rotates to distinct backup API key on 429/TimeoutError and scop
     );
     assert.equal(JSON.parse(out).criterios.length, 5);
     assert.deepEqual(usedKeys, ['primary-key-test', 'backup-key-test']);
-    assert.deepEqual(usedModels, ['gemini-2.5-flash', 'gemini-2.0-flash']);
-    assert.deepEqual(seenThinkingConfig, [{ thinkingBudget: 512 }, null]);
+    assert.deepEqual(usedModels, ['gemini-3.6-flash', 'gemini-3.5-flash-lite']);
+    assert.deepEqual(seenThinkingConfig, [{ thinkingLevel: 'low' }, null]);
+
+    const legacyThinkingSeen: Array<unknown> = [];
+    await callGemini(
+      'synthetic legacy 2.5 prompt',
+      'GENERADORA',
+      async (_input, init) => {
+        const parsedBody = JSON.parse(String(init?.body ?? '{}')) as {
+          generationConfig?: { thinkingConfig?: unknown };
+        };
+        legacyThinkingSeen.push(parsedBody.generationConfig?.thinkingConfig ?? null);
+        return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(fixtureAnalysis) }] } }] });
+      },
+      async () => undefined,
+      { models: ['gemini-2.5-flash'] },
+    );
+    assert.deepEqual(legacyThinkingSeen, [{ thinkingBudget: 512 }]);
   } finally {
     if (prevGen === undefined) delete process.env.GEMINI_GENERADORA_API_KEY;
     else process.env.GEMINI_GENERADORA_API_KEY = prevGen;
@@ -281,12 +297,63 @@ test('callGemini dynamically discovers live generateContent models from GET /v1b
     );
     assert.equal(JSON.parse(out).criterios.length, 5);
     assert.deepEqual(calls, [
-      'POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+      'POST https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent',
       'GET https://generativelanguage.googleapis.com/v1beta/models?pageSize=100',
       'POST https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-synth:generateContent',
     ]);
   } finally {
     if (oldGenerator === undefined) delete process.env.GEMINI_GENERADORA_API_KEY;
     else process.env.GEMINI_GENERADORA_API_KEY = oldGenerator;
+  }
+});
+
+test('callGemini deprioritizes recently-503 models when useCooldowns is active and skips cyber/latest aliases ahead of active models', async () => {
+  const prevGen = process.env.GEMINI_GENERADORA_API_KEY;
+  process.env.GEMINI_GENERADORA_API_KEY = 'synthetic-cooldown-key-456';
+  const calls: string[] = [];
+  try {
+    await callGemini(
+      'first cooldown run',
+      'GENERADORA',
+      async (input) => {
+        const url = String(input);
+        calls.push(url);
+        if (url.includes('/v1beta/models?pageSize=')) {
+          return Response.json({
+            models: [
+              { name: 'models/gemini-3.8-flash-cyber', supportedGenerationMethods: ['generateContent'] },
+              { name: 'models/gemini-flash-latest', supportedGenerationMethods: ['generateContent'] },
+              { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
+              { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] },
+            ],
+          });
+        }
+        if (calls.filter((u) => u.includes(':generateContent')).length === 1) {
+          return new Response('overloaded', { status: 503 });
+        }
+        return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(fixtureAnalysis) }] } }] });
+      },
+      async () => undefined,
+      { enableModelDiscovery: true, useCooldowns: true },
+    );
+    assert.match(calls[0]!, /gemini-3\.6-flash:generateContent/);
+    assert.match(calls[2]!, /gemini-3\.8-flash:generateContent/);
+    assert.equal(calls.some((u) => u.includes('cyber') || u.includes('flash-latest')), false);
+
+    const secondCalls: string[] = [];
+    await callGemini(
+      'second cooldown run',
+      'GENERADORA',
+      async (input) => {
+        secondCalls.push(String(input));
+        return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(fixtureAnalysis) }] } }] });
+      },
+      async () => undefined,
+      { models: ['gemini-3.6-flash', 'gemini-3.8-flash'], useCooldowns: true },
+    );
+    assert.match(secondCalls[0]!, /gemini-3\.8-flash:generateContent/);
+  } finally {
+    if (prevGen === undefined) delete process.env.GEMINI_GENERADORA_API_KEY;
+    else process.env.GEMINI_GENERADORA_API_KEY = prevGen;
   }
 });
