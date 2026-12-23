@@ -68,6 +68,9 @@ export function AdminWorkspace({ view, itemId }: Props) {
   const [newsletterConfigured, setNewsletterConfigured] = useState<boolean | null>(null);
   const [newsletterAutoEnabled, setNewsletterAutoEnabled] = useState<boolean>(false);
   const [donationsConfigured, setDonationsConfigured] = useState<boolean | null>(null);
+  const [searchConsoleConfigured, setSearchConsoleConfigured] = useState<boolean | null>(null);
+  const [gscSitemaps, setGscSitemaps] = useState<Array<{ path: string; lastSubmitted: string | null; errors: number; warnings: number }>>([]);
+  const [gscCanonicalSitemap, setGscCanonicalSitemap] = useState<string>('');
   const [persistenceState, setPersistenceState] = useState<string>('not_verified_at_runtime');
   const [runtimeCheck, setRuntimeCheck] = useState<RuntimeCheckSummary | null>(null);
   const [editing, setEditing] = useState(false);
@@ -87,6 +90,7 @@ export function AdminWorkspace({ view, itemId }: Props) {
         setNewsletterConfigured(data.newsletterConfigured === true);
         setNewsletterAutoEnabled(data.newsletterAutoEnabled === true);
         setDonationsConfigured(data.donationsConfigured === true);
+        setSearchConsoleConfigured(data.searchConsoleConfigured === true);
         const nextPersistence = typeof data.persistence === 'string' ? data.persistence : 'not_verified_at_runtime';
         const nextCheck = data.runtimeCheck && typeof data.runtimeCheck === 'object' ? (data.runtimeCheck as RuntimeCheckSummary) : null;
         setPersistenceState(nextPersistence);
@@ -247,6 +251,52 @@ export function AdminWorkspace({ view, itemId }: Props) {
     }
   }
 
+  async function runSearchConsole(action: 'list' | 'submit_sitemap' | 'delete_sitemap', sitemapUrl?: string) {
+    if (busy) return;
+    if (action === 'delete_sitemap' && sitemapUrl) {
+      const confirmed = window.confirm(`¿Quitar este sitemap de Google Search Console?\n${sitemapUrl}`);
+      if (!confirmed) return;
+    }
+    setBusy(true);
+    setError('');
+    setMessage(
+      action === 'list'
+        ? 'Consultando sitemaps en Google Search Console…'
+        : action === 'submit_sitemap'
+          ? 'Enviando sitemap a Google Search Console…'
+          : 'Quitando sitemap de Google Search Console…',
+    );
+    try {
+      const response = action === 'list'
+        ? await fetch('/api/admin/seo/search-console', { cache: 'no-store' })
+        : await fetch('/api/admin/seo/search-console', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(action === 'delete_sitemap' ? { action, sitemapUrl } : { action }),
+        });
+      const result = await response.json();
+      if (!response.ok || !result.ok) {
+        if (response.status === 401) throw new Error('Acceso cerrado: no hay una sesión de administrador verificada.');
+        if (result.error === 'search_console_not_configured') throw new Error('Google Search Console no está configurado en este entorno.');
+        throw new Error('La operación en Google Search Console no pudo completarse.');
+      }
+      if (action === 'list') {
+        setGscSitemaps(Array.isArray(result.sitemaps) ? result.sitemaps : []);
+        setGscCanonicalSitemap(typeof result.sitemapUrl === 'string' ? result.sitemapUrl : '');
+        setMessage(`Search Console consultado: ${Array.isArray(result.sitemaps) ? result.sitemaps.length : 0} sitemap(s) registrados.`);
+      } else if (action === 'submit_sitemap') {
+        setMessage(`Sitemap enviado a Google Search Console: ${typeof result.sitemapUrl === 'string' ? result.sitemapUrl : ''}`);
+      } else {
+        setGscSitemaps((prev) => prev.filter((item) => item.path !== sitemapUrl));
+        setMessage('Sitemap quitado de Google Search Console.');
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Error inesperado');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return <main id="contenido" className="admin-shell">
     <AdminPwa />
     <div className="admin-top"><div><p className="eyebrow">Área privada · Panel editorial</p><h1>Revisión editorial</h1><p className="lead">Bandeja de control humano: revisá, editá y decidí qué informes se publican.</p></div><nav aria-label="Navegación de administración" className="admin-nav"><Link href="/admin" aria-current={view === 'dashboard' ? 'page' : undefined}>Bandeja</Link><Link href="/admin/settings" aria-current={view === 'settings' ? 'page' : undefined}>Ajustes</Link></nav></div>
@@ -318,7 +368,12 @@ export function AdminWorkspace({ view, itemId }: Props) {
         : donationsConfigured
           ? 'Configuradas (pasarela de Google activa)'
           : 'Pendiente de configuración';
-      return <section className="panel admin-settings"><h2>Estado de integraciones</h2><p>Comprobación en vivo de solo lectura sobre la configuración de Preview; los secretos no se muestran ni editan aquí.</p><dl><dt>Autenticación</dt><dd>Sesión verificada; requiere coincidencia exacta con el correo administrador configurado.</dd><dt>Identidad administradora</dt><dd>Se comprueba en servidor contra la identidad verificada y el correo administrador configurado.</dd><dt>Persistencia / auditoría</dt><dd>{persistenceSummary.status}</dd><dt>Publicación</dt><dd>Manual en 1 clic por informe desde el panel admin autenticado; sin publicación automática.</dd><dt>Newsletter (Brevo)</dt><dd>{newsletterStatus}</dd><dt>Donaciones (Google)</dt><dd>{donationsStatus}</dd><dt>RSS / IA automática / push</dt><dd>Desactivados.</dd><dt>Variables requeridas</dt><dd>{secretsConfigured === null ? 'Comprobación pendiente' : requiredVariablesStatus(secretsConfigured)}</dd></dl><p>{persistenceSummary.note}</p><p>{secretsConfigured === null ? REQUIRED_VARIABLES_STATUS_NOTE : requiredVariablesNote(secretsConfigured, persistenceState, runtimeCheck)}</p><div className="admin-actions"><button type="button" className="secondary" disabled={busy} onClick={() => void load()}>Volver a comprobar en vivo</button><button type="button" className="secondary" disabled={busy || newsletterConfigured !== true} onClick={() => void triggerNewsletter('test')}>Enviar correo de prueba</button><button type="button" disabled={busy || newsletterConfigured !== true} onClick={() => void triggerNewsletter('send')}>Enviar boletín ahora</button></div></section>;
+      const searchConsoleStatus = searchConsoleConfigured === null
+        ? 'Comprobación pendiente'
+        : searchConsoleConfigured
+          ? 'Cuenta de servicio configurada'
+          : 'Pendiente de configuración';
+      return <section className="panel admin-settings"><h2>Estado de integraciones</h2><p>Comprobación en vivo de solo lectura sobre la configuración de Preview; los secretos no se muestran ni editan aquí.</p><dl><dt>Autenticación</dt><dd>Sesión verificada; requiere coincidencia exacta con el correo administrador configurado.</dd><dt>Identidad administradora</dt><dd>Se comprueba en servidor contra la identidad verificada y el correo administrador configurado.</dd><dt>Persistencia / auditoría</dt><dd>{persistenceSummary.status}</dd><dt>Publicación</dt><dd>Manual en 1 clic por informe desde el panel admin autenticado; sin publicación automática.</dd><dt>Newsletter (Brevo)</dt><dd>{newsletterStatus}</dd><dt>Donaciones (Google)</dt><dd>{donationsStatus}</dd><dt>Google Search Console</dt><dd>{searchConsoleStatus}</dd><dt>RSS / IA automática / push</dt><dd>Desactivados.</dd><dt>Variables requeridas</dt><dd>{secretsConfigured === null ? 'Comprobación pendiente' : requiredVariablesStatus(secretsConfigured)}</dd></dl><p>{persistenceSummary.note}</p><p>{secretsConfigured === null ? REQUIRED_VARIABLES_STATUS_NOTE : requiredVariablesNote(secretsConfigured, persistenceState, runtimeCheck)}</p><div className="admin-actions"><button type="button" className="secondary" disabled={busy} onClick={() => void load()}>Volver a comprobar en vivo</button><button type="button" className="secondary" disabled={busy || newsletterConfigured !== true} onClick={() => void triggerNewsletter('test')}>Enviar correo de prueba</button><button type="button" disabled={busy || newsletterConfigured !== true} onClick={() => void triggerNewsletter('send')}>Enviar boletín ahora</button><button type="button" className="secondary" disabled={busy || searchConsoleConfigured !== true} onClick={() => void runSearchConsole('submit_sitemap')}>Enviar sitemap a Google</button><button type="button" className="secondary" disabled={busy || searchConsoleConfigured !== true} onClick={() => void runSearchConsole('list')}>Ver sitemaps en Google</button></div>{gscSitemaps.length > 0 && <div className="admin-draft-sources" style={{ marginTop: 18 }}><strong>Sitemaps registrados en Google Search Console</strong><ul>{gscSitemaps.map((entry) => <li key={entry.path}>{entry.path}{entry.lastSubmitted ? ` · enviado: ${entry.lastSubmitted}` : ''} · errores: {entry.errors}{gscCanonicalSitemap && entry.path !== gscCanonicalSitemap && <> · <button type="button" className="link-reset" disabled={busy} onClick={() => void runSearchConsole('delete_sitemap', entry.path)}>Quitar</button></>}</li>)}</ul></div>}</section>;
     })()}
     <p className="admin-footnote">El contenido de demostración es sintético. El service worker no almacena páginas privadas ni respuestas de API.</p>
   </main>;

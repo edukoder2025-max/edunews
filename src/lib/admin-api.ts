@@ -2,6 +2,7 @@ import { requireAdmin } from './admin-auth';
 import type { SupabaseRuntimeProbeResult } from './admin-data';
 import { isBrevoConfigured } from './brevo-newsletter';
 import { isGoogleDonationsConfigured } from './google-donations';
+import { isGoogleSearchConsoleConfigured } from './google-search-console';
 function json(body: unknown, status = 200): Response {
  return new Response(JSON.stringify(body), { status, headers: { 'content-type':'application/json; charset=utf-8','cache-control':'no-store, max-age=0','x-content-type-options':'nosniff' } });
 }
@@ -109,6 +110,7 @@ export function adminSettingsPayload(
     newsletterConfigured: isBrevoConfigured(env),
     newsletterAutoEnabled: env.NEWSLETTER_AUTO_ENABLED === 'true',
     donationsConfigured: isGoogleDonationsConfigured(env),
+    searchConsoleConfigured: isGoogleSearchConsoleConfigured(env),
     runtimeCheck: probe ?? { checked: false, ok: false, tablesOk: false, rpcOk: false, checkedAt: null },
   };
 }
