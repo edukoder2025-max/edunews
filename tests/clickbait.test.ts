@@ -1,0 +1,186 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { CLICKBAIT_CRITERIA, ClickbaitAnalysisSchema, ClickbaitHeadlineSchema, overallClickbaitScore } from '../schemas/clickbait';
+import { CLICKBAIT_BATCH_SIZE, handleClickbaitJob, type ClickbaitJobRepository, type ClickbaitScoreRow } from '../src/lib/clickbait-job';
+import { callGemini, createClickbaitAnalyzer, GeminiQuotaError, parseGeminiAnalysis, type UsageLedger } from '../src/lib/gemini';
+
+const SECRET = 'synthetic-cron-secret-32-chars-or-more';
+const HEADLINE_ID = 'cbf8b6e7-6c9d-40f1-b512-1ccf76987c80';
+const MEDIUM_ID = '4b61f736-5747-42de-91e1-f5ad31d82e4b';
+const fixtureAnalysis = {
+  criterios: CLICKBAIT_CRITERIA.map((criterio, index) => ({ criterio, puntaje: index * 20, fundamento: `Señal sintética ${index}; fragmento exacto breve.` })),
+};
+const fixtureHeadline = { id: HEADLINE_ID, title: 'Titular ficticio de prueba', sourceUrl: 'https://example.test/ficticio', titleHash: 'a'.repeat(64), mediumId: MEDIUM_ID };
+function makeLedger(seed = 0) {
+  let count = seed;
+  const records: Array<{ service: string; route: string; calls: number }> = [];
+  const ledger: UsageLedger = {
+    async countToday() { return count; },
+    async record(service, route, calls) { count += calls; records.push({ service, route, calls }); },
+  };
+  return { ledger, records, count: () => count };
+}
+function makeRepository(headlines: unknown[], hashes: Set<string> = new Set()) {
+  const usage = makeLedger();
+  const scores: ClickbaitScoreRow[][] = [];
+  let reads = 0;
+  const repository: ClickbaitJobRepository = {
+    ...usage.ledger,
+    async fetchUnscored(limit) { reads += 1; assert.equal(limit, 200); return headlines; },
+    async fetchScoredHashes() { reads += 1; return hashes; },
+    async storeScores(rows) { scores.push(rows); },
+  };
+  return { repository, scores, reads: () => reads, usage };
+}
+function request(secret = SECRET) {
+  return new Request('https://site.example.test/api/jobs/clickbait', { method: 'POST', headers: { authorization: `Bearer ${secret}` } });
+}
+
+test('strict schema accepts exactly five integer signals in range and computes mean', () => {
+  const parsed = ClickbaitAnalysisSchema.parse(fixtureAnalysis);
+  assert.equal(parsed.criterios.length, 5);
+  assert.equal(overallClickbaitScore(parsed), 40);
+  assert.equal(ClickbaitAnalysisSchema.safeParse({ ...fixtureAnalysis, total: 55 }).success, false);
+  assert.equal(ClickbaitAnalysisSchema.safeParse({ criterios: [...fixtureAnalysis.criterios, fixtureAnalysis.criterios[0]] }).success, false);
+  assert.equal(ClickbaitAnalysisSchema.safeParse({ criterios: fixtureAnalysis.criterios.map((c, i) => i ? c : { ...c, puntaje: 101 }) }).success, false);
+  const longQuote = '“' + `${'word '.repeat(15)}word` + '”';
+  assert.equal(ClickbaitAnalysisSchema.safeParse({ criterios: fixtureAnalysis.criterios.map((c, i) => i ? c : { ...c, fundamento: longQuote }) }).success, false);
+});
+
+test('headline validation requires the exact bounded title, HTTPS source and hash', () => {
+  assert.equal(ClickbaitHeadlineSchema.safeParse(fixtureHeadline).success, true);
+  assert.equal(ClickbaitHeadlineSchema.safeParse({ ...fixtureHeadline, sourceUrl: 'http://example.test/' }).success, false);
+  assert.equal(ClickbaitHeadlineSchema.safeParse({ ...fixtureHeadline, titleHash: 'not-a-hash' }).success, false);
+});
+
+test('Gemini analysis parses strict JSON and rejects malformed/out-of-range model output', () => {
+  assert.deepEqual(parseGeminiAnalysis(JSON.stringify(fixtureAnalysis)), fixtureAnalysis);
+  assert.throws(() => parseGeminiAnalysis('not-json'));
+  assert.throws(() => parseGeminiAnalysis(JSON.stringify({ criterios: [{ ...fixtureAnalysis.criterios[0], puntaje: -1 }] })));
+});
+
+
+test('Gemini transport retries transient errors with exponential backoff using only a synthetic key', async () => {
+  const oldGenerator = process.env.GEMINI_GENERADORA_API_KEY;
+  process.env.GEMINI_GENERADORA_API_KEY = 'synthetic-test-key-never-sent-to-google';
+  const delays: number[] = [];
+  let requests = 0;
+  try {
+    const text = await callGemini('synthetic prompt only', 'GENERADORA', async (_input, init) => {
+      requests += 1;
+      assert.equal(new Headers(init?.headers).get('x-goog-api-key'), 'synthetic-test-key-never-sent-to-google');
+      if (requests === 1) return new Response('temporary', { status: 503 });
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(fixtureAnalysis) }] } }] });
+    }, async (ms) => { delays.push(ms); });
+    assert.equal(JSON.parse(text).criterios.length, 5);
+    assert.equal(requests, 2);
+    assert.deepEqual(delays, [350]);
+
+    // Regression: default shared transport keeps its 4-attempt retry budget (not the 2-per-pass editorial cap).
+    const regressionDelays: number[] = [];
+    let regressionRequests = 0;
+    const recovered = await callGemini('synthetic prompt only', 'GENERADORA', async () => {
+      regressionRequests += 1;
+      if (regressionRequests < 4) return new Response('temporary', { status: 503 });
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(fixtureAnalysis) }] } }] });
+    }, async (ms) => { regressionDelays.push(ms); });
+    assert.equal(JSON.parse(recovered).criterios.length, 5);
+    assert.equal(regressionRequests, 4);
+    assert.deepEqual(regressionDelays, [350, 700, 1400]);
+  } finally {
+    if (oldGenerator === undefined) delete process.env.GEMINI_GENERADORA_API_KEY;
+    else process.env.GEMINI_GENERADORA_API_KEY = oldGenerator;
+  }
+});
+
+test('daily quota stops before Gemini calls when two-role analysis would exceed the quota', async () => {
+  const { ledger } = makeLedger(249);
+  let calls = 0;
+  const analyzer = createClickbaitAnalyzer({ ledger, dailyQuota: 250, generator: async () => { calls += 1; return JSON.stringify(fixtureAnalysis); } });
+  await assert.rejects(() => analyzer.analyze({ title: 'Titular sintético', sourceUrl: 'https://example.test/' }), GeminiQuotaError);
+  assert.equal(calls, 0);
+});
+
+test('two distinct roles are invoked and use ledger accounting with synthetic transport only', async () => {
+  const { ledger, records } = makeLedger();
+  const roles: string[] = [];
+  const analyzer = createClickbaitAnalyzer({ ledger, dailyQuota: 3, generator: async (_prompt, role) => { roles.push(role); return JSON.stringify(fixtureAnalysis); } });
+  const result = await analyzer.analyze({ title: 'Titular exacto ficticio', sourceUrl: 'https://example.test/h' });
+  assert.equal(result.criterios.length, 5);
+  assert.deepEqual(roles, ['GENERADORA', 'EDITORA']);
+  assert.deepEqual(records, [
+    { service: 'gemini', route: '/api/jobs/clickbait', calls: 1 },
+    { service: 'gemini', route: '/api/jobs/clickbait', calls: 1 },
+  ]);
+});
+
+test('clickbait analyzer records every initiated HTTP attempt including transient retries', async () => {
+  const prevGen = process.env.GEMINI_GENERADORA_API_KEY;
+  const prevEd = process.env.GEMINI_EDITORA_API_KEY;
+  process.env.GEMINI_GENERADORA_API_KEY = 'synthetic-gen-key';
+  process.env.GEMINI_EDITORA_API_KEY = 'synthetic-ed-key';
+  const { ledger, records } = makeLedger();
+  let httpCalls = 0;
+  try {
+    const analyzer = createClickbaitAnalyzer({
+      ledger,
+      dailyQuota: 10,
+      sleeper: async () => undefined,
+      fetcher: async () => {
+        httpCalls += 1;
+        if (httpCalls === 1) return new Response('temporary', { status: 503 });
+        return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(fixtureAnalysis) }] } }] });
+      },
+    });
+    const result = await analyzer.analyze({ title: 'Titular exacto ficticio', sourceUrl: 'https://example.test/h' });
+    assert.equal(result.criterios.length, 5);
+    assert.equal(httpCalls, 3);
+    assert.equal(records.length, 3);
+  } finally {
+    if (prevGen === undefined) delete process.env.GEMINI_GENERADORA_API_KEY;
+    else process.env.GEMINI_GENERADORA_API_KEY = prevGen;
+    if (prevEd === undefined) delete process.env.GEMINI_EDITORA_API_KEY;
+    else process.env.GEMINI_EDITORA_API_KEY = prevEd;
+  }
+});
+
+test('job authenticates and checks disabled gate before creating database dependencies', async () => {
+  let created = 0;
+  const deps = { cronSecret: SECRET, enabled: false, createRepository: () => { created += 1; throw new Error('must not construct'); }, createAnalyzer: () => { throw new Error('unused'); } };
+  assert.equal((await handleClickbaitJob(request('wrong'), deps)).status, 401);
+  assert.equal((await handleClickbaitJob(request(), deps)).status, 503);
+  assert.equal(created, 0);
+});
+
+test('job processes at most 25 unique title hashes and persists only five validated criteria', async () => {
+  const rows = Array.from({ length: 30 }, (_, index) => ({ ...fixtureHeadline, id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`, title: `Synthetic title ${index}`, titleHash: index === 1 ? '0'.repeat(64) : `${String(index + 1).padStart(64, '0')}` }));
+  const store = makeRepository(rows, new Set(['0'.repeat(64)]));
+  let analyzed = 0;
+  const response = await handleClickbaitJob(request(), {
+    cronSecret: SECRET,
+    enabled: true,
+    createRepository: () => store.repository,
+    createAnalyzer: () => ({ async analyze({ title }) { assert.match(title, /^Synthetic title/); analyzed += 1; return ClickbaitAnalysisSchema.parse(fixtureAnalysis); } }),
+  });
+  const body = await response.json() as { processed: number; batch_size: number };
+  assert.equal(response.status, 200);
+  assert.equal(body.processed, CLICKBAIT_BATCH_SIZE);
+  assert.equal(body.batch_size, 25);
+  assert.equal(analyzed, 25);
+  assert.equal(store.scores.length, 25);
+  assert.equal(store.scores.every((batch) => batch.length === 5), true);
+});
+
+test('job projection supplies only exact title and source URL; unknown body fields are rejected', async () => {
+  const store = makeRepository([fixtureHeadline]);
+  let sawTitle = '';
+  const response = await handleClickbaitJob(request(), {
+    cronSecret: SECRET, enabled: true, createRepository: () => store.repository,
+    createAnalyzer: () => ({ async analyze({ title }) { sawTitle = title; return ClickbaitAnalysisSchema.parse(fixtureAnalysis); } }),
+  });
+  const resultText = await response.text();
+  assert.equal(response.status, 200);
+  assert.equal(sawTitle, fixtureHeadline.title);
+  assert.equal(resultText.includes(fixtureHeadline.title), false);
+  assert.equal(ClickbaitHeadlineSchema.safeParse({ ...fixtureHeadline, articleBody: 'Never allowed' }).success, false);
+});

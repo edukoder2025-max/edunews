@@ -1,7 +1,4 @@
 {
-  "buildCommand": "npm run build",
-  "outputDirectory": ".next",
-  "framework": "nextjs",
   "headers": [
     {
       "source": "/02185f83b50749a28c480e57ea54180d.txt",
@@ -13,12 +10,8 @@
   ],
   "crons": [
     {
-      "path": "/api/fetch-news",
-      "schedule": "0 6 * * *"
-    },
-    {
-      "path": "/api/send-daily-newsletter",
-      "schedule": "0 7 * * *"
+      "path": "/api/jobs/newsletter",
+      "schedule": "0 10 * * *"
     }
   ]
 }

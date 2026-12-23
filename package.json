@@ -1,33 +1,31 @@
 {
-  "name": "ultimo-news2026",
-  "version": "0.1.0",
+  "name": "elironico-editorial-site-phase1",
   "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start",
-    "lint": "next lint",
-    "renew-subscriptions": "node scripts/renew-subscriptions.js",
-    "sync-brevo-subscriptions": "node scripts/sync-brevo-subscriptions.js",
-    "cleanup-expired-subscriptions": "node scripts/cleanup-expired-subscriptions.js"
+    "test": "tsx --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@google/generative-ai": "^0.24.1",
-    "@supabase/ssr": "^0.10.3",
-    "@supabase/supabase-js": "^2.105.4",
-    "lucide-react": "^0.378.0",
-    "next": "^14.2.3",
-    "react": "^18",
-    "react-dom": "^18",
-    "rss-parser": "^3.13.0"
+    "@supabase/supabase-js": "^2.57.0",
+    "fast-xml-parser": "^5.2.5",
+    "next": "^15.5.6",
+    "server-only": "^0.0.1",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1",
+    "zod": "^3.25.76"
   },
   "devDependencies": {
-    "@types/node": "^20",
-    "@types/react": "^18",
-    "@types/react-dom": "^18",
-    "autoprefixer": "^10.4.19",
-    "postcss": "^8.4.38",
-    "tailwindcss": "^3.4.3",
-    "typescript": "^5"
+    "@types/node": "^22.18.6",
+    "@types/react": "^19.1.13",
+    "@types/react-dom": "^19.1.9",
+    "tsx": "^4.20.5",
+    "typescript": "^5.9.2"
   }
 }

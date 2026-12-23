@@ -1,0 +1,102 @@
+[
+  {
+    "name": "LA NACION",
+    "slug": "la-nacion",
+    "country": "AR",
+    "url": "https://www.lanacion.com.ar/",
+    "catalog_url": "https://www.lanacion.com.ar/opinion/rss-en-un-click-todas-las-suscripciones-nid1121845/",
+    "feed_url": null,
+    "active": false,
+    "verification_note": "El medio confirma oferta RSS, pero el catálogo consultado no expuso un endpoint directo verificable; confirmar URL oficial antes de habilitar."
+  },
+  {
+    "name": "Clarín",
+    "slug": "clarin",
+    "country": "AR",
+    "url": "https://www.clarin.com/",
+    "catalog_url": "https://www.clarin.com/rss.html",
+    "feed_url": null,
+    "active": false,
+    "verification_note": "Existe una página oficial del servicio RSS; el endpoint de canal debe confirmarse desde ese catálogo antes de habilitar."
+  },
+  {
+    "name": "Página/12",
+    "slug": "pagina-12",
+    "country": "AR",
+    "url": "https://www.pagina12.com.ar/",
+    "catalog_url": "https://www.pagina12.com.ar/rss/",
+    "feed_url": "https://www.pagina12.com.ar/arc/outboundfeeds/rss/portada",
+    "active": false,
+    "verification_note": "Endpoint publicado en el catálogo RSS oficial; permanece inactivo hasta la revisión jurídica/editorial previa a cualquier ingesta."
+  },
+  {
+    "name": "Infobae",
+    "slug": "infobae",
+    "country": "AR",
+    "url": "https://www.infobae.com/",
+    "catalog_url": "https://www.infobae.com/argentina-footer/infobae/rss/",
+    "feed_url": null,
+    "active": false,
+    "verification_note": "La página oficial RSS consultada no mostró un canal utilizable; confirmar endpoint oficial antes de habilitar."
+  },
+  {
+    "name": "Perfil",
+    "slug": "perfil",
+    "country": "AR",
+    "url": "https://www.perfil.com/",
+    "catalog_url": "https://www.perfil.com/paginas-estaticas/canales-rss-aRyGO0y2C3cJ",
+    "feed_url": "https://www.perfil.com/feed",
+    "active": false,
+    "verification_note": "Canal XML de Último Momento publicado en el catálogo RSS oficial; permanece inactivo hasta revisión jurídica/editorial."
+  },
+  {
+    "name": "Ámbito",
+    "slug": "ambito",
+    "country": "AR",
+    "url": "https://www.ambito.com/",
+    "catalog_url": "https://www.ambito.com/contenidos/rss.html",
+    "feed_url": null,
+    "active": false,
+    "verification_note": "Existe una página oficial de canales RSS, pero el endpoint directo no quedó expuesto en la metadata consultada; confirmar antes de habilitar."
+  },
+  {
+    "name": "BBC News Mundo",
+    "slug": "bbc-mundo",
+    "country": "GB",
+    "url": "https://www.bbc.com/mundo/",
+    "catalog_url": "https://www.bbc.com/mundo/lg/servicios/2009/03/000000_rss",
+    "feed_url": "http://www.bbc.co.uk/mundo/index.xml",
+    "active": false,
+    "verification_note": "URL listada por el catálogo RSS oficial consultado, pero es HTTP y el catálogo es antiguo; verificar endpoint HTTPS vigente antes de habilitar."
+  },
+  {
+    "name": "Deutsche Welle Español",
+    "slug": "dw-espanol",
+    "country": "DE",
+    "url": "https://www.dw.com/es/",
+    "catalog_url": "https://corporate.dw.com/es/rss/a-68793660",
+    "feed_url": "http://rss.dw.com/rdf/rss-sp-all",
+    "active": false,
+    "verification_note": "URL listada por el catálogo RSS oficial consultado, pero es HTTP; verificar endpoint HTTPS vigente antes de habilitar."
+  },
+  {
+    "name": "EL PAÍS",
+    "slug": "el-pais",
+    "country": "ES",
+    "url": "https://elpais.com/",
+    "catalog_url": "https://elpais.com/info/rss/",
+    "feed_url": "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/internacional/portada",
+    "active": false,
+    "verification_note": "Endpoint de la sección Internacional publicado en el catálogo RSS oficial consultado; inactivo hasta revisión jurídica/editorial."
+  },
+  {
+    "name": "Cinco Días",
+    "slug": "cinco-dias",
+    "country": "ES",
+    "url": "https://cincodias.elpais.com/",
+    "catalog_url": "https://cincodias.elpais.com/info/rss/",
+    "feed_url": "https://feeds.elpais.com/mrss-s/pages/ep/site/cincodias.elpais.com/portada",
+    "active": false,
+    "verification_note": "Endpoint de portada publicado en el catálogo RSS oficial de EL PAÍS consultado; inactivo hasta revisión jurídica/editorial."
+  }
+]

@@ -1,0 +1,16 @@
+{
+  "id": "/admin/",
+  "name": "El Irónico · Revisión",
+  "short_name": "El Irónico",
+  "description": "Panel privado de revisión editorial; conexión necesaria para consultar datos.",
+  "lang": "es-AR",
+  "start_url": "/admin/",
+  "scope": "/admin/",
+  "display": "standalone",
+  "background_color": "#f4f7f5",
+  "theme_color": "#135f52",
+  "icons": [
+    { "src": "/admin/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/admin/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

@@ -1,0 +1,106 @@
+import type { Metadata } from 'next';
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import { SupportCallout } from '@/components/GoogleContribution';
+import { BreadcrumbJsonLd, DemoArticleJsonLd, PublishedArticleJsonLd } from '@/components/StructuredData';
+import { demoBadge } from '@/lib/demo-content';
+import { getGoogleSwgPublicationId } from '@/lib/google-donations';
+import { formatReportDate, getPublishedInformeBySlug, readingMinutes, reportExcerpt } from '@/lib/public-reports';
+
+export const dynamic = 'force-dynamic';
+
+type Props = { params: Promise<{ fecha: string }> };
+function validDate(value: string) { return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value; }
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const { fecha } = await params;
+  const published = await getPublishedInformeBySlug(fecha);
+  if (published) {
+    const description = reportExcerpt(published.reportText, 160);
+    return {
+      title: published.title,
+      description,
+      alternates: { canonical: `/informes/${published.slug}` },
+      openGraph: { type: 'article', title: published.title, description, publishedTime: published.publishedAt, images: [{ url: `/informes/${published.slug}/opengraph-image`, width: 1200, height: 630, alt: published.title }] },
+      twitter: { card: 'summary_large_image', title: published.title, description, images: [`/informes/${published.slug}/opengraph-image`] },
+    };
+  }
+  return {
+    title: `Informe · ${fecha}`,
+    description: 'Plantilla de estructura editorial de El Irónico.',
+    alternates: { canonical: `/informes/${fecha}` },
+    openGraph: { type: 'article', images: [{ url: `/informes/${fecha}/opengraph-image`, width: 1200, height: 630, alt: `El Irónico · plantilla de informe ${fecha}` }] },
+    twitter: { card: 'summary_large_image', images: [`/informes/${fecha}/opengraph-image`] },
+  };
+}
+
+export default async function ReportPage({ params }: Props) {
+  const { fecha } = await params;
+  const published = await getPublishedInformeBySlug(fecha);
+  if (published) {
+    const path = `/informes/${published.slug}`;
+    const description = reportExcerpt(published.reportText, 160);
+    return <>
+      <BreadcrumbJsonLd items={[{ name: 'Inicio', path: '/' }, { name: 'Informes', path: '/informes' }, { name: published.title, path }]} />
+      <PublishedArticleJsonLd headline={published.title} description={description} path={path} publishedAt={published.publishedAt} />
+      <article className="page-wrap article-wrap">
+        <p className="article-crumb"><Link href="/">INICIO</Link> / <Link href="/informes">INFORMES</Link> / ANÁLISIS</p>
+        <header className="article-header">
+          <div className="lead-story-meta">
+            <span className="lead-badge">Informe verificado</span>
+            <span>{formatReportDate(published.publishedAt)} · {readingMinutes(published.wordCount)} min de lectura · {published.sources.length} {published.sources.length === 1 ? 'fuente' : 'fuentes'}</span>
+          </div>
+          <h1>{published.title}</h1>
+        </header>
+        <div className="prose published-article">
+          {published.reportText.split(/\n+/).filter(Boolean).map((paragraph, index) => <p key={index}>{paragraph}</p>)}
+          {published.comparisonText && (
+            <aside className="article-callout">
+              <p className="template-label">CONTRASTE · EVIDENCIA VS. ENCUADRE</p>
+              <p>{published.comparisonText}</p>
+            </aside>
+          )}
+          {published.sources.length > 0 && (
+            <section className="report-template" aria-label="Fuentes primarias verificadas">
+              <p className="template-label">TRAZABILIDAD · FUENTES Y DESCUBRIMIENTO</p>
+              {published.discoveryAttribution && (
+                <p className="small-note" style={{ marginTop: 0, marginBottom: 14 }}>
+                  Monitoreo y descubrimiento de cobertura vía{' '}
+                  <a href={published.discoveryAttribution.url} target="_blank" rel="noreferrer noopener" className="source-link">
+                    {published.discoveryAttribution.name}
+                  </a>.
+                </p>
+              )}
+              <ul className="sources-list">
+                {published.sources.map((source) => (
+                  <li key={source.id}>
+                    <strong>{source.outlet}</strong>
+                    <a href={source.url} target="_blank" rel="noreferrer noopener" className="source-link">{source.url}</a>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          <div className="article-footer-note">
+            <p>Este informe fue revisado bajo los criterios de <Link href="/metodologia">Metodología</Link>. ¿Detectaste un error factual? Consulta nuestra política de <Link href="/correcciones">Correcciones</Link>.</p>
+          </div>
+          <SupportCallout publicationId={getGoogleSwgPublicationId()} />
+        </div>
+        <p className="small-note"><Link className="text-link" href="/informes">← Volver a todos los informes</Link></p>
+      </article>
+    </>;
+  }
+
+  if (!validDate(fecha)) notFound();
+  const path = `/informes/${fecha}`;
+  const headline = 'Plantilla de informe · vista de demostración';
+  return <><BreadcrumbJsonLd items={[{ name: 'Inicio', path: '/' }, { name: 'Informes', path }, { name: 'Demostración', path }]} /><DemoArticleJsonLd headline={headline} path={path} />
+    <article className="page-wrap"><p className="article-crumb"><a href="/">INICIO</a> / INFORMES / PLANTILLA</p><p className="eyebrow">{demoBadge}</p><div className="page-intro"><h1>{headline}</h1><p className="page-lead">No hay una pieza periodística asociada a esta fecha. Esta página solo ilustra la estructura editorial prevista para un informe.</p></div>
+      <div className="report-template"><p className="template-label">BORRADOR DE ESTRUCTURA · NO PUBLICADO</p><h2>Una lectura crítica necesita evidencia antes que conclusiones.</h2>
+        <div className="template-field"><b>ANÁLISIS PROPIO</b><p>[Espacio para una crítica original basada en fuentes verificables. Sin evidencia revisada, no se formula una conclusión.]</p></div>
+        <div className="template-field"><b>REFERENCIA BREVE</b><p>[No hay artículo citado. Una eventual referencia sería breve, necesaria y atribuida; no reproduciría la cobertura.]</p></div>
+        <div className="template-field"><b>QUÉ NO PUEDE CONCLUIRSE</b><p>[Límites del material revisado, preguntas abiertas y aspectos que requieren verificación.]</p></div>
+        <div className="template-field"><b>TRAZABILIDAD</b><p>Sin cambios editoriales registrados en esta plantilla.</p></div>
+      </div>
+    </article></>;
+}
