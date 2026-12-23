@@ -1,4 +1,4 @@
-import type { ClaseFuenteType } from './editorial-schemas';
+import type { ClaseFuenteType, GeneroPeriodistico, TablaContrasteFila } from './editorial-schemas';
 import type { Formato } from './editorial-validator';
 
 export interface PublicReportSource {
@@ -30,8 +30,13 @@ export interface PublishedReport {
   slug: string;
   title: string;
   formato: Formato;
+  genero: GeneroPeriodistico | null;
   bajada: string;
+  titularAnalizado: string | null;
   parrafos: string[];
+  tablaContraste: TablaContrasteFila[];
+  criteriosAplicados: string[];
+  criteriosExcluidos: string[];
   reportText: string;
   comparisonText: string;
   editor: string;
@@ -50,6 +55,7 @@ export interface RawInformeRow {
   slug: string;
   titulo: string;
   formato?: string | null;
+  genero?: string | null;
   bajada?: string | null;
   analisis: string;
   aprobado_por?: string | null;
@@ -71,11 +77,29 @@ function validFormato(value: unknown): Formato {
   return value === 'nota_breve' ? 'nota_breve' : 'informe';
 }
 
-/** Pure parser for stored informe JSON (supports structured PDF format and legacy report_text). */
+function validGenero(value: unknown): GeneroPeriodistico | null {
+  switch (value) {
+    case 'noticia_dura':
+    case 'reportaje':
+    case 'entrevista':
+    case 'opinion':
+    case 'gacetilla':
+      return value;
+    default:
+      return null;
+  }
+}
+
+/** Pure parser for stored informe JSON (supports structured PDF/genre format and legacy report_text). */
 export function parsePublishedInforme(row: RawInformeRow): PublishedReport {
   let formato: Formato = validFormato(row.formato);
+  let genero: GeneroPeriodistico | null = validGenero(row.genero);
   let bajada = typeof row.bajada === 'string' ? row.bajada.trim() : '';
+  let titularAnalizado: string | null = null;
   let parrafos: string[] = [];
+  let tablaContraste: TablaContrasteFila[] = [];
+  let criteriosAplicados: string[] = [];
+  let criteriosExcluidos: string[] = [];
   let reportText = row.analisis;
   let comparisonText = '';
   let editor = 'Redacción El Irónico';
@@ -88,12 +112,16 @@ export function parsePublishedInforme(row: RawInformeRow): PublishedReport {
   try {
     const decoded = JSON.parse(row.analisis) as {
       formato?: unknown;
+      genero?: unknown;
       bajada?: unknown;
       parrafos?: unknown;
+      tabla_contraste?: unknown;
+      criterios_aplicados?: unknown;
+      criterios_excluidos?: unknown;
       report_text?: unknown;
       comparison_text?: unknown;
       editor?: unknown;
-      notas_editor?: { que_falta?: unknown };
+      notas_editor?: { genero?: unknown; titular_analizado?: unknown; que_falta?: unknown };
       fuentes?: unknown;
       data_sources?: unknown;
       citas?: unknown;
@@ -104,13 +132,38 @@ export function parsePublishedInforme(row: RawInformeRow): PublishedReport {
       if (decoded.formato === 'informe' || decoded.formato === 'nota_breve') {
         formato = decoded.formato;
       }
+      genero = genero ?? validGenero(decoded.genero) ?? validGenero(decoded.notas_editor?.genero);
       if (!bajada && typeof decoded.bajada === 'string') {
         bajada = decoded.bajada.trim();
+      }
+      if (decoded.notas_editor && typeof decoded.notas_editor.titular_analizado === 'string' && decoded.notas_editor.titular_analizado.trim()) {
+        titularAnalizado = decoded.notas_editor.titular_analizado.trim();
       }
       if (Array.isArray(decoded.parrafos)) {
         parrafos = decoded.parrafos
           .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
           .map((p) => p.trim());
+      }
+      if (Array.isArray(decoded.tabla_contraste)) {
+        tablaContraste = decoded.tabla_contraste
+          .filter((item): item is TablaContrasteFila => (
+            Boolean(item)
+            && typeof item === 'object'
+            && typeof (item as { dimension?: unknown }).dimension === 'string'
+            && typeof (item as { medio?: unknown }).medio === 'string'
+            && typeof (item as { evidencia?: unknown }).evidencia === 'string'
+          ))
+          .map((item) => ({
+            dimension: item.dimension.trim(),
+            medio: item.medio.trim(),
+            evidencia: item.evidencia.trim(),
+          }));
+      }
+      if (Array.isArray(decoded.criterios_aplicados)) {
+        criteriosAplicados = decoded.criterios_aplicados.filter((c): c is string => typeof c === 'string' && c.trim().length > 0);
+      }
+      if (Array.isArray(decoded.criterios_excluidos)) {
+        criteriosExcluidos = decoded.criterios_excluidos.filter((c): c is string => typeof c === 'string' && c.trim().length > 0);
       }
       if (typeof decoded.report_text === 'string' && decoded.report_text.trim()) {
         reportText = decoded.report_text.trim();
@@ -207,8 +260,13 @@ export function parsePublishedInforme(row: RawInformeRow): PublishedReport {
     slug: row.slug,
     title: row.titulo,
     formato,
+    genero,
     bajada,
+    titularAnalizado,
     parrafos,
+    tablaContraste,
+    criteriosAplicados,
+    criteriosExcluidos,
     reportText,
     comparisonText,
     editor,
@@ -256,7 +314,7 @@ export async function listPublishedInformes(limit = 30): Promise<PublishedReport
     const { createPublicSupabaseClient } = await import('./supabase-server');
     const { data, error } = await createPublicSupabaseClient()
       .from('informes')
-      .select('id,slug,titulo,formato,bajada,analisis,aprobado_por,aprobado_en,publicado_en,creado_en')
+      .select('id,slug,titulo,formato,genero,bajada,analisis,aprobado_por,aprobado_en,publicado_en,creado_en')
       .eq('estado', 'published')
       .order('publicado_en', { ascending: false, nullsFirst: false })
       .limit(limit);
@@ -274,7 +332,7 @@ export async function getPublishedInformeBySlug(slug: string): Promise<Published
     const db = createPublicSupabaseClient();
     const { data, error } = await db
       .from('informes')
-      .select('id,slug,titulo,formato,bajada,analisis,aprobado_por,aprobado_en,publicado_en,creado_en')
+      .select('id,slug,titulo,formato,genero,bajada,analisis,aprobado_por,aprobado_en,publicado_en,creado_en')
       .eq('estado', 'published')
       .eq('slug', slug)
       .maybeSingle();

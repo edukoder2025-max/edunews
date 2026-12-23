@@ -3,14 +3,158 @@ import { z } from 'zod';
 const contarPalabrasSimple = (t: string): number =>
   t.trim() === '' ? 0 : t.trim().split(/\s+/).filter(Boolean).length;
 
+const TRACKING_PARAMS = new Set([
+  'utm_source',
+  'utm_medium',
+  'utm_campaign',
+  'utm_term',
+  'utm_content',
+  'utm_id',
+  'fbclid',
+  'gclid',
+  'mc_cid',
+  'mc_eid',
+]);
+
+/** Decodifica entidades XML frecuentes en feeds RSS y elimina parámetros de rastreo UTM/publicitarios. */
+export function sanitizeSourceUrl(raw: string): string {
+  const decoded = raw
+    .trim()
+    .replace(/&#0*38;|&#x0*26;|&amp;/gi, '&');
+  try {
+    const url = new URL(decoded);
+    for (const key of Array.from(url.searchParams.keys())) {
+      const lower = key.toLowerCase();
+      if (lower.startsWith('utm_') || TRACKING_PARAMS.has(lower)) {
+        url.searchParams.delete(key);
+      }
+    }
+    return url.toString();
+  } catch {
+    return decoded;
+  }
+}
+
 const httpsUrlSchema = z
   .string()
   .trim()
-  .url('La URL debe ser válida')
-  .refine((u) => /^https:\/\//i.test(u), 'La URL debe usar HTTPS');
+  .transform(sanitizeSourceUrl)
+  .pipe(
+    z
+      .string()
+      .url('La URL debe ser válida')
+      .refine((u) => /^https:\/\//i.test(u), 'La URL debe usar HTTPS'),
+  );
 
 export const ClaseFuente = z.enum(['fuente_primaria', 'cobertura_analizada', 'contexto']);
 export const FormatoSchema = z.enum(['informe', 'nota_breve']);
+export const GeneroSchema = z.enum(['noticia_dura', 'reportaje', 'entrevista', 'opinion', 'gacetilla']);
+
+export type GeneroPeriodistico = z.infer<typeof GeneroSchema>;
+
+export interface DefinicionGenero {
+  id: GeneroPeriodistico;
+  label: string;
+  senales: string;
+  queAuditar: string[];
+  queNoExigir: string[];
+  criteriosAplicadosDefault: string[];
+  criteriosExcluidosDefault: string[];
+}
+
+export const GENERO_DEFINICIONES: Record<GeneroPeriodistico, DefinicionGenero> = {
+  noticia_dura: {
+    id: 'noticia_dura',
+    label: 'Noticia dura',
+    senales: 'Relata un hecho reciente y verificable (qué, quién, cuándo, dónde). Pirámide invertida y firma Redacción o cronista sin tono personal.',
+    queAuditar: [
+      'Titular vs. cuerpo (exageración o clickbait)',
+      'Atribución de fuentes (evitar abuso de «según trascendió»)',
+      'Contraparte ante acusaciones graves nuevas',
+      'Precisión de cifras, unidades y fechas',
+    ],
+    queNoExigir: [
+      'Análisis profundo ni contexto histórico extenso si el hecho acaba de ocurrir',
+    ],
+    criteriosAplicadosDefault: ['encuadre_del_titular', 'atribucion_de_fuentes', 'precision_de_cifras'],
+    criteriosExcluidosDefault: ['analisis_historico_extenso'],
+  },
+  reportaje: {
+    id: 'reportaje',
+    label: 'Reportaje / Investigación',
+    senales: 'Texto extenso, múltiples voces, documentos citados, datos propios y firma de periodistas que promete explicar o revelar a fondo.',
+    queAuditar: [
+      'Rigor documental y metodológico',
+      'Derecho a réplica de todas las partes implicadas',
+      'Trazabilidad de fuentes (enlaces a informes originales)',
+      'Transparencia sobre los límites de la investigación',
+    ],
+    queNoExigir: [
+      'Brevedad ni neutralidad artificial si la evidencia documental demuestra una irregularidad clara',
+    ],
+    criteriosAplicadosDefault: ['rigor_documental', 'derecho_a_replica', 'trazabilidad_de_fuentes', 'limites_explicitos'],
+    criteriosExcluidosDefault: ['brevedad_informativa'],
+  },
+  entrevista: {
+    id: 'entrevista',
+    label: 'Entrevista',
+    senales: 'Titular tipo «Nombre (y cargo): "Cita textual"». Predomina el diálogo pregunta-respuesta o declaraciones entrecomilladas de una sola persona.',
+    queAuditar: [
+      'Calidad de preguntas y repreguntas ante contradicciones o acusaciones graves',
+      'Encuadre del titular (si vende como hecho probado una opinión del entrevistado)',
+      'Contexto mínimo sobre quién es el entrevistado y si tiene interés de parte',
+      'Verificación de cifras o datos duros que el entrevistado afirma sin metodología',
+    ],
+    queNoExigir: [
+      'NO criticar la falta de «otra voz» ni de contraparte dentro de la entrevista misma (por definición tiene un solo entrevistado)',
+    ],
+    criteriosAplicadosDefault: ['calidad_de_repregunta', 'encuadre_del_titular', 'verificacion_datos_del_entrevistado', 'contexto_de_parte'],
+    criteriosExcluidosDefault: ['exigencia_de_otra_voz_en_entrevista', 'unilateralidad_de_fuente_unica'],
+  },
+  opinion: {
+    id: 'opinion',
+    label: 'Columna / Opinión / Análisis',
+    senales: 'Firma personal en sección Opinión/Columnistas, primera persona, adjetivos valorativos y tesis explícita.',
+    queAuditar: [
+      'Claridad sobre que es opinión y no noticia objetiva',
+      'Veracidad de los datos de base usados para argumentar (la opinión es libre, los hechos no)',
+      'Falacias argumentativas y saltos lógicos',
+      'Posibles conflictos de interés no declarados',
+    ],
+    queNoExigir: [
+      'Neutralidad, imparcialidad ni balance equitativo de voces',
+    ],
+    criteriosAplicadosDefault: ['veracidad_de_datos_base', 'consistencia_argumentativa', 'transparencia_opinion'],
+    criteriosExcluidosDefault: ['neutralidad_informativa', 'balance_de_voces'],
+  },
+  gacetilla: {
+    id: 'gacetilla',
+    label: 'Gacetilla / Cable / Patrocinado',
+    senales: 'Lenguaje corporativo o promocional, ausencia de preguntas incómodas, fuente única institucional/empresarial o etiqueta Brand Studio/Patrocinado.',
+    queAuditar: [
+      'Si se disfraza de noticia independiente sin avisar al lector',
+      'Si reproduce afirmaciones publicitarias sin verificación',
+    ],
+    queNoExigir: [
+      'Estándares de investigación periodística (pero sí señalar la falta de transparencia comercial o editorial)',
+    ],
+    criteriosAplicadosDefault: ['transparencia_comercial', 'verificacion_afirmaciones_promocionales'],
+    criteriosExcluidosDefault: ['estandares_de_investigacion_profunda'],
+  },
+};
+
+/** Heurística orientativa para sugerir género desde el titular de la cobertura (el editor siempre confirma). */
+export function sugerirGeneroPorTitular(titulo: string): GeneroPeriodistico {
+  const clean = titulo.trim();
+  if (!clean) return 'noticia_dura';
+  if (/^[^:]{3,80}:\s*[«“"']/.test(clean) || /:\s*[«“"].{8,}[»”"]/.test(clean)) {
+    return 'entrevista';
+  }
+  if (/\b(opini[oó]n|columna|editorial)\b/i.test(clean)) return 'opinion';
+  if (/\b(brand studio|espacio patrocinado|publinota|contenido comercial)\b/i.test(clean)) return 'gacetilla';
+  if (/\b(investigaci[oó]n|informe especial|trama|los documentos)\b/i.test(clean)) return 'reportaje';
+  return 'noticia_dura';
+}
 
 export const FuenteSchema = z.object({
   url: httpsUrlSchema,
@@ -39,9 +183,19 @@ export const CifraSchema = z.object({
   url: httpsUrlSchema,
 });
 
+export const TablaContrasteFilaSchema = z.object({
+  dimension: z.string().trim().min(2).max(90),
+  medio: z.string().trim().min(2).max(260),
+  evidencia: z.string().trim().min(2).max(260),
+});
+
 export const NotasEditorSchema = z
   .object({
     formato: FormatoSchema,
+    genero: GeneroSchema.optional(),
+    lectura_completa: z.boolean().optional(),
+    titular_analizado: z.string().trim().min(5, 'El titular analizado requiere al menos 5 caracteres').max(300).optional(),
+    actores_clave: z.array(z.string().trim().min(2).max(120)).max(12, 'Máximo 12 actores clave').optional(),
     observaciones: z
       .array(z.string().trim().min(15, 'Cada observación requiere al menos 15 caracteres'))
       .min(3, 'Cargá al menos 3 observaciones propias')
@@ -53,23 +207,44 @@ export const NotasEditorSchema = z
     editor: z.string().trim().min(2, 'Indicá el editor que firma'),
   })
   .superRefine((n, ctx) => {
+    if (n.lectura_completa === false) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['lectura_completa'],
+        message: 'Regla 0: confirmá que leíste la pieza completa (~150+ palabras útiles, sin paywall ni recorte)',
+      });
+    }
     const primariaRevisada = n.fuentes.some(
       (f) => f.clase === 'fuente_primaria' && f.revisada_por !== null,
     );
-    if (!primariaRevisada) {
+    const coberturaRevisada = n.fuentes.some(
+      (f) => f.clase === 'cobertura_analizada' && f.revisada_por !== null,
+    );
+    const tieneCobertura = n.fuentes.some((f) => f.clase === 'cobertura_analizada');
+
+    if (n.formato === 'informe') {
+      if (!primariaRevisada) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['fuentes'],
+          message: 'El informe verificado requiere al menos una fuente primaria externa revisada por una persona',
+        });
+      }
+      if (!tieneCobertura) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['fuentes'],
+          message: 'El informe necesita la cobertura analizada como fuente (distinta de la fuente primaria)',
+        });
+      }
+    } else if (!primariaRevisada && !coberturaRevisada) {
       ctx.addIssue({
         code: 'custom',
         path: ['fuentes'],
-        message: 'Falta al menos una fuente primaria revisada por una persona',
+        message: 'La nota breve requiere al menos una fuente revisada por una persona (fuente primaria o cobertura analizada)',
       });
     }
-    if (n.formato === 'informe' && !n.fuentes.some((f) => f.clase === 'cobertura_analizada')) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['fuentes'],
-        message: 'El informe necesita la cobertura analizada como fuente',
-      });
-    }
+
     if (n.formato === 'nota_breve' && n.observaciones.length > 5) {
       ctx.addIssue({
         code: 'custom',
@@ -86,26 +261,51 @@ export const NotasEditorSchema = z
     }
   });
 
+/** Esquema estricto exigido antes de generar borradores nuevos desde /admin (Regla 0 + Paso 1 obligatorios). */
+export const NotasEditorGeneracionSchema = NotasEditorSchema.superRefine((n, ctx) => {
+  if (!n.genero) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['genero'],
+      message: 'Paso 1 obligatorio: clasificá el género de la pieza antes de generar',
+    });
+  }
+  if (n.lectura_completa !== true) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['lectura_completa'],
+      message: 'Regla 0 obligatoria: confirmá lectura completa de la pieza antes de generar',
+    });
+  }
+});
+
 export const BorradorSchema = z.object({
   formato: FormatoSchema,
+  genero: GeneroSchema.optional(),
   titulo: z.string().trim().min(1, 'El título es obligatorio').max(90, 'Máximo 90 caracteres'),
   bajada: z.string().trim().min(1, 'La bajada es obligatoria'),
   parrafos: z.array(z.string().trim().min(1, 'Los párrafos no pueden estar vacíos')),
+  tabla_contraste: z.array(TablaContrasteFilaSchema).max(5).optional(),
+  criterios_aplicados: z.array(z.string().trim().min(2).max(80)).max(10).optional(),
+  criterios_excluidos: z.array(z.string().trim().min(2).max(80)).max(10).optional(),
 });
 
 export type ClaseFuenteType = z.infer<typeof ClaseFuente>;
 export type FuenteNota = z.infer<typeof FuenteSchema>;
 export type CitaNota = z.infer<typeof CitaSchema>;
 export type CifraNota = z.infer<typeof CifraSchema>;
+export type TablaContrasteFila = z.infer<typeof TablaContrasteFilaSchema>;
 export type NotasEditor = z.infer<typeof NotasEditorSchema>;
 export type BorradorGenerado = z.infer<typeof BorradorSchema>;
 
-/** Concatena observaciones, qué falta, cifras y fechas de fuentes para respaldar números del borrador. */
+/** Concatena observaciones, qué falta, titular, actores, cifras y fechas de fuentes para respaldar datos del borrador. */
 export function construirTextoNotas(notas: NotasEditor): string {
   return [
+    notas.titular_analizado ?? '',
+    ...(notas.actores_clave ?? []),
     ...notas.observaciones,
     notas.que_falta,
     ...notas.cifras.map((c) => `${c.valor} ${c.unidad} ${c.periodo} ${c.base_comparativa ?? ''}`),
-    ...notas.fuentes.map((f) => `${f.fecha_documento} ${f.titulo_corto}`),
+    ...notas.fuentes.map((f) => `${f.fecha_documento} ${f.titulo_corto} ${f.organismo_o_medio}`),
   ].join(' ');
 }

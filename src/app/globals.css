@@ -681,7 +681,18 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--orange); outlin
 .admin-structured-paragraph .template-label { margin: 0; }
 .admin-pill-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .admin-pill.formato { background: #ece8de; color: #3e3c37; }
-.article-bajada { font: 400 clamp(18px, 2.2vw, 22px)/1.5 var(--serif); color: #43403a; margin: 0; max-width: 720px; }
+.article-bajada { font: 400 clamp(18px, 2.2vw, 22px)/1.5 var(--serif); color: #43403a; margin: 0 0 10px; max-width: 720px; }
+.article-analyzed-title { margin: 8px 0 0; font: 500 13px/1.5 var(--mono); color: var(--muted); }
+.article-analyzed-title span { color: var(--ink); font-style: italic; }
+.contrast-table-wrap { width: 100%; overflow-x: auto; }
+.contrast-table { width: 100%; border-collapse: collapse; font-size: 13.5px; line-height: 1.5; }
+.contrast-table th, .contrast-table td { text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.contrast-table th { font: 700 10px/1.3 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); background: #faf7f0; }
+.genre-selector { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.genre-rules-box { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 12px 14px; border-radius: 8px; background: #fffdf9; border: 1px solid var(--line); font-size: 13px; line-height: 1.5; }
+.genre-rules-box strong { display: block; font: 700 11px/1.2 var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--orange); margin-bottom: 6px; }
+.genre-rules-box ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: #3c3a35; }
+@media (max-width: 760px) { .genre-rules-box { grid-template-columns: 1fr; } }
 .source-row-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .source-class-badge { display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 999px; font: 700 10px/1 var(--mono); letter-spacing: 0.06em; text-transform: uppercase; }
 .source-class-badge.fuente_primaria { background: #e2f3e6; color: #1d5429; }

@@ -23,7 +23,7 @@ export default async function ReportsPage() {
         <div className="archive-stack">
           <article className="report-list-card report-featured-card">
             <div className="lead-story-meta">
-              <span className="lead-badge">{featured.formato === 'nota_breve' ? 'Nota breve' : 'Informe'}</span>
+              <span className="lead-badge">{featured.formato === 'nota_breve' ? 'Nota breve' : 'Informe verificado'}</span>
               <span>{formatReportDate(featured.publishedAt)} · {readingMinutes(featured.wordCount)} min de lectura · {featured.sources.length} {featured.sources.length === 1 ? 'fuente' : 'fuentes'}</span>
             </div>
             <h2><Link href={`/informes/${featured.slug}`}>{featured.title}</Link></h2>

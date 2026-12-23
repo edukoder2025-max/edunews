@@ -8,15 +8,20 @@ test('parsePublishedInforme parses structured PDF format with formato, bajada, p
     slug: 'informe-estructurado',
     titulo: 'Qué muestran los datos oficiales',
     formato: 'nota_breve',
+    genero: 'entrevista',
     bajada: 'Una bajada propia y concisa.',
     aprobado_por: 'editor@example.com',
     aprobado_en: '2026-12-23T05:40:00.000Z',
     analisis: JSON.stringify({
       formato: 'nota_breve',
+      genero: 'entrevista',
       bajada: 'Una bajada propia y concisa.',
       parrafos: ['Primer párrafo.', 'Segundo párrafo.', 'Tercer párrafo.', 'Cierre firmado.'],
+      tabla_contraste: [
+        { dimension: 'Género', medio: 'Entrevista', evidencia: 'Evalúa repregunta, no otra voz' },
+      ],
       editor: 'Redacción El Irónico',
-      notas_editor: { observaciones: ['Obs 1'], que_falta: 'Falta contexto temporal.' },
+      notas_editor: { titular_analizado: 'Titular de prueba', observaciones: ['Obs 1'], que_falta: 'Falta contexto temporal.' },
       fuentes: [
         {
           url: 'https://www.indec.gob.ar/doc.pdf',
@@ -45,6 +50,9 @@ test('parsePublishedInforme parses structured PDF format with formato, bajada, p
   });
 
   assert.equal(report.formato, 'nota_breve');
+  assert.equal(report.genero, 'entrevista');
+  assert.equal(report.titularAnalizado, 'Titular de prueba');
+  assert.equal(report.tablaContraste.length, 1);
   assert.equal(report.bajada, 'Una bajada propia y concisa.');
   assert.equal(report.parrafos.length, 4);
   assert.equal(report.editor, 'Redacción El Irónico');

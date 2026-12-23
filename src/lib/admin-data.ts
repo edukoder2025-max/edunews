@@ -1,7 +1,13 @@
 import 'server-only';
 import { createAdminSupabaseClient } from './supabase-server';
 import type { AdminDecision } from './admin-auth';
-import { BorradorSchema, construirTextoNotas, NotasEditorSchema } from './editorial-schemas';
+import {
+  BorradorSchema,
+  construirTextoNotas,
+  GeneroSchema,
+  NotasEditorSchema,
+  type GeneroPeriodistico,
+} from './editorial-schemas';
 import { validarBorrador, type Formato } from './editorial-validator';
 import { listRecentPublishedAperturas } from './editorial-draft-persistence';
 
@@ -13,6 +19,7 @@ export type QueueItem = {
   status: 'pending' | 'approved' | 'rejected' | 'published';
   slug?: string;
   formato?: Formato | null;
+  genero?: GeneroPeriodistico | null;
   bajada?: string | null;
   approvedBy?: string | null;
   approvedAt?: string | null;
@@ -43,7 +50,7 @@ const entityColumns = {
   titular: 'id,url_source,titulo,estado,primera_lectura_en,actualizado_en',
   cambio_titular: 'id,titulo_nuevo,estado,detectado_en,revisado_en',
   grupo: 'id,slug,titulo,analisis,estado,publicado_en,creado_en,actualizado_en',
-  informe: 'id,slug,titulo,formato,bajada,analisis,estado,aprobado_por,aprobado_en,publicado_en,creado_en,actualizado_en',
+  informe: 'id,slug,titulo,formato,genero,bajada,analisis,estado,aprobado_por,aprobado_en,publicado_en,creado_en,actualizado_en',
   correccion: 'id,nota,estado,publicado_en,creado_en',
 } as const;
 
@@ -53,6 +60,7 @@ function mapRow(entity: Entity, row: Record<string, unknown>): QueueItem {
   const title = String(row.titulo_nuevo ?? row.titulo ?? row.nota ?? 'Sin título');
   const summary = String(row.analisis ?? row.nota ?? (entity === 'titular' ? 'Titular de referencia; no incluye el cuerpo de la fuente.' : ''));
   const formato = row.formato === 'informe' || row.formato === 'nota_breve' ? row.formato : null;
+  const generoCheck = GeneroSchema.safeParse(row.genero);
   return {
     id: `${entity}:${String(row.id)}`,
     entity,
@@ -62,6 +70,7 @@ function mapRow(entity: Entity, row: Record<string, unknown>): QueueItem {
     ...(typeof row.slug === 'string' ? { slug: row.slug } : {}),
     ...(entity === 'informe' ? {
       formato,
+      genero: generoCheck.success ? generoCheck.data : null,
       bajada: typeof row.bajada === 'string' ? row.bajada : null,
       approvedBy: typeof row.aprobado_por === 'string' ? row.aprobado_por : null,
       approvedAt: typeof row.aprobado_en === 'string' ? row.aprobado_en : null,
@@ -154,7 +163,7 @@ export async function updateEditorialInforme(value: string, changes: InformeUpda
   const db = createAdminSupabaseClient();
   const { data: existing, error: readError } = await db
     .from('informes')
-    .select('id,slug,titulo,formato,bajada,analisis,estado,aprobado_por,aprobado_en,publicado_en,creado_en,actualizado_en')
+    .select('id,slug,titulo,formato,genero,bajada,analisis,estado,aprobado_por,aprobado_en,publicado_en,creado_en,actualizado_en')
     .eq('id', parsed.id)
     .maybeSingle();
   if (readError || !existing) return null;
@@ -220,8 +229,8 @@ export async function updateEditorialInforme(value: string, changes: InformeUpda
 }
 
 /**
- * Validates editor notes, source review status, draft structure, and opening uniqueness
- * BEFORE approving or publishing (PDF Section 7.6). DB trigger enforces approval & primary source again.
+ * Validates editor notes, source review status, genre classification, draft structure,
+ * and opening uniqueness BEFORE approving or publishing.
  */
 export async function publishEditorialInforme(value: string, adminEmail: string, note: string | null) {
   const parsed = parseId(value);
@@ -230,15 +239,23 @@ export async function publishEditorialInforme(value: string, adminEmail: string,
 
   const { data: existing, error: readError } = await db
     .from('informes')
-    .select('id,slug,titulo,formato,bajada,analisis,estado')
+    .select('id,slug,titulo,formato,genero,bajada,analisis,estado')
     .eq('id', parsed.id)
     .maybeSingle();
   if (readError || !existing) return null;
   if (existing.estado !== 'pending' && existing.estado !== 'approved') return { conflict: true as const };
 
   const [notasRes, fuentesRes, citasRes, cifrasRes] = await Promise.all([
-    db.from('notas_editor').select('formato,observaciones,que_falta,editor').eq('informe_id', parsed.id).limit(1).maybeSingle(),
-    db.from('fuentes_informe').select('url,clase,titulo_corto,organismo_o_medio,fecha_documento,revisada_por,revisada_en').eq('informe_id', parsed.id),
+    db
+      .from('notas_editor')
+      .select('formato,genero,lectura_completa,titular_analizado,actores_clave,observaciones,que_falta,editor')
+      .eq('informe_id', parsed.id)
+      .limit(1)
+      .maybeSingle(),
+    db
+      .from('fuentes_informe')
+      .select('url,clase,titulo_corto,organismo_o_medio,fecha_documento,revisada_por,revisada_en')
+      .eq('informe_id', parsed.id),
     db.from('citas_informe').select('texto,url').eq('informe_id', parsed.id),
     db.from('cifras_informe').select('valor,unidad,periodo,base_comparativa,url').eq('informe_id', parsed.id),
   ]);
@@ -251,8 +268,17 @@ export async function publishEditorialInforme(value: string, adminEmail: string,
     return { validationErrors: ['No hay notas del editor cargadas para este informe.'] };
   }
 
+  const generoCheck = GeneroSchema.safeParse(notasRes.data.genero ?? existing.genero);
   const notasParsed = NotasEditorSchema.safeParse({
     formato: notasRes.data.formato,
+    ...(generoCheck.success ? { genero: generoCheck.data } : {}),
+    ...(typeof notasRes.data.lectura_completa === 'boolean' ? { lectura_completa: notasRes.data.lectura_completa } : {}),
+    ...(typeof notasRes.data.titular_analizado === 'string' && notasRes.data.titular_analizado.trim()
+      ? { titular_analizado: notasRes.data.titular_analizado }
+      : {}),
+    ...(Array.isArray(notasRes.data.actores_clave) && notasRes.data.actores_clave.length > 0
+      ? { actores_clave: notasRes.data.actores_clave }
+      : {}),
     observaciones: notasRes.data.observaciones ?? [],
     que_falta: notasRes.data.que_falta ?? '',
     editor: notasRes.data.editor ?? '',
@@ -283,7 +309,14 @@ export async function publishEditorialInforme(value: string, adminEmail: string,
     };
   }
 
-  let decodedAnalisis: { formato?: unknown; titulo?: unknown; bajada?: unknown; parrafos?: unknown } = {};
+  let decodedAnalisis: {
+    formato?: unknown;
+    genero?: unknown;
+    titulo?: unknown;
+    bajada?: unknown;
+    parrafos?: unknown;
+    tabla_contraste?: unknown;
+  } = {};
   try {
     const raw = JSON.parse(String(existing.analisis ?? '{}'));
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
@@ -295,9 +328,11 @@ export async function publishEditorialInforme(value: string, adminEmail: string,
 
   const borradorParsed = BorradorSchema.safeParse({
     formato: existing.formato ?? decodedAnalisis.formato,
+    ...(generoCheck.success ? { genero: generoCheck.data } : {}),
     titulo: existing.titulo ?? decodedAnalisis.titulo,
     bajada: existing.bajada ?? decodedAnalisis.bajada,
     parrafos: decodedAnalisis.parrafos,
+    ...(Array.isArray(decodedAnalisis.tabla_contraste) ? { tabla_contraste: decodedAnalisis.tabla_contraste } : {}),
   });
   if (!borradorParsed.success) {
     return {
@@ -310,8 +345,17 @@ export async function publishEditorialInforme(value: string, adminEmail: string,
 
   const aperturasPrevias = await listRecentPublishedAperturas(30, parsed.id);
   const resultado = validarBorrador(
-    borradorParsed.data,
     {
+      formato: borradorParsed.data.formato,
+      genero: notasParsed.data.genero,
+      titulo: borradorParsed.data.titulo,
+      bajada: borradorParsed.data.bajada,
+      parrafos: borradorParsed.data.parrafos,
+      tabla_contraste: borradorParsed.data.tabla_contraste,
+    },
+    {
+      genero: notasParsed.data.genero,
+      actoresClave: notasParsed.data.actores_clave,
       citas: notasParsed.data.citas,
       textoNotas: construirTextoNotas(notasParsed.data),
     },

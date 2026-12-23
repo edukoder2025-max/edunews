@@ -81,6 +81,18 @@ test('buildCoverageSourceFromCandidate classifies media links strictly as cobert
   assert.equal(sources.some((s) => s.clase === 'fuente_primaria'), false);
 });
 
+test('discoverEditorialRadarTopics strips utm_ params and XML entities from discovered RSS URLs', async () => {
+  const rssXml = `<?xml version="1.0"?><rss version="2.0"><channel><title>Feed</title>
+    <item><title>Entrevista con datos limpios</title><link>https://factcheck.example.org/nota?utm_source=rss&#038;utm_medium=rss&#038;keep=1</link></item>
+  </channel></rss>`;
+  const result = await discoverEditorialRadarTopics({
+    gdeltProviders: [],
+    rssSources: [{ name: 'CIPER Prueba', slug: 'ciper', country: 'CL', feedUrl: 'https://factcheck.example.org/rss', kind: 'factcheck' }],
+    fetcher: async () => new Response(rssXml, { status: 200, headers: { 'content-type': 'application/xml' } }),
+  });
+  assert.equal(result.candidates[0]?.sourceUrl, 'https://factcheck.example.org/nota?keep=1');
+});
+
 test('buildGdeltSearchQuery uses single default query and omits parentheses around single terms', () => {
   assert.equal(GDELT_DEFAULT_QUERIES.length, 1);
   assert.equal(buildGdeltSearchQuery(''), GDELT_DEFAULT_QUERIES[0]);

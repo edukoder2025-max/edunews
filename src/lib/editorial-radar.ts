@@ -1,7 +1,7 @@
 import { createGdeltProvider, GdeltRateLimitError, type GdeltProviderOptions } from './gdelt';
 import { parseRss } from './rss';
 import { normalizeProviderRecords, type HeadlineProvider, type NormalizedProviderHeadline } from './source-provider';
-import type { FuenteNota } from './editorial-schemas';
+import { sanitizeSourceUrl, type FuenteNota } from './editorial-schemas';
 
 export type DiscoveryOrigin = 'gdelt' | 'rss';
 
@@ -237,16 +237,17 @@ export async function discoverEditorialRadarTopics(options: DiscoverRadarOptions
       continue;
     }
     for (const item of outcome.value) {
-      if (!item.sourceUrl.startsWith('https://')) continue;
-      if (seenUrls.has(item.sourceUrl) || seenHashes.has(item.sha256)) continue;
-      seenUrls.add(item.sourceUrl);
+      const cleanUrl = sanitizeSourceUrl(item.sourceUrl);
+      if (!cleanUrl.startsWith('https://')) continue;
+      if (seenUrls.has(cleanUrl) || seenHashes.has(item.sha256)) continue;
+      seenUrls.add(cleanUrl);
       seenHashes.add(item.sha256);
       gdeltCandidates.push({
         id: `gdelt-${item.sha256.slice(0, 12)}`,
         origin: 'gdelt',
         publisher: item.publisher,
         title: item.title,
-        sourceUrl: item.sourceUrl,
+        sourceUrl: cleanUrl,
         observedAt: item.providerObservedAt ?? item.publishedAt,
         language: item.language,
         sha256: item.sha256,
@@ -263,16 +264,17 @@ export async function discoverEditorialRadarTopics(options: DiscoverRadarOptions
     }
     const { source, items } = outcome.value;
     for (const item of items) {
-      if (!item.sourceUrl.startsWith('https://')) continue;
-      if (seenUrls.has(item.sourceUrl) || seenHashes.has(item.sha256)) continue;
-      seenUrls.add(item.sourceUrl);
+      const cleanUrl = sanitizeSourceUrl(item.sourceUrl);
+      if (!cleanUrl.startsWith('https://')) continue;
+      if (seenUrls.has(cleanUrl) || seenHashes.has(item.sha256)) continue;
+      seenUrls.add(cleanUrl);
       seenHashes.add(item.sha256);
       rssCandidates.push({
         id: `rss-${item.sha256.slice(0, 12)}`,
         origin: 'rss',
         publisher: source.name,
         title: item.title,
-        sourceUrl: item.sourceUrl,
+        sourceUrl: cleanUrl,
         observedAt: item.publishedAt,
         language: 'Spanish',
         sha256: item.sha256,
@@ -317,7 +319,7 @@ export function buildCoverageSourceFromCandidate(candidate: RadarCandidate): Fue
   const fecha = isoDateOnly(candidate.observedAt);
   const sources: FuenteNota[] = [
     {
-      url: candidate.sourceUrl,
+      url: sanitizeSourceUrl(candidate.sourceUrl),
       clase: 'cobertura_analizada',
       titulo_corto: candidate.title.trim().slice(0, 120) || 'Cobertura detectada',
       organismo_o_medio: candidate.publisher.trim().slice(0, 120) || 'Medio sin especificar',

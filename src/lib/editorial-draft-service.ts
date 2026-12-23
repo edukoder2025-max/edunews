@@ -6,7 +6,12 @@ import {
   type EditorialAttemptRecorder,
   type EditorialGenerationOptions,
 } from './editorial-generation';
-import type { NotasEditor } from './editorial-schemas';
+import {
+  GENERO_DEFINICIONES,
+  type BorradorGenerado,
+  type GeneroPeriodistico,
+  type NotasEditor,
+} from './editorial-schemas';
 import type { Formato } from './editorial-validator';
 import type { GeminiTextGenerator } from './gemini';
 
@@ -16,6 +21,7 @@ export interface PendingEditorialRecord {
   slug: string;
   titulo: string;
   formato: Formato;
+  genero?: GeneroPeriodistico;
   bajada: string;
   analisis: string;
   notas: NotasEditor;
@@ -64,10 +70,9 @@ async function readJson(request: Request): Promise<unknown> {
   return JSON.parse(new TextDecoder().decode(bytes));
 }
 
-function buildAnalisisPayload(
-  borrador: { formato: Formato; titulo: string; bajada: string; parrafos: string[] },
-  notas: NotasEditor,
-): string {
+function buildAnalisisPayload(borrador: BorradorGenerado, notas: NotasEditor): string {
+  const genero = notas.genero ?? borrador.genero;
+  const def = genero ? GENERO_DEFINICIONES[genero] : null;
   const dataSources = notas.fuentes.map((f, index) => ({
     id: `fuente-${index + 1}`,
     outlet: f.organismo_o_medio,
@@ -82,13 +87,27 @@ function buildAnalisisPayload(
   return JSON.stringify(
     {
       formato: borrador.formato,
+      ...(genero ? { genero } : {}),
       titulo: borrador.titulo,
       bajada: borrador.bajada,
       parrafos: borrador.parrafos,
+      ...(Array.isArray(borrador.tabla_contraste) && borrador.tabla_contraste.length > 0
+        ? { tabla_contraste: borrador.tabla_contraste }
+        : {}),
+      ...(def
+        ? {
+            criterios_aplicados: borrador.criterios_aplicados ?? def.criteriosAplicadosDefault,
+            criterios_excluidos: borrador.criterios_excluidos ?? def.criteriosExcluidosDefault,
+          }
+        : {}),
       report_text: borrador.parrafos.join('\n\n'),
       comparison_text: '',
       editor: notas.editor,
       notas_editor: {
+        ...(genero ? { genero } : {}),
+        lectura_completa: notas.lectura_completa ?? true,
+        ...(notas.titular_analizado ? { titular_analizado: notas.titular_analizado } : {}),
+        ...(notas.actores_clave && notas.actores_clave.length > 0 ? { actores_clave: notas.actores_clave } : {}),
         observaciones: notas.observaciones,
         que_falta: notas.que_falta,
       },
@@ -108,7 +127,7 @@ function buildAnalisisPayload(
   );
 }
 
-/** Manual, admin-authenticated bridge from verified editor notes to a durable pending draft. */
+/** Manual, admin-authenticated bridge from verified editor notes & genre classification to a pending draft. */
 export async function handleEditorialDraftGeneration(
   request: Request,
   adminEmail: string | null,
@@ -135,7 +154,7 @@ export async function handleEditorialDraftGeneration(
 
   let notas: NotasEditor;
   try {
-    notas = validateNotasEditorInput(raw);
+    notas = validateNotasEditorInput(raw, { requireGenre: true });
   } catch (error) {
     if (error instanceof EditorialGenerationError) {
       return json(400, { error: error.message, detalles: error.validationErrors ?? [] });
@@ -175,6 +194,7 @@ export async function handleEditorialDraftGeneration(
       slug: `revision-${randomUUID()}`,
       titulo: borrador.titulo,
       formato: borrador.formato,
+      genero: notas.genero ?? borrador.genero,
       bajada: borrador.bajada,
       analisis: buildAnalisisPayload(borrador, notas),
       notas,
@@ -186,6 +206,7 @@ export async function handleEditorialDraftGeneration(
       id: saved.id,
       title: record.titulo,
       formato: record.formato,
+      genero: record.genero ?? null,
       state: 'pending',
       review_required: true,
       publication: 'disabled',

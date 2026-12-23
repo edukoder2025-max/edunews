@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BorradorSchema, construirTextoNotas, NotasEditorSchema } from '../src/lib/editorial-schemas';
+import {
+  BorradorSchema,
+  construirTextoNotas,
+  NotasEditorGeneracionSchema,
+  NotasEditorSchema,
+  sanitizeSourceUrl,
+  sugerirGeneroPorTitular,
+} from '../src/lib/editorial-schemas';
 import { contarPalabras, REGLAS, validarBorrador } from '../src/lib/editorial-validator';
 
 const letras = ['alfa', 'beta', 'gama', 'delta', 'eta', 'zeta', 'tau'];
@@ -184,4 +191,99 @@ test('nota_breve valid 4-paragraph draft passes validarBorrador and construirTex
   assert.equal(res.ok, true);
   assert.match(construirTextoNotas(parsed), /2026-12-10/);
   assert.match(construirTextoNotas(parsed), /12 casos 2026/);
+});
+
+test('genre-aware guards reject interview balance complaints, opinion neutrality demands, and vague actors', () => {
+  const entrevistaParrafos = REGLAS.nota_breve.porParrafo.map((r) => rel(Math.round((r.min + r.max) / 2)));
+  const okEntrevista = validarBorrador(
+    { formato: 'nota_breve', genero: 'entrevista', titulo: 'Entrevista auditada', bajada: 'Lectura de repregunta.', parrafos: entrevistaParrafos },
+    { genero: 'entrevista', actoresClave: ['Flavia Liberona'], citas: [], textoNotas: 'Flavia Liberona' },
+  );
+  assert.equal(okEntrevista.ok, true);
+
+  const badEntrevista = validarBorrador(
+    {
+      formato: 'nota_breve',
+      genero: 'entrevista',
+      titulo: 'Entrevista auditada',
+      bajada: 'Lectura de repregunta.',
+      parrafos: [`${entrevistaParrafos[0]} presenta una sola visión sin contracara`, ...entrevistaParrafos.slice(1)],
+    },
+    { genero: 'entrevista', actoresClave: ['Flavia Liberona'], citas: [], textoNotas: 'Flavia Liberona' },
+  );
+  assert.equal(badEntrevista.ok, false);
+  assert.ok(badEntrevista.errores.some((e) => e.includes('Inconsistencia de género (entrevista)')));
+
+  const badVague = validarBorrador(
+    {
+      formato: 'nota_breve',
+      genero: 'entrevista',
+      titulo: 'Entrevista auditada',
+      bajada: 'Lectura de repregunta.',
+      parrafos: [`${entrevistaParrafos[0]} una activista cuestionó ciertas autoridades`, ...entrevistaParrafos.slice(1)],
+    },
+    { genero: 'entrevista', actoresClave: ['Flavia Liberona'], citas: [], textoNotas: 'Flavia Liberona' },
+  );
+  assert.equal(badVague.ok, false);
+  assert.ok(badVague.errores.some((e) => e.includes('Redacción vaga')));
+
+  const badOpinion = validarBorrador(
+    {
+      formato: 'nota_breve',
+      genero: 'opinion',
+      titulo: 'Columna auditada',
+      bajada: 'Lectura de datos base.',
+      parrafos: [`${entrevistaParrafos[0]} sufre falta de neutralidad`, ...entrevistaParrafos.slice(1)],
+    },
+    { genero: 'opinion', citas: [], textoNotas: '' },
+  );
+  assert.equal(badOpinion.ok, false);
+  assert.ok(badOpinion.errores.some((e) => e.includes('Inconsistencia de género (opinión)')));
+});
+
+test('nota_breve allows reviewed cobertura_analizada without primary source, enforces Regla 0 & Paso 1 on generation, and cleans URLs', () => {
+  const dirtyUrl = 'https://www.ciperchile.cl/2026/12/22/nota/?utm_source=rss&#038;utm_medium=rss&#038;id=42';
+  assert.equal(sanitizeSourceUrl(dirtyUrl), 'https://www.ciperchile.cl/2026/12/22/nota/?id=42');
+
+  assert.equal(sugerirGeneroPorTitular('Flavia Liberona de Fundación Terram: "Actuar dubitativo"'), 'entrevista');
+  assert.equal(sugerirGeneroPorTitular('Investigación especial sobre contratos públicos'), 'reportaje');
+
+  const notaBreveSinPrimaria = {
+    formato: 'nota_breve' as const,
+    genero: 'entrevista' as const,
+    lectura_completa: true,
+    titular_analizado: 'Flavia Liberona: "Actuar dubitativo"',
+    actores_clave: ['Flavia Liberona', 'CIPER Chile'],
+    observaciones: [
+      'Falta repregunta ante imputaciones graves sin respaldo documental.',
+      'El rango citado carece de metodología o estudio técnico verificable.',
+      'No consulta impacto sanitario ni medidas oficiales vigentes.',
+    ],
+    que_falta: 'Falta repregunta concreta sobre vínculos y metodología económica citada.',
+    citas: [],
+    cifras: [],
+    fuentes: [
+      {
+        url: dirtyUrl,
+        clase: 'cobertura_analizada' as const,
+        titulo_corto: 'Flavia Liberona: Actuar dubitativo',
+        organismo_o_medio: 'CIPER Chile',
+        fecha_documento: '2026-12-22',
+        revisada_por: 'Redacción El Irónico',
+        revisada_en: '2026-12-23T06:59:11.710Z',
+      },
+    ],
+    editor: 'Redacción El Irónico',
+  };
+
+  const parsed = NotasEditorGeneracionSchema.safeParse(notaBreveSinPrimaria);
+  assert.equal(parsed.success, true);
+  if (parsed.success) {
+    assert.equal(parsed.data.fuentes[0]?.url, 'https://www.ciperchile.cl/2026/12/22/nota/?id=42');
+  }
+
+  // Fails without lectura_completa === true (Regla 0)
+  assert.equal(NotasEditorGeneracionSchema.safeParse({ ...notaBreveSinPrimaria, lectura_completa: false }).success, false);
+  // Fails without genero (Paso 1)
+  assert.equal(NotasEditorGeneracionSchema.safeParse({ ...notaBreveSinPrimaria, genero: undefined }).success, false);
 });

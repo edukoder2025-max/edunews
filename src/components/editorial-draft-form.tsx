@@ -1,7 +1,15 @@
 'use client';
 
 import { useMemo, useState, type FormEvent } from 'react';
-import { NotasEditorSchema, type ClaseFuenteType, type FuenteNota } from '../lib/editorial-schemas';
+import {
+  GENERO_DEFINICIONES,
+  NotasEditorGeneracionSchema,
+  sanitizeSourceUrl,
+  sugerirGeneroPorTitular,
+  type ClaseFuenteType,
+  type FuenteNota,
+  type GeneroPeriodistico,
+} from '../lib/editorial-schemas';
 import { contarPalabras, REGLAS, type Formato } from '../lib/editorial-validator';
 
 type DiscoveredCandidate = {
@@ -28,11 +36,19 @@ type CifraRow = { valor: string; unidad: string; periodo: string; base_comparati
 const GDELT_NAME = 'GDELT Project (GDELT DOC 2.0)';
 const GDELT_URL = 'https://www.gdeltproject.org/';
 
+const GENEROS_LIST: readonly GeneroPeriodistico[] = [
+  'noticia_dura',
+  'reportaje',
+  'entrevista',
+  'opinion',
+  'gacetilla',
+];
+
 function todayIsoDate(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-function emptyFuente(clase: ClaseFuenteType = 'fuente_primaria'): FuenteRow {
+function emptyFuente(clase: ClaseFuenteType = 'cobertura_analizada'): FuenteRow {
   return {
     url: '',
     clase,
@@ -47,7 +63,7 @@ function errorMessage(code: string): string {
   switch (code) {
     case 'admin_authentication_required': return 'La sesión de administrador no está verificada. Volvé a iniciar sesión.';
     case 'preview_generation_disabled': return 'La generación no está habilitada en este entorno.';
-    case 'invalid_editor_notes': return 'Las notas del editor están incompletas o no cumplen el esquema.';
+    case 'invalid_editor_notes': return 'Las notas del editor o la clasificación están incompletas.';
     case 'notas_insuficientes': return 'El modelo consideró que las notas no alcanzan para cubrir todos los bloques obligatorios. Podés ampliar las observaciones o probar el formato Nota breve (4 párrafos).';
     case 'borrador_invalido': return 'El borrador generado no superó el validador editorial tras los reintentos y no se guardó.';
     case 'editorial_draft_generation_unavailable': return 'La generación o el guardado no están disponibles. No se confirmó ningún borrador.';
@@ -56,14 +72,17 @@ function errorMessage(code: string): string {
 }
 
 export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<void> }) {
-  const [formato, setFormato] = useState<Formato>('informe');
+  const [formato, setFormato] = useState<Formato>('nota_breve');
+  const [genero, setGenero] = useState<GeneroPeriodistico>('noticia_dura');
+  const [lecturaCompleta, setLecturaCompleta] = useState(false);
+  const [titularAnalizado, setTitularAnalizado] = useState('');
+  const [actoresInput, setActoresInput] = useState('');
   const [editor, setEditor] = useState('Redacción El Irónico');
   const [observaciones, setObservaciones] = useState<string[]>(['', '', '']);
   const [queFalta, setQueFalta] = useState('');
   const [citas, setCitas] = useState<CitaRow[]>([]);
   const [cifras, setCifras] = useState<CifraRow[]>([]);
   const [fuentes, setFuentes] = useState<FuenteRow[]>([
-    emptyFuente('fuente_primaria'),
     emptyFuente('cobertura_analizada'),
   ]);
 
@@ -80,12 +99,18 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
 
   const maxObs = formato === 'nota_breve' ? 5 : 8;
   const maxCitas = formato === 'nota_breve' ? 3 : 6;
+  const defGenero = GENERO_DEFINICIONES[genero];
 
   const draftPayload = useMemo(() => {
     const cleanObs = observaciones.map((o) => o.trim()).filter(Boolean);
+    const cleanActores = actoresInput
+      .split(',')
+      .map((a) => a.trim())
+      .filter((a) => a.length >= 2)
+      .slice(0, 12);
     const cleanCitas = citas
       .filter((c) => c.texto.trim() || c.url.trim())
-      .map((c) => ({ texto: c.texto.trim(), url: c.url.trim() }));
+      .map((c) => ({ texto: c.texto.trim(), url: sanitizeSourceUrl(c.url) }));
     const cleanCifras = cifras
       .filter((c) => c.valor.trim() || c.unidad.trim() || c.periodo.trim() || c.url.trim())
       .map((c) => ({
@@ -93,12 +118,12 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
         unidad: c.unidad.trim(),
         periodo: c.periodo.trim(),
         base_comparativa: c.base_comparativa.trim() ? c.base_comparativa.trim() : null,
-        url: c.url.trim(),
+        url: sanitizeSourceUrl(c.url),
       }));
     const cleanFuentes: FuenteNota[] = fuentes
       .filter((f) => f.url.trim() || f.titulo_corto.trim() || f.organismo_o_medio.trim())
       .map((f) => ({
-        url: f.url.trim(),
+        url: sanitizeSourceUrl(f.url),
         clase: f.clase,
         titulo_corto: f.titulo_corto.trim(),
         organismo_o_medio: f.organismo_o_medio.trim(),
@@ -108,6 +133,10 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
       }));
     return {
       formato,
+      genero,
+      lectura_completa: lecturaCompleta,
+      ...(titularAnalizado.trim() ? { titular_analizado: titularAnalizado.trim() } : {}),
+      ...(cleanActores.length > 0 ? { actores_clave: cleanActores } : {}),
       observaciones: cleanObs,
       que_falta: queFalta.trim(),
       citas: cleanCitas,
@@ -115,9 +144,9 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
       fuentes: cleanFuentes,
       editor: editor.trim(),
     };
-  }, [formato, observaciones, queFalta, citas, cifras, fuentes, editor]);
+  }, [formato, genero, lecturaCompleta, titularAnalizado, actoresInput, observaciones, queFalta, citas, cifras, fuentes, editor]);
 
-  const validation = useMemo(() => NotasEditorSchema.safeParse(draftPayload), [draftPayload]);
+  const validation = useMemo(() => NotasEditorGeneracionSchema.safeParse(draftPayload), [draftPayload]);
   const missingIssues = useMemo(
     () => (validation.success ? [] : validation.error.issues.map((i) => i.message)),
     [validation],
@@ -149,14 +178,21 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
     const fecha = item.observedAt && !Number.isNaN(Date.parse(item.observedAt))
       ? new Date(item.observedAt).toISOString().slice(0, 10)
       : todayIsoDate();
+    const cleanUrl = sanitizeSourceUrl(item.sourceUrl);
+    const cleanTitle = item.title.trim();
+    const suggestedGenero = sugerirGeneroPorTitular(cleanTitle);
+
     const coverageRow: FuenteRow = {
-      url: item.sourceUrl,
+      url: cleanUrl,
       clase: 'cobertura_analizada',
-      titulo_corto: item.title.trim().slice(0, 120),
+      titulo_corto: cleanTitle.slice(0, 120),
       organismo_o_medio: item.publisher.trim().slice(0, 120),
       fecha_documento: fecha,
       revisada: false,
     };
+    setTitularAnalizado(cleanTitle.slice(0, 300));
+    setGenero(suggestedGenero);
+    setLecturaCompleta(false);
     setFuentes((prev) => {
       const withoutEmptyCoverage = prev.filter((f) => !(f.clase === 'cobertura_analizada' && !f.url.trim() && !f.titulo_corto.trim()));
       const next = [...withoutEmptyCoverage, coverageRow];
@@ -173,7 +209,9 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
       return next;
     });
     setError('');
-    setSuccess('Cobertura agregada como "cobertura_analizada" sin revisar. Recordá cargar y revisar al menos una fuente primaria.');
+    setSuccess(
+      `Cobertura cargada como «cobertura_analizada» (género sugerido: ${GENERO_DEFINICIONES[suggestedGenero].label}). Leé la pieza completa, marcá la casilla de revisión y si tenés un documento oficial externo cargalo como fuente primaria.`,
+    );
   }
 
   function changeFormato(next: Formato) {
@@ -181,6 +219,8 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
     if (next === 'nota_breve') {
       setObservaciones((prev) => prev.slice(0, 5));
       setCitas((prev) => prev.slice(0, 3));
+    } else {
+      setFuentes((prev) => (prev.some((f) => f.clase === 'fuente_primaria') ? prev : [emptyFuente('fuente_primaria'), ...prev]));
     }
   }
 
@@ -207,8 +247,9 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
     setErrorDetails([]);
     setSuccess('');
 
+    const labelEtiqueta = formato === 'informe' ? 'Informe verificado' : 'Nota breve';
     const confirmed = window.confirm(
-      `Se generará un borrador en formato "${formato}" exclusivamente a partir de tus notas (tope de 4 intentos HTTP a Gemini). Quedará pendiente y no se publicará. ¿Confirmar?`,
+      `Se generará un borrador "${labelEtiqueta}" para el género "${defGenero.label}" usando solo tus observaciones, pasajes y cifras (máx. 4 intentos HTTP). Quedará pendiente y no se publicará. ¿Confirmar?`,
     );
     if (!confirmed) return;
 
@@ -233,13 +274,16 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
         throw new Error(msg);
       }
       setSuccess(
-        `Borrador ${result.id ? `#${result.id} ` : ''}(${result.formato ?? formato}) guardado como pendiente de revisión. Total: ${result.metricas?.totalPalabras ?? 0} palabras.`,
+        `Borrador ${result.id ? `#${result.id} ` : ''}(${result.formato ?? formato} · ${defGenero.label}) guardado como pendiente de revisión. Total: ${result.metricas?.totalPalabras ?? 0} palabras.`,
       );
       setObservaciones(['', '', '']);
       setQueFalta('');
+      setTitularAnalizado('');
+      setActoresInput('');
+      setLecturaCompleta(false);
       setCitas([]);
       setCifras([]);
-      setFuentes([emptyFuente('fuente_primaria'), emptyFuente('cobertura_analizada')]);
+      setFuentes([emptyFuente('cobertura_analizada')]);
       await onCreated();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Error inesperado. No se confirmó el resultado.');
@@ -249,20 +293,20 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
   }
 
   const regla = REGLAS[formato];
+  const hasPrimariaRevisada = draftPayload.fuentes.some((f) => f.clase === 'fuente_primaria' && f.revisada_por !== null);
 
   return (
     <section className="panel" aria-labelledby="new-draft-heading">
-      <h2 id="new-draft-heading">Notas del editor — Nuevo borrador</h2>
+      <h2 id="new-draft-heading">Auditoría previa y notas del editor</h2>
       <p>
-        Nada se escribe a partir de una URL: el generador redacta exclusivamente a partir de tus notas revisadas.
-        Sin fuente primaria revisada por una persona no se habilita la generación ni la publicación.
+        Nada se redacta desde una URL suelta ni guardamos cuerpos ajenos. Primero clasificá lectura y género de la pieza, separá el medio analizado de las fuentes primarias externas y cargá observaciones concretas con nombres propios y pasajes breves.
       </p>
 
       <div className="radar-box">
         <div className="radar-box-head">
           <div>
             <strong>Radar de coberturas (solo lectura · GDELT + RSS)</strong>
-            <small>Sirve únicamente para descubrir piezas a analizar. Al cargarlas entran como &laquo;cobertura_analizada&raquo; sin revisar, nunca como fuente primaria.</small>
+            <small>Sirve únicamente para detectar piezas periodísticas. Entran siempre como &laquo;cobertura_analizada&raquo; con enlace limpio, nunca como fuente primaria.</small>
           </div>
           <div className="radar-controls">
             <input
@@ -308,9 +352,76 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
       </div>
 
       <form onSubmit={(event) => void submit(event)} className="editor-notes-form">
+        <fieldset>
+          <legend>Regla 0 · Validación de lectura y pieza analizada</legend>
+          <label className="inline-check">
+            <input
+              type="checkbox"
+              checked={lecturaCompleta}
+              onChange={(event) => setLecturaCompleta(event.target.checked)}
+            />
+            <span>
+              Confirmación obligatoria: leí la nota completa (~150+ palabras útiles, sin paywall ni bloqueo) y corresponde a una pieza periodística real.
+            </span>
+          </label>
+          <div className="editor-row-2">
+            <div>
+              <label htmlFor="titular-analizado">Titular exacto analizado (opcional pero recomendado)</label>
+              <input
+                id="titular-analizado"
+                maxLength={300}
+                placeholder="Titular literal del artículo que estás auditando"
+                value={titularAnalizado}
+                onChange={(event) => setTitularAnalizado(event.target.value)}
+              />
+            </div>
+            <div>
+              <label htmlFor="actores-clave">Actores clave con nombre propio (separados por coma)</label>
+              <input
+                id="actores-clave"
+                placeholder="Ej: Flavia Liberona, Fundación Terram, Anglo American, Codelco, SMA"
+                value={actoresInput}
+                onChange={(event) => setActoresInput(event.target.value)}
+              />
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Paso 1 · Clasificación de género (antes de auditar)</legend>
+          <div className="genre-selector" role="radiogroup" aria-label="Género periodístico">
+            {GENEROS_LIST.map((g) => {
+              const item = GENERO_DEFINICIONES[g];
+              return (
+                <label className={`format-option ${genero === g ? 'selected' : ''}`} key={g}>
+                  <input
+                    type="radio"
+                    name="genero"
+                    value={g}
+                    checked={genero === g}
+                    onChange={() => setGenero(g)}
+                  />
+                  <strong>{item.label}</strong>
+                  <small>{item.senales}</small>
+                </label>
+              );
+            })}
+          </div>
+          <div className="genre-rules-box">
+            <div>
+              <strong>Qué SÍ auditar en {defGenero.label}</strong>
+              <ul>{defGenero.queAuditar.map((r, i) => <li key={i}>{r}</li>)}</ul>
+            </div>
+            <div>
+              <strong>Qué NO exigir en {defGenero.label}</strong>
+              <ul>{defGenero.queNoExigir.map((r, i) => <li key={i}>{r}</li>)}</ul>
+            </div>
+          </div>
+        </fieldset>
+
         <div className="editor-row-2">
           <fieldset>
-            <legend>1. Formato</legend>
+            <legend>Formato y etiqueta editorial</legend>
             <div className="format-selector" role="radiogroup" aria-label="Formato editorial">
               <label className={`format-option ${formato === 'informe' ? 'selected' : ''}`}>
                 <input
@@ -320,8 +431,8 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
                   checked={formato === 'informe'}
                   onChange={() => changeFormato('informe')}
                 />
-                <strong>Informe</strong>
-                <small>7 párrafos · 500–750 pal. (límite {regla.total.min}–{regla.total.max}) · requiere fuente primaria + cobertura analizada</small>
+                <strong>Informe verificado</strong>
+                <small>7 párrafos · 500–750 pal. (límite {REGLAS.informe.total.min}–{REGLAS.informe.total.max}) · Exige fuente primaria externa revisada + cobertura analizada.</small>
               </label>
               <label className={`format-option ${formato === 'nota_breve' ? 'selected' : ''}`}>
                 <input
@@ -332,13 +443,13 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
                   onChange={() => changeFormato('nota_breve')}
                 />
                 <strong>Nota breve</strong>
-                <small>4 párrafos · 250–350 pal. · requiere fuente primaria revisada</small>
+                <small>4 párrafos · 250–350 pal. (límite {REGLAS.nota_breve.total.min}–{REGLAS.nota_breve.total.max}) · Permite auditar una cobertura revisada incluso sin fuente primaria externa.</small>
               </label>
             </div>
           </fieldset>
 
           <fieldset>
-            <legend>2. Editor que firma</legend>
+            <legend>Editor que firma</legend>
             <label htmlFor="editor-name">Firma editorial</label>
             <input
               id="editor-name"
@@ -347,17 +458,24 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
               value={editor}
               onChange={(event) => setEditor(event.target.value)}
             />
-            <small>Aparecerá al pie de la nota y en el registro de revisión.</small>
+            <small>
+              {formato === 'informe' && !hasPrimariaRevisada
+                ? 'Aviso: elegiste «Informe verificado». Cargá y marcá como revisada al menos una fuente primaria externa (o pasá a «Nota breve»).'
+                : 'La nota del medio criticado va siempre en «cobertura_analizada», nunca en «fuente_primaria».'}
+            </small>
           </fieldset>
         </div>
 
         <fieldset>
-          <legend>3. Fuentes clasificadas y revisadas ({fuentes.length})</legend>
+          <legend>Fuentes clasificadas ({fuentes.length})</legend>
+          <small>
+            El medio analizado (CIPER Chile, Perfil, EL PAÍS, etc.) va SIEMPRE como <strong>cobertura_analizada</strong>. Solo documentos oficiales, estudios, fallos o datos externos leídos son <strong>fuente_primaria</strong>.
+          </small>
           {fuentes.map((fuente, index) => (
             <div className="editor-subcard" key={index}>
               <div className="editor-subcard-head">
                 <span className={`source-class-badge ${fuente.clase}`}>
-                  {fuente.clase === 'fuente_primaria' ? 'Fuente primaria' : fuente.clase === 'cobertura_analizada' ? 'Cobertura analizada' : 'Contexto'}
+                  {fuente.clase === 'fuente_primaria' ? 'Fuente primaria externa' : fuente.clase === 'cobertura_analizada' ? 'Cobertura analizada (medio)' : 'Contexto'}
                 </span>
                 {fuentes.length > 1 && (
                   <button
@@ -377,9 +495,9 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
                     value={fuente.clase}
                     onChange={(event) => updateFuente(index, { clase: event.target.value as ClaseFuenteType })}
                   >
-                    <option value="fuente_primaria">fuente_primaria (documento / dato original)</option>
-                    <option value="cobertura_analizada">cobertura_analizada (nota del medio)</option>
-                    <option value="contexto">contexto (antecedente / glosario)</option>
+                    <option value="cobertura_analizada">cobertura_analizada (nota del medio criticado)</option>
+                    <option value="fuente_primaria">fuente_primaria (documento o dato oficial externo)</option>
+                    <option value="contexto">contexto (índice / antecedente / glosario)</option>
                   </select>
                 </div>
                 <div>
@@ -411,7 +529,7 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
                   />
                 </div>
                 <div>
-                  <label htmlFor={`fuente-url-${index}`}>URL (HTTPS)</label>
+                  <label htmlFor={`fuente-url-${index}`}>URL limpia (HTTPS)</label>
                   <input
                     id={`fuente-url-${index}`}
                     type="url"
@@ -427,16 +545,16 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
                   checked={fuente.revisada}
                   onChange={(event) => updateFuente(index, { revisada: event.target.checked })}
                 />
-                <span>Abrí y revisé personalmente este documento original ({fuente.revisada ? `revisada por ${editor.trim() || 'editor'}` : 'sin revisar'}).</span>
+                <span>Abrí y revisé personalmente esta pieza o documento ({fuente.revisada ? `revisada por ${editor.trim() || 'editor'}` : 'sin revisar'}).</span>
               </label>
             </div>
           ))}
           <div className="admin-actions">
-            <button type="button" className="secondary" onClick={() => setFuentes((prev) => [...prev, emptyFuente('fuente_primaria')])}>
-              + Fuente primaria
-            </button>
             <button type="button" className="secondary" onClick={() => setFuentes((prev) => [...prev, emptyFuente('cobertura_analizada')])}>
               + Cobertura analizada
+            </button>
+            <button type="button" className="secondary" onClick={() => setFuentes((prev) => [...prev, emptyFuente('fuente_primaria')])}>
+              + Fuente primaria externa
             </button>
             <button type="button" className="secondary" onClick={() => setFuentes((prev) => [...prev, emptyFuente('contexto')])}>
               + Contexto
@@ -445,13 +563,15 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
         </fieldset>
 
         <fieldset>
-          <legend>4. Observaciones del editor (3 a {maxObs})</legend>
-          <small>Frases concretas escritas tras leer las fuentes (mínimo 15 caracteres cada una). Incluí aquí cualquier fecha o año que deba aparecer en la nota.</small>
+          <legend>Observaciones de auditoría (3 a {maxObs})</legend>
+          <small>
+            Escribí hallazgos concretos acordes al género <strong>{defGenero.label}</strong> usando nombres propios. No repitas reclamos excluidos para este género (ej. «falta de otra voz» dentro de una entrevista).
+          </small>
           {observaciones.map((obs, index) => (
             <div className="editor-inline-row" key={index}>
               <input
                 aria-label={`Observación ${index + 1}`}
-                placeholder={`Observación ${index + 1} (ej: El titular presenta X como resultado, pero el documento lo califica como estimación.)`}
+                placeholder={`Observación ${index + 1} (con nombres propios, hechos verificados y criterio del género)`}
                 value={obs}
                 onChange={(event) => updateObservacion(index, event.target.value)}
               />
@@ -474,8 +594,8 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
         </fieldset>
 
         <fieldset>
-          <legend>5. Qué falta</legend>
-          <label htmlFor="que-falta">Descripción de lo que la cobertura omite y el documento sí trae (mín. 20 caracteres)</label>
+          <legend>Qué falta o qué repregunta / evidencia omitió la pieza</legend>
+          <label htmlFor="que-falta">Salvedades, datos metodológicos o repreguntas ausentes (mín. 20 caracteres, con nombres concretos)</label>
           <textarea
             id="que-falta"
             rows={3}
@@ -485,7 +605,8 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
         </fieldset>
 
         <fieldset>
-          <legend>6. Citas textuales opcionales (hasta {maxCitas}, máx. 15 palabras c/u)</legend>
+          <legend>Pasajes y citas textuales breves (hasta {maxCitas}, máx. 15 palabras c/u)</legend>
+          <small>Para que la nota cite literalmente frases del titular, del entrevistado o del documento oficial, cargalas aquí (hasta 15 palabras y su URL).</small>
           {citas.map((cita, index) => {
             const wc = contarPalabras(cita.texto);
             return (
@@ -499,7 +620,7 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
                 <div className="editor-row-2">
                   <input
                     aria-label={`Texto cita ${index + 1}`}
-                    placeholder="Cita exacta sin comillas"
+                    placeholder="Pasaje exacto sin comillas (máx. 15 palabras)"
                     value={cita.texto}
                     onChange={(event) => updateCita(index, { texto: event.target.value })}
                   />
@@ -516,14 +637,14 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
           })}
           {citas.length < maxCitas && (
             <button type="button" className="secondary" onClick={() => setCitas((prev) => [...prev, { texto: '', url: '' }])}>
-              + Agregar cita
+              + Agregar pasaje / cita breve
             </button>
           )}
         </fieldset>
 
         <fieldset>
-          <legend>7. Cifras opcionales (hasta 10)</legend>
-          <small>Toda cifra que aparezca en el borrador debe figurar en las notas con valor, unidad, período y enlace.</small>
+          <legend>Cifras verificadas opcionales (hasta 10)</legend>
+          <small>Toda cifra numérica o monto mencionado en el borrador y en la tabla de contraste debe figurar aquí con unidad, período y enlace.</small>
           {cifras.map((cifra, index) => (
             <div className="editor-subcard" key={index}>
               <div className="editor-subcard-head">
@@ -534,24 +655,24 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
               </div>
               <div className="editor-row-3">
                 <input
-                  placeholder="Valor (ej: -20,7)"
+                  placeholder="Valor (ej: 80, 350, 900)"
                   value={cifra.valor}
                   onChange={(event) => updateCifra(index, { valor: event.target.value })}
                 />
                 <input
-                  placeholder="Unidad (ej: % o toneladas)"
+                  placeholder="Unidad (ej: millones US$, veces)"
                   value={cifra.unidad}
                   onChange={(event) => updateCifra(index, { unidad: event.target.value })}
                 />
                 <input
-                  placeholder="Período (ej: noviembre 2026)"
+                  placeholder="Período o alcance (ej: 2026)"
                   value={cifra.periodo}
                   onChange={(event) => updateCifra(index, { periodo: event.target.value })}
                 />
               </div>
               <div className="editor-row-2">
                 <input
-                  placeholder="Base comparativa (opcional)"
+                  placeholder="Base comparativa o fuente metodológica"
                   value={cifra.base_comparativa}
                   onChange={(event) => updateCifra(index, { base_comparativa: event.target.value })}
                 />
@@ -575,7 +696,7 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
           <div className="validator-panel error" role="status" aria-live="polite">
             <strong>Falta completar antes de habilitar &laquo;Generar borrador&raquo;:</strong>
             <ul>
-              {Array.from(new Set(missingIssues)).slice(0, 6).map((msg, i) => (
+              {Array.from(new Set(missingIssues)).slice(0, 7).map((msg, i) => (
                 <li key={i}>{msg}</li>
               ))}
             </ul>
@@ -584,7 +705,9 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
 
         {validation.success && (
           <div className="validator-panel ok" role="status">
-            <strong>Notas completas y válidas para {formato === 'informe' ? 'Informe (7 párrafos)' : 'Nota breve (4 párrafos)'}.</strong>
+            <strong>
+              Auditoría completa: {defGenero.label} · {formato === 'informe' ? `Informe verificado (7 párrafos, ${regla.total.min}–${regla.total.max} pal.)` : `Nota breve (4 párrafos, ${regla.total.min}–${regla.total.max} pal.)`}.
+            </strong>
           </div>
         )}
 

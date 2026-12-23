@@ -4,7 +4,7 @@ import { notFound } from 'next/navigation';
 import { SupportCallout } from '@/components/GoogleContribution';
 import { BreadcrumbJsonLd, DemoArticleJsonLd, PublishedArticleJsonLd } from '@/components/StructuredData';
 import { demoBadge } from '@/lib/demo-content';
-import type { ClaseFuenteType } from '@/lib/editorial-schemas';
+import { GENERO_DEFINICIONES, type ClaseFuenteType } from '@/lib/editorial-schemas';
 import { getGoogleSwgPublicationId } from '@/lib/google-donations';
 import {
   formatReportDate,
@@ -71,11 +71,14 @@ export default async function ReportPage({ params }: Props) {
   if (published) {
     const path = `/informes/${published.slug}`;
     const description = published.bajada || reportExcerpt(published.reportText, 160);
-    const formatoLabel = published.formato === 'nota_breve' ? 'Nota breve' : 'Informe';
     const primaryCount = published.sources.filter((s) => s.clase === 'fuente_primaria').length;
+    const formatoLabel = published.formato === 'nota_breve'
+      ? 'Nota breve'
+      : primaryCount > 0 ? 'Informe verificado' : 'Informe';
+    const generoLabel = published.genero ? GENERO_DEFINICIONES[published.genero].label : null;
     const sourceCountLabel = primaryCount > 0
       ? `${primaryCount} ${primaryCount === 1 ? 'fuente primaria' : 'fuentes primarias'}`
-      : `${published.sources.length} ${published.sources.length === 1 ? 'fuente' : 'fuentes'}`;
+      : 'Análisis de cobertura sin fuente primaria externa';
 
     return <>
       <BreadcrumbJsonLd items={[{ name: 'Inicio', path: '/' }, { name: 'Informes', path: '/informes' }, { name: published.title, path }]} />
@@ -84,23 +87,61 @@ export default async function ReportPage({ params }: Props) {
         <p className="article-crumb"><Link href="/">INICIO</Link> / <Link href="/informes">INFORMES</Link> / {formatoLabel.toUpperCase()}</p>
         <header className="article-header">
           <div className="lead-story-meta">
-            <span className="lead-badge">{formatoLabel}</span>
+            <span className="lead-badge">{formatoLabel}{generoLabel ? ` · ${generoLabel}` : ''}</span>
             <span>{formatReportDate(published.publishedAt)} · {readingMinutes(published.wordCount)} min de lectura · {sourceCountLabel}</span>
           </div>
           <h1>{published.title}</h1>
           {published.bajada && <p className="article-bajada">{published.bajada}</p>}
+          {published.titularAnalizado && (
+            <p className="article-analyzed-title">
+              Pieza auditada ({generoLabel ?? 'cobertura'}): <span>{published.titularAnalizado}</span>
+            </p>
+          )}
         </header>
         <div className="prose published-article">
           {published.parrafos.map((paragraph, index) => <p key={index}>{paragraph}</p>)}
+
+          {published.tablaContraste.length > 0 && (
+            <section className="report-template" aria-label="Tabla de contraste rápido">
+              <p className="template-label">CUADRO DE CONTRASTE RÁPIDO</p>
+              <div className="contrast-table-wrap">
+                <table className="contrast-table">
+                  <thead>
+                    <tr>
+                      <th>Dimensión</th>
+                      <th>Qué plantea la pieza</th>
+                      <th>Evidencia / Auditoría</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {published.tablaContraste.map((row, idx) => (
+                      <tr key={idx}>
+                        <td><strong>{row.dimension}</strong></td>
+                        <td>{row.medio}</td>
+                        <td>{row.evidencia}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
           {published.comparisonText && (
             <aside className="article-callout">
               <p className="template-label">CONTRASTE · EVIDENCIA VS. ENCUADRE</p>
               <p>{published.comparisonText}</p>
             </aside>
           )}
+
           {published.sources.length > 0 && (
             <section className="report-template" aria-label="Ficha de fuentes">
               <p className="template-label">FICHA DE FUENTES</p>
+              {primaryCount === 0 && (
+                <p className="small-note" style={{ marginTop: 0, marginBottom: 14 }}>
+                  Nota breve de auditoría periodística sobre la pieza publicada, sin contraste con fuentes primarias documentales externas.
+                </p>
+              )}
               {published.discoveryAttribution && (
                 <p className="small-note" style={{ marginTop: 0, marginBottom: 14 }}>
                   Monitoreo y descubrimiento de cobertura vía{' '}
@@ -132,7 +173,7 @@ export default async function ReportPage({ params }: Props) {
           )}
           <div className="article-footer-note">
             <p className="method-one-liner">
-              Análisis redactado a partir de fuentes revisadas por una persona según nuestra <Link href="/metodologia">Metodología</Link>.
+              Auditoría redactada según género y fuentes revisadas por una persona conforme a nuestra <Link href="/metodologia">Metodología</Link>.
             </p>
             <p className="article-byline">
               Firma: <strong>{published.editor}</strong> · {formatReportDate(published.publishedAt)} · <Link href="/correcciones">Correcciones</Link>

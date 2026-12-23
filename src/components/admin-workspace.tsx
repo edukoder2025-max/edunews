@@ -9,7 +9,16 @@ import {
   requiredVariablesStatus,
   type RuntimeCheckSummary,
 } from '../lib/admin-settings-status';
-import { construirTextoNotas, NotasEditorSchema, type CifraNota, type CitaNota, type FuenteNota } from '../lib/editorial-schemas';
+import {
+  construirTextoNotas,
+  GENERO_DEFINICIONES,
+  NotasEditorSchema,
+  type CifraNota,
+  type CitaNota,
+  type FuenteNota,
+  type GeneroPeriodistico,
+  type TablaContrasteFila,
+} from '../lib/editorial-schemas';
 import {
   BLOQUE_ETIQUETAS,
   CHECKLIST_EDITOR,
@@ -29,6 +38,7 @@ type Item = {
   status: 'pending' | 'approved' | 'rejected' | 'published';
   slug?: string;
   formato?: Formato | null;
+  genero?: GeneroPeriodistico | null;
   bajada?: string | null;
   approvedBy?: string | null;
   approvedAt?: string | null;
@@ -41,9 +51,15 @@ type Item = {
 type ParsedDraft = {
   isStructured: boolean;
   formato: Formato | null;
+  genero: GeneroPeriodistico | null;
   titulo: string;
   bajada: string;
+  titularAnalizado: string | null;
+  actoresClave: string[];
   parrafos: string[];
+  tablaContraste: TablaContrasteFila[];
+  criteriosAplicados: string[];
+  criteriosExcluidos: string[];
   reportText: string;
   comparisonText: string;
   editor: string;
@@ -64,18 +80,41 @@ function classLabel(clase: FuenteNota['clase']): string {
   }
 }
 
-function parseDraftSummary(summary: string, fallbackTitle = '', fallbackFormato?: Formato | null, fallbackBajada?: string | null): ParsedDraft | null {
+function validGenero(value: unknown): GeneroPeriodistico | null {
+  switch (value) {
+    case 'noticia_dura':
+    case 'reportaje':
+    case 'entrevista':
+    case 'opinion':
+    case 'gacetilla':
+      return value;
+    default:
+      return null;
+  }
+}
+
+function parseDraftSummary(
+  summary: string,
+  fallbackTitle = '',
+  fallbackFormato?: Formato | null,
+  fallbackGenero?: GeneroPeriodistico | null,
+  fallbackBajada?: string | null,
+): ParsedDraft | null {
   if (!summary.trim().startsWith('{')) return null;
   try {
     const parsed = JSON.parse(summary) as {
       formato?: unknown;
+      genero?: unknown;
       titulo?: unknown;
       bajada?: unknown;
       parrafos?: unknown;
+      tabla_contraste?: unknown;
+      criterios_aplicados?: unknown;
+      criterios_excluidos?: unknown;
       report_text?: unknown;
       comparison_text?: unknown;
       editor?: unknown;
-      notas_editor?: { observaciones?: unknown; que_falta?: unknown };
+      notas_editor?: { genero?: unknown; titular_analizado?: unknown; actores_clave?: unknown; observaciones?: unknown; que_falta?: unknown };
       fuentes?: unknown;
       citas?: unknown;
       cifras?: unknown;
@@ -85,6 +124,7 @@ function parseDraftSummary(summary: string, fallbackTitle = '', fallbackFormato?
       parsed.formato === 'informe' || parsed.formato === 'nota_breve'
         ? parsed.formato
         : (fallbackFormato ?? null);
+    const genero = validGenero(parsed.genero) ?? validGenero(parsed.notas_editor?.genero) ?? fallbackGenero ?? null;
     const parrafos = Array.isArray(parsed.parrafos)
       ? parsed.parrafos.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
       : [];
@@ -107,6 +147,15 @@ function parseDraftSummary(summary: string, fallbackTitle = '', fallbackFormato?
     const cifras = Array.isArray(parsed.cifras)
       ? (parsed.cifras as CifraNota[]).filter((c) => Boolean(c) && typeof c.valor === 'string' && typeof c.unidad === 'string')
       : [];
+    const tablaContraste = Array.isArray(parsed.tabla_contraste)
+      ? (parsed.tabla_contraste as TablaContrasteFila[]).filter((t) => Boolean(t) && typeof t.dimension === 'string' && typeof t.medio === 'string' && typeof t.evidencia === 'string')
+      : [];
+    const criteriosAplicados = Array.isArray(parsed.criterios_aplicados)
+      ? parsed.criterios_aplicados.filter((c): c is string => typeof c === 'string')
+      : [];
+    const criteriosExcluidos = Array.isArray(parsed.criterios_excluidos)
+      ? parsed.criterios_excluidos.filter((c): c is string => typeof c === 'string')
+      : [];
     const notasEditor = parsed.notas_editor && Array.isArray(parsed.notas_editor.observaciones) && typeof parsed.notas_editor.que_falta === 'string'
       ? {
           observaciones: parsed.notas_editor.observaciones.filter((o): o is string => typeof o === 'string'),
@@ -114,12 +163,25 @@ function parseDraftSummary(summary: string, fallbackTitle = '', fallbackFormato?
         }
       : null;
 
+    const titularAnalizado = parsed.notas_editor && typeof parsed.notas_editor.titular_analizado === 'string' && parsed.notas_editor.titular_analizado.trim()
+      ? parsed.notas_editor.titular_analizado.trim()
+      : null;
+    const actoresClave = parsed.notas_editor && Array.isArray(parsed.notas_editor.actores_clave)
+      ? parsed.notas_editor.actores_clave.filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
+      : [];
+
     return {
       isStructured: parrafos.length > 0 && Boolean(formato),
       formato,
+      genero,
       titulo: typeof parsed.titulo === 'string' && parsed.titulo.trim() ? parsed.titulo : fallbackTitle,
       bajada: typeof parsed.bajada === 'string' ? parsed.bajada : (fallbackBajada ?? ''),
+      titularAnalizado,
+      actoresClave,
       parrafos: parrafos.length > 0 ? parrafos : reportText.split(/\n{2,}/).filter(Boolean),
+      tablaContraste,
+      criteriosAplicados,
+      criteriosExcluidos,
       reportText,
       comparisonText: typeof parsed.comparison_text === 'string' ? parsed.comparison_text : '',
       editor: typeof parsed.editor === 'string' && parsed.editor.trim() ? parsed.editor : 'Redacción El Irónico',
@@ -136,7 +198,7 @@ function parseDraftSummary(summary: string, fallbackTitle = '', fallbackFormato?
 
 function previewExcerpt(item: Item): string {
   if (item.bajada && item.bajada.trim()) return item.bajada.trim();
-  const parsed = parseDraftSummary(item.summary, item.title, item.formato, item.bajada);
+  const parsed = parseDraftSummary(item.summary, item.title, item.formato, item.genero, item.bajada);
   const text = (parsed ? (parsed.bajada || parsed.reportText) : item.summary).replace(/\s+/g, ' ').trim();
   return text.length > 220 ? `${text.slice(0, 220).trimEnd()}…` : text;
 }
@@ -243,7 +305,7 @@ export function AdminWorkspace({ view, itemId }: Props) {
   }, []);
 
   function startEditing(item: Item) {
-    const parsed = parseDraftSummary(item.summary, item.title, item.formato, item.bajada);
+    const parsed = parseDraftSummary(item.summary, item.title, item.formato, item.genero, item.bajada);
     setEditTitle(item.title);
     if (parsed?.isStructured) {
       setEditStructured(true);
@@ -296,7 +358,7 @@ export function AdminWorkspace({ view, itemId }: Props) {
 
   async function publishSelected() {
     if (!selected || busy) return;
-    const confirmed = window.confirm('¿Confirmás publicar este informe? Antes se volverá a validar contra las notas, fuentes y reglas editoriales.');
+    const confirmed = window.confirm('¿Confirmás publicar este informe? Antes se volverá a validar contra el género, las notas, fuentes y reglas editoriales.');
     if (!confirmed) return;
     setBusy(true); setError(''); setPublishErrors([]); setMessage('Validando y publicando informe…');
     try {
@@ -424,7 +486,7 @@ export function AdminWorkspace({ view, itemId }: Props) {
 
   return <main id="contenido" className="admin-shell">
     <AdminPwa />
-    <div className="admin-top"><div><p className="eyebrow">Área privada · Panel editorial</p><h1>Revisión editorial</h1><p className="lead">Bandeja de control humano: cargá notas verificadas, revisá contra el validador y decidí qué informes se publican.</p></div><nav aria-label="Navegación de administración" className="admin-nav"><Link href="/admin" aria-current={view === 'dashboard' ? 'page' : undefined}>Bandeja</Link><Link href="/admin/settings" aria-current={view === 'settings' ? 'page' : undefined}>Ajustes</Link></nav></div>
+    <div className="admin-top"><div><p className="eyebrow">Área privada · Panel editorial</p><h1>Revisión editorial</h1><p className="lead">Bandeja de control humano: clasificá la pieza por género, revisá contra el validador y decidí qué informes se publican.</p></div><nav aria-label="Navegación de administración" className="admin-nav"><Link href="/admin" aria-current={view === 'dashboard' ? 'page' : undefined}>Bandeja</Link><Link href="/admin/settings" aria-current={view === 'settings' ? 'page' : undefined}>Ajustes</Link></nav></div>
     <p className="admin-status" role="status">{message}</p>
     {error && <p className="admin-error" role="alert">{error}</p>}
     {publishErrors.length > 0 && (
@@ -441,12 +503,12 @@ export function AdminWorkspace({ view, itemId }: Props) {
         <article><strong>{items.filter((item) => item.status === 'published').length}</strong><span>Publicados</span></article>
         <article><strong>{items.filter((item) => item.status === 'rejected').length}</strong><span>Rechazados</span></article>
       </section>
-      <h2>Por revisar</h2><div className="admin-list">{pending.length ? pending.map((item) => <Link className="admin-item" href={`/admin/${encodeURIComponent(item.id)}`} key={item.id}><div className="admin-pill-row"><span className="admin-pill">Pendiente</span>{item.formato && <span className="admin-pill formato">{formatLabel(item.formato)}</span>}</div><h3>{item.title}</h3><p>{previewExcerpt(item)}</p><small>{item.kind} · {item.sourceLabel}</small></Link>) : <p className="panel">No hay borradores pendientes por revisar.</p>}</div>
-      <h2>Revisados y publicados</h2><div className="admin-list">{items.filter((item) => item.status !== 'pending').length ? items.filter((item) => item.status !== 'pending').map((item) => <Link className="admin-item reviewed" href={`/admin/${encodeURIComponent(item.id)}`} key={item.id}><div className="admin-pill-row"><span className={`admin-pill ${item.status}`}>{statusLabel(item.status)}</span>{item.formato && <span className="admin-pill formato">{formatLabel(item.formato)}</span>}</div><h3>{item.title}</h3><p>{previewExcerpt(item)}</p><small>{item.sourceLabel}{item.status === 'published' && item.slug ? ` · /informes/${item.slug}` : ''}</small></Link>) : <p className="panel">Todavía no hay elementos revisados.</p>}</div>
+      <h2>Por revisar</h2><div className="admin-list">{pending.length ? pending.map((item) => <Link className="admin-item" href={`/admin/${encodeURIComponent(item.id)}`} key={item.id}><div className="admin-pill-row"><span className="admin-pill">Pendiente</span>{item.formato && <span className="admin-pill formato">{formatLabel(item.formato)}</span>}{item.genero && <span className="admin-pill formato">{GENERO_DEFINICIONES[item.genero].label}</span>}</div><h3>{item.title}</h3><p>{previewExcerpt(item)}</p><small>{item.kind} · {item.sourceLabel}</small></Link>) : <p className="panel">No hay borradores pendientes por revisar.</p>}</div>
+      <h2>Revisados y publicados</h2><div className="admin-list">{items.filter((item) => item.status !== 'pending').length ? items.filter((item) => item.status !== 'pending').map((item) => <Link className="admin-item reviewed" href={`/admin/${encodeURIComponent(item.id)}`} key={item.id}><div className="admin-pill-row"><span className={`admin-pill ${item.status}`}>{statusLabel(item.status)}</span>{item.formato && <span className="admin-pill formato">{formatLabel(item.formato)}</span>}{item.genero && <span className="admin-pill formato">{GENERO_DEFINICIONES[item.genero].label}</span>}</div><h3>{item.title}</h3><p>{previewExcerpt(item)}</p><small>{item.sourceLabel}{item.status === 'published' && item.slug ? ` · /informes/${item.slug}` : ''}</small></Link>) : <p className="panel">Todavía no hay elementos revisados.</p>}</div>
       <h2>Auditoría de decisiones</h2>{audit.length ? <ol className="panel">{audit.map((entry, index) => <li key={`${entry.itemId}-${entry.decidedAt}-${index}`}>{entry.decision} · {entry.itemId} · {entry.adminEmail} · {entry.decidedAt}{entry.note ? ` · ${entry.note}` : ''}</li>)}</ol> : <p className="panel">Todavía no hay decisiones registradas.</p>}
     </>}
     {view === 'detail' && <section className="panel admin-detail"><Link href="/admin">← Volver a la bandeja</Link>{selected ? (() => {
-      const parsed = parseDraftSummary(selected.summary, selected.title, selected.formato, selected.bajada);
+      const parsed = parseDraftSummary(selected.summary, selected.title, selected.formato, selected.genero, selected.bajada);
       const isInforme = selected.id.startsWith('informe:');
       const canEdit = isInforme && (selected.status === 'pending' || selected.status === 'approved');
       const canPublish = isInforme && (selected.status === 'pending' || selected.status === 'approved');
@@ -457,6 +519,9 @@ export function AdminWorkspace({ view, itemId }: Props) {
       if (parsed?.isStructured && parsed.notasEditor && parsed.fuentes.length > 0) {
         const notasCandidate = NotasEditorSchema.safeParse({
           formato: formatoActivo,
+          ...(parsed.genero ? { genero: parsed.genero } : {}),
+          ...(parsed.titularAnalizado ? { titular_analizado: parsed.titularAnalizado } : {}),
+          ...(parsed.actoresClave.length > 0 ? { actores_clave: parsed.actoresClave } : {}),
           observaciones: parsed.notasEditor.observaciones,
           que_falta: parsed.notasEditor.que_falta,
           citas: parsed.citas,
@@ -469,8 +534,20 @@ export function AdminWorkspace({ view, itemId }: Props) {
         const borradorBajada = editing && editStructured ? editBajada : parsed.bajada;
         if (notasCandidate.success) {
           liveValidation = validarBorrador(
-            { formato: formatoActivo, titulo: borradorTitulo, bajada: borradorBajada, parrafos: borradorParrafos },
-            { citas: notasCandidate.data.citas, textoNotas: construirTextoNotas(notasCandidate.data) },
+            {
+              formato: formatoActivo,
+              genero: notasCandidate.data.genero,
+              titulo: borradorTitulo,
+              bajada: borradorBajada,
+              parrafos: borradorParrafos,
+              tabla_contraste: parsed.tablaContraste,
+            },
+            {
+              genero: notasCandidate.data.genero,
+              actoresClave: notasCandidate.data.actores_clave,
+              citas: notasCandidate.data.citas,
+              textoNotas: construirTextoNotas(notasCandidate.data),
+            },
             [],
           );
         }
@@ -481,6 +558,7 @@ export function AdminWorkspace({ view, itemId }: Props) {
           <div className="admin-pill-row">
             <span className={`admin-pill ${selected.status}`}>{statusLabel(selected.status)}</span>
             {parsed?.formato && <span className="admin-pill formato">{formatLabel(parsed.formato)}</span>}
+            {parsed?.genero && <span className="admin-pill formato">{GENERO_DEFINICIONES[parsed.genero].label}</span>}
           </div>
           {selected.status === 'published' && selected.slug && <div className="admin-actions"><Link className="admin-public-link" href={`/informes/${selected.slug}`}>Ver publicado en /informes →</Link><button type="button" className="secondary" disabled={busy} onClick={() => void unpublishSelected()}>Retirar publicación</button></div>}
         </div>
@@ -540,6 +618,9 @@ export function AdminWorkspace({ view, itemId }: Props) {
           <>
             <h2>{selected.title}</h2>
             {parsed?.bajada && <p className="admin-draft-bajada">{parsed.bajada}</p>}
+            {parsed?.titularAnalizado && (
+              <p className="source-meta"><strong>Titular analizado:</strong> {parsed.titularAnalizado}</p>
+            )}
             {liveValidation && (
               <div className={`validator-panel ${liveValidation.ok ? 'ok' : 'error'}`}>
                 <strong>
@@ -574,6 +655,32 @@ export function AdminWorkspace({ view, itemId }: Props) {
                   parsed.reportText.split(/\n+/).filter(Boolean).map((paragraph, index) => <p key={index}>{paragraph}</p>)
                 )}
 
+                {parsed.tablaContraste.length > 0 && (
+                  <div className="admin-draft-sources">
+                    <strong>Cuadro de contraste rápido</strong>
+                    <div className="contrast-table-wrap">
+                      <table className="contrast-table">
+                        <thead>
+                          <tr><th>Dimensión</th><th>Pieza analizada</th><th>Evidencia / Auditoría</th></tr>
+                        </thead>
+                        <tbody>
+                          {parsed.tablaContraste.map((row, idx) => (
+                            <tr key={idx}><td><strong>{row.dimension}</strong></td><td>{row.medio}</td><td>{row.evidencia}</td></tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {(parsed.criteriosAplicados.length > 0 || parsed.criteriosExcluidos.length > 0) && (
+                  <div className="admin-draft-sources">
+                    <strong>Matriz aplicada por género ({parsed.genero ? GENERO_DEFINICIONES[parsed.genero].label : 'General'})</strong>
+                    {parsed.criteriosAplicados.length > 0 && <p className="source-meta" style={{ margin: 0 }}>Aplicados: {parsed.criteriosAplicados.join(', ')}</p>}
+                    {parsed.criteriosExcluidos.length > 0 && <p className="source-meta" style={{ margin: 0 }}>Excluidos por género: {parsed.criteriosExcluidos.join(', ')}</p>}
+                  </div>
+                )}
+
                 {parsed.comparisonText && (
                   <aside className="admin-draft-compare">
                     <strong>Comparación con señales de encuadre</strong>
@@ -599,14 +706,14 @@ export function AdminWorkspace({ view, itemId }: Props) {
                   </div>
                 ) : parsed.legacySources.length > 0 && (
                   <div className="admin-draft-sources">
-                    <strong>Fuentes primarias verificadas</strong>
+                    <strong>Fuentes verificadas</strong>
                     <ul>{parsed.legacySources.map((source, index) => <li key={index}><a href={source.url} target="_blank" rel="noreferrer noopener">{source.outlet} — {source.url}</a></li>)}</ul>
                   </div>
                 )}
 
                 {parsed.citas.length > 0 && (
                   <div className="admin-draft-sources">
-                    <strong>Citas cargadas ({parsed.citas.length})</strong>
+                    <strong>Pasajes y citas cargadas ({parsed.citas.length})</strong>
                     <ul>
                       {parsed.citas.map((c, idx) => (
                         <li key={idx}>&laquo;{c.texto}&raquo; ({contarPalabras(c.texto)} pal.) — <a href={c.url} target="_blank" rel="noreferrer noopener">{c.url}</a></li>
@@ -671,7 +778,7 @@ export function AdminWorkspace({ view, itemId }: Props) {
         : searchConsoleConfigured
           ? 'Cuenta de servicio configurada'
           : 'Pendiente de configuración';
-      return <section className="panel admin-settings"><h2>Estado de integraciones</h2><p>Comprobación en vivo de solo lectura sobre la configuración de Preview; los secretos no se muestran ni editan aquí.</p><dl><dt>Autenticación</dt><dd>Sesión verificada; requiere coincidencia exacta con el correo administrador configurado.</dd><dt>Identidad administradora</dt><dd>Se comprueba en servidor contra la identidad verificada y el correo administrador configurado.</dd><dt>Persistencia / auditoría</dt><dd>{persistenceSummary.status}</dd><dt>Publicación</dt><dd>Manual en 1 clic por informe tras superar el validador editorial; sin publicación automática.</dd><dt>Newsletter (Brevo)</dt><dd>{newsletterStatus}</dd><dt>Donaciones (Google)</dt><dd>{donationsStatus}</dd><dt>Google Search Console</dt><dd>{searchConsoleStatus}</dd><dt>RSS / IA automática / push</dt><dd>Desactivados.</dd><dt>Variables requeridas</dt><dd>{secretsConfigured === null ? 'Comprobación pendiente' : requiredVariablesStatus(secretsConfigured)}</dd></dl><p>{persistenceSummary.note}</p><p>{secretsConfigured === null ? REQUIRED_VARIABLES_STATUS_NOTE : requiredVariablesNote(secretsConfigured, persistenceState, runtimeCheck)}</p><div className="admin-actions"><button type="button" className="secondary" disabled={busy} onClick={() => void load()}>Volver a comprobar en vivo</button><button type="button" className="secondary" disabled={busy || newsletterConfigured !== true} onClick={() => void triggerNewsletter('test')}>Enviar correo de prueba</button><button type="button" disabled={busy || newsletterConfigured !== true} onClick={() => void triggerNewsletter('send')}>Enviar boletín ahora</button><button type="button" className="secondary" disabled={busy || searchConsoleConfigured !== true} onClick={() => void runSearchConsole('submit_sitemap')}>Enviar sitemap a Google</button><button type="button" className="secondary" disabled={busy || searchConsoleConfigured !== true} onClick={() => void runSearchConsole('list')}>Ver sitemaps en Google</button></div>{gscSitemaps.length > 0 && <div className="admin-draft-sources" style={{ marginTop: 18 }}><strong>Sitemaps registrados en Google Search Console</strong><ul>{gscSitemaps.map((entry) => <li key={entry.path}>{entry.path}{entry.lastSubmitted ? ` · enviado: ${entry.lastSubmitted}` : ''} · errores: {entry.errors}{gscCanonicalSitemap && entry.path !== gscCanonicalSitemap && <> · <button type="button" className="link-reset" disabled={busy} onClick={() => void runSearchConsole('delete_sitemap', entry.path)}>Quitar</button></>}</li>)}</ul></div>}</section>;
+      return <section className="panel admin-settings"><h2>Estado de integraciones</h2><p>Comprobación en vivo de solo lectura sobre la configuración de Preview; los secretos no se muestran ni editan aquí.</p><dl><dt>Autenticación</dt><dd>Sesión verificada; requiere coincidencia exacta con el correo administrador configurado.</dd><dt>Identidad administradora</dt><dd>Se comprueba en servidor contra la identidad verificada y el correo administrador configurado.</dd><dt>Persistencia / auditoría</dt><dd>{persistenceSummary.status}</dd><dt>Publicación</dt><dd>Manual en 1 clic por informe tras superar el validador editorial y de género; sin publicación automática.</dd><dt>Newsletter (Brevo)</dt><dd>{newsletterStatus}</dd><dt>Donaciones (Google)</dt><dd>{donationsStatus}</dd><dt>Google Search Console</dt><dd>{searchConsoleStatus}</dd><dt>RSS / IA automática / push</dt><dd>Desactivados.</dd><dt>Variables requeridas</dt><dd>{secretsConfigured === null ? 'Comprobación pendiente' : requiredVariablesStatus(secretsConfigured)}</dd></dl><p>{persistenceSummary.note}</p><p>{secretsConfigured === null ? REQUIRED_VARIABLES_STATUS_NOTE : requiredVariablesNote(secretsConfigured, persistenceState, runtimeCheck)}</p><div className="admin-actions"><button type="button" className="secondary" disabled={busy} onClick={() => void load()}>Volver a comprobar en vivo</button><button type="button" className="secondary" disabled={busy || newsletterConfigured !== true} onClick={() => void triggerNewsletter('test')}>Enviar correo de prueba</button><button type="button" disabled={busy || newsletterConfigured !== true} onClick={() => void triggerNewsletter('send')}>Enviar boletín ahora</button><button type="button" className="secondary" disabled={busy || searchConsoleConfigured !== true} onClick={() => void runSearchConsole('submit_sitemap')}>Enviar sitemap a Google</button><button type="button" className="secondary" disabled={busy || searchConsoleConfigured !== true} onClick={() => void runSearchConsole('list')}>Ver sitemaps en Google</button></div>{gscSitemaps.length > 0 && <div className="admin-draft-sources" style={{ marginTop: 18 }}><strong>Sitemaps registrados en Google Search Console</strong><ul>{gscSitemaps.map((entry) => <li key={entry.path}>{entry.path}{entry.lastSubmitted ? ` · enviado: ${entry.lastSubmitted}` : ''} · errores: {entry.errors}{gscCanonicalSitemap && entry.path !== gscCanonicalSitemap && <> · <button type="button" className="link-reset" disabled={busy} onClick={() => void runSearchConsole('delete_sitemap', entry.path)}>Quitar</button></>}</li>)}</ul></div>}</section>;
     })()}
     <p className="admin-footnote">El contenido de demostración es sintético. El service worker no almacena páginas privadas ni respuestas de API.</p>
   </main>;

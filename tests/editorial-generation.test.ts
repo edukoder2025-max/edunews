@@ -23,6 +23,10 @@ const validInformeParrafos = REGLAS.informe.porParrafo.map((r) => makeWords(Math
 
 const sampleNotas: NotasEditor = {
   formato: 'informe',
+  genero: 'reportaje',
+  lectura_completa: true,
+  titular_analizado: 'Medio de prueba publica balance parcial de votación',
+  actores_clave: ['Boletín Oficial', 'Medio de prueba'],
   observaciones: [
     'El titular presenta el indicador como mínimo anual sin indicar el inicio de la serie.',
     'El boletín oficial fechado en diciembre de 2026 registra 12 casos verificados.',
@@ -101,7 +105,9 @@ test('validateNotasEditorInput rejects unreviewed primary source and missing cov
 
 test('buildGenerationPrompt and buildCorrectionPrompt follow PDF Section 7.4 rules', () => {
   const prompt = buildGenerationPrompt(sampleNotas, ['apertura previa de ejemplo']);
-  assert.match(prompt, /Formato: informe/);
+  assert.match(prompt, /Formato y etiqueta: informe/);
+  assert.match(prompt, /Reportaje \/ Investigación \(reportaje\)/);
+  assert.match(prompt, /Boletín Oficial, Medio de prueba/);
   assert.match(prompt, /hechos_vs_inferencias/);
   assert.match(prompt, /limites/);
   assert.match(prompt, /NO uses comillas/);

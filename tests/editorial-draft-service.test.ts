@@ -11,6 +11,10 @@ const validInformeParrafos = REGLAS.informe.porParrafo.map((r) => makeWords(Math
 
 const notas: NotasEditor = {
   formato: 'informe',
+  genero: 'noticia_dura',
+  lectura_completa: true,
+  titular_analizado: 'Concejo deliberante aprueba presupuesto sin plazos',
+  actores_clave: ['Concejo deliberante', 'Medio sintético'],
   observaciones: [
     'El titular del medio resume la resolución oficial omitiendo el plazo.',
     'El documento del Concejo fechado en diciembre de 2026 registra 12 casos.',

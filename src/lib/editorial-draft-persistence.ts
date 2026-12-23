@@ -15,6 +15,7 @@ export async function persistGeneratedEditorialDraft(record: PendingEditorialRec
       slug: record.slug,
       titulo: record.titulo,
       formato: record.formato,
+      genero: record.genero ?? record.notas.genero ?? null,
       bajada: record.bajada,
       analisis: record.analisis,
       estado: 'pending',
@@ -37,6 +38,10 @@ export async function persistGeneratedEditorialDraft(record: PendingEditorialRec
     const { error: notesError } = await db.from('notas_editor').insert({
       informe_id: informeId,
       formato: notas.formato,
+      genero: notas.genero ?? record.genero ?? null,
+      lectura_completa: notas.lectura_completa ?? true,
+      titular_analizado: notas.titular_analizado ?? null,
+      actores_clave: notas.actores_clave ?? [],
       observaciones: notas.observaciones,
       que_falta: notas.que_falta,
       editor: notas.editor,

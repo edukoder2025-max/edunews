@@ -9,11 +9,11 @@ export const metadata: Metadata = {
 };
 
 const steps = [
-  { num: '01', title: 'Notas del editor antes que redacción', body: 'Nada se escribe a partir de una URL. Cada pieza nace de notas escritas tras abrir y revisar las fuentes: observaciones propias, qué omite la cobertura, citas exactas y cifras con su contexto.' },
-  { num: '02', title: 'Tres clases de fuente', body: 'Distinguimos estrictamente entre fuente primaria (documento, acta, sentencia o estadística original), cobertura analizada (la pieza del medio) y contexto (antecedentes o glosarios). Sin fuente primaria revisada por una persona no se publica un informe.' },
-  { num: '03', title: 'Citas breves y cifras respaldadas', body: 'Toda cita textual tiene un máximo de 15 palabras, va con enlace exacto y solo puede provenir de las notas cargadas. Toda cifra lleva valor, unidad, período y base comparativa.' },
-  { num: '04', title: 'Hechos separados de inferencias', body: 'No atribuimos intenciones a personas ni medios. Señalamos qué está documentado, qué es atribución, qué es interpretación del editor y qué quedó sin verificar. La ironía, si la hay, va únicamente en el cierre.' },
-  { num: '05', title: 'Validación y aprobación humana', body: 'Un validador automático comprueba párrafos, extensión, frases, citas, cifras y aperturas no repetidas. La publicación exige además aprobación humana registrada con fecha y firma.' },
+  { num: '01', title: 'Validación de lectura y género', body: 'Verificamos que la pieza haya sido leída completa (~150+ palabras útiles, sin paywall ni corte) y la clasificamos en su género (noticia dura, reportaje, entrevista, opinión o gacetilla) para aplicar solo criterios válidos para ese formato.' },
+  { num: '02', title: 'Medio analizado vs. fuente primaria', body: 'Nunca confundimos el artículo del medio criticado (cobertura analizada) con una fuente primaria externa. Los informes verificados exigen al menos una fuente primaria oficial revisada; las notas breves auditan rigor interno y encuadre.' },
+  { num: '03', title: 'Nombres concretos, pasajes y cifras', body: 'Nombramos explícitamente a las personas, empresas y organismos involucrados. Toda cita textual tiene hasta 15 palabras con enlace exacto, y toda cifra incluye valor, unidad, período y fuente.' },
+  { num: '04', title: 'Hechos separados de inferencias', body: 'No atribuimos intenciones ocultas ni acusamos sin pruebas. Contrastamos qué afirma la cobertura frente a la evidencia y los criterios del género, dejando la ironía únicamente para el cierre.' },
+  { num: '05', title: 'Validación y aprobación humana', body: 'Un validador determinista comprueba extensión, género, pasajes, cifras y aperturas no repetidas. La publicación exige además aprobación humana registrada con fecha y firma.' },
 ];
 
 export default function MethodPage() {

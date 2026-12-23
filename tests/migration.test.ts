@@ -58,3 +58,13 @@ test('editorial notes migration enables RLS, enforces constraints, and guards pu
   assert.match(notesMigration, /aprobado_por/i);
   assert.match(notesMigration, /aprobado_en/i);
 });
+
+test('genre migration adds genero, Regla 0 metadata, and format-aware trigger guard', async () => {
+  const genreMigration = await readFile(join(root, '../supabase/migrations/0004_genre_classification_and_nota_breve_guard.sql'), 'utf8');
+  assert.match(genreMigration, /add column if not exists genero/i);
+  assert.match(genreMigration, /lectura_completa/i);
+  assert.match(genreMigration, /titular_analizado/i);
+  assert.match(genreMigration, /actores_clave/i);
+  assert.match(genreMigration, /v_formato\s*:=\s*coalesce\(new\.formato,\s*'informe'\)/i);
+  assert.match(genreMigration, /clase in \('fuente_primaria', 'cobertura_analizada'\)/i);
+});

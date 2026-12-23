@@ -1,17 +1,28 @@
-// editorial-validator.ts — sin dependencias. Valida un borrador contra las reglas editoriales.
+// editorial-validator.ts — sin dependencias. Valida un borrador contra las reglas editoriales y de género.
 
 export type Formato = 'informe' | 'nota_breve';
+export type Genero = 'noticia_dura' | 'reportaje' | 'entrevista' | 'opinion' | 'gacetilla';
+
+export interface FilaContrasteValidar {
+  dimension: string;
+  medio: string;
+  evidencia: string;
+}
 
 export interface Borrador {
   formato: Formato;
+  genero?: Genero;
   titulo: string;
   bajada: string;
   parrafos: string[]; // en el orden de los bloques definidos en REGLAS
+  tabla_contraste?: FilaContrasteValidar[];
 }
 
 export interface NotasParaValidar {
+  genero?: Genero;
+  actoresClave?: string[];
   citas: { texto: string; url: string }[]; // citas cargadas por el editor (<= 15 palabras)
-  textoNotas: string; // observaciones + cifras + "qué falta" + fechas de fuentes, todo en un solo texto
+  textoNotas: string; // observaciones + cifras + "qué falta" + fechas de fuentes + actores, todo en un solo texto
 }
 
 interface Rango {
@@ -52,25 +63,25 @@ export const REGLAS: Record<Formato, {
 export const BLOQUE_ETIQUETAS: Record<string, string> = {
   contexto: 'Contexto',
   observacion: 'Observación',
-  documentos: 'Qué dicen los documentos',
+  documentos: 'Qué muestran los documentos',
   encuadre: 'Cómo lo encuadra la cobertura',
   omisiones: 'Qué queda afuera',
-  falta: 'Qué falta',
+  falta: 'Qué queda afuera',
   hechos_vs_inferencias: 'Hechos e inferencias',
   limites: 'Preguntas abiertas y límites',
   cierre: 'Cierre editorial',
 };
 
 export const CHECKLIST_EDITOR: readonly string[] = [
-  '¿Abrí y leí el documento primario, no solo la cobertura?',
-  '¿Cada cifra del texto está en mis notas con unidad y período?',
-  '¿Cada cita tiene hasta 15 palabras y enlace?',
+  'Regla 0: ¿Leí la pieza completa (~150+ palabras útiles, sin paywall ni corte)?',
+  'Paso 1: ¿Clasifiqué el género correcto antes de auditar y excluí lo que no corresponde exigir?',
+  '¿Separé el medio analizado (cobertura_analizada) de las fuentes primarias externas?',
+  '¿Nombré explícitamente a las personas, empresas y organismos (sin vaguedades)?',
+  '¿Cada cifra del texto y de la tabla de contraste está respaldada en mis notas?',
+  '¿Cada cita tiene hasta 15 palabras, sin modificar y con enlace?',
   '¿Separé hechos de inferencias sin atribuir intenciones?',
-  '¿El texto aporta algo que no está en la fuente (contraste, omisión, contexto)?',
-  '¿El cierre está firmado y es mío?',
-  '¿Contacté al medio si señalo un error concreto?',
-  '¿La ficha de fuentes está completa con fechas de revisión?',
-  '¿Pasó el validador sin errores?',
+  '¿La etiqueta editorial es honesta (Informe verificado solo si hay fuente primaria externa; Nota breve si no la hay)?',
+  '¿Pasó el validador sin errores y el cierre lleva mi firma?',
 ];
 
 export const FRASES_PROHIBIDAS: RegExp[] = [
@@ -91,6 +102,22 @@ export const ATRIBUCION_DE_INTENCION: RegExp[] = [
 ];
 
 export const APERTURAS_PROHIBIDAS: RegExp[] = [/^\s*el presente an[aá]lisis/i];
+
+const CRITICAS_PROHIBIDAS_ENTREVISTA: RegExp[] = [
+  /\b(una sola visi[oó]n|una sola fuente|falta de contraparte|sin contracara|no incluye otras voces|relato [uú]nico)\b/i,
+  /\b(?:omite|omiten|sin incluir) (?:la|las) versi[oó]n(?:es)? (?:oficial|institucional|de las empresas|de los actores)\b/i,
+];
+
+const CRITICAS_PROHIBIDAS_OPINION: RegExp[] = [
+  /\b(falta de neutralidad|sin equilibrio de voces|deber[ií]a ser neutral|exige imparcialidad)\b/i,
+];
+
+const FRASES_VAGAS_ACTORES: RegExp[] = [
+  /\b(?:un|una) activista\b/i,
+  /\bciertas autoridades\b/i,
+  /\blas empresas mencionadas\b/i,
+  /\blos actores se[ñn]alados\b/i,
+];
 
 export const contarPalabras = (t: string): number =>
   t.trim() === '' ? 0 : t.trim().split(/\s+/).length;
@@ -151,12 +178,42 @@ export function validarBorrador(
   if (b.titulo.length === 0 || b.titulo.length > 90) errores.push('El título debe tener entre 1 y 90 caracteres.');
   if (contarPalabras(b.bajada) > 35) errores.push('La bajada supera las 35 palabras.');
 
-  const todo = [b.titulo, b.bajada, ...b.parrafos].join('\n');
+  const tablaTexto = Array.isArray(b.tabla_contraste)
+    ? b.tabla_contraste.map((f) => `${f.dimension} ${f.medio} ${f.evidencia}`).join('\n')
+    : '';
+  const todo = [b.titulo, b.bajada, ...b.parrafos, tablaTexto].filter(Boolean).join('\n');
 
   for (const re of FRASES_PROHIBIDAS) if (re.test(todo)) errores.push(`Frase prohibida: ${re}`);
   for (const re of ATRIBUCION_DE_INTENCION) if (re.test(todo)) errores.push(`Atribución de intención o acusación sin base: ${re}`);
   if (b.parrafos[0] && APERTURAS_PROHIBIDAS.some((re) => re.test(b.parrafos[0]!))) {
     errores.push('Apertura prohibida (fórmula repetida).');
+  }
+
+  // Reglas específicas por género cuando está clasificado.
+  const generoActivo = b.genero ?? notas.genero;
+  if (generoActivo === 'entrevista') {
+    for (const re of CRITICAS_PROHIBIDAS_ENTREVISTA) {
+      if (re.test(todo)) {
+        errores.push('Inconsistencia de género (entrevista): no critiques falta de otra voz o contracara dentro de una entrevista; auditá repregunta, encuadre y datos sin respaldo.');
+        break;
+      }
+    }
+  } else if (generoActivo === 'opinion') {
+    for (const re of CRITICAS_PROHIBIDAS_OPINION) {
+      if (re.test(todo)) {
+        errores.push('Inconsistencia de género (opinión): no exijas neutralidad ni balance de voces a una columna de opinión; auditá datos base y consistencia lógica.');
+        break;
+      }
+    }
+  }
+
+  if (generoActivo || (notas.actoresClave && notas.actoresClave.length > 0)) {
+    for (const re of FRASES_VAGAS_ACTORES) {
+      if (re.test(todo)) {
+        errores.push('Redacción vaga: nombrá explícitamente a las personas, empresas u organismos en lugar de fórmulas anónimas genéricas.');
+        break;
+      }
+    }
   }
 
   // Citas: máximo 15 palabras y deben existir en las notas del editor.
@@ -166,7 +223,7 @@ export function validarBorrador(
     if (!citasPermitidas.some((p) => normalizar(c) === p)) errores.push(`Cita no cargada por el editor: «${c.slice(0, 40)}»`);
   }
 
-  // Cifras: toda cifra del texto debe figurar en las notas.
+  // Cifras: toda cifra del texto y de la tabla de contraste debe figurar en las notas.
   const corpusNotas = normalizar(notas.textoNotas);
   for (const n of new Set(extraerNumeros(todo))) {
     if (!corpusNotas.includes(normalizar(n))) errores.push(`Cifra no respaldada por las notas: ${n}`);
