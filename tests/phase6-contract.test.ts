@@ -167,14 +167,14 @@ test('admin review announces while a demo decision is being recorded', async () 
 });
 
 
-test('ingestion stays hard-disabled unless separately enabled and cron runs only newsletter digest', async () => {
+test('ingestion, crons and background jobs remain disabled behind JOBS_ENABLED=false', async () => {
   const route = await read('src/app/api/jobs/ingesta/route.ts');
+  const newsletterJob = await read('src/app/api/jobs/newsletter/route.ts');
   const vercel = JSON.parse(await read('vercel.json')) as { crons?: Array<{ path: string; schedule: string }> };
   assert.match(route, /INGESTION_ENABLED !== 'true'/);
+  assert.match(route, /isJobsEnabled/);
   assert.match(route, /ingestion_disabled/);
+  assert.match(newsletterJob, /isJobsEnabled/);
   assert.ok(Array.isArray(vercel.crons));
-  assert.deepEqual(
-    vercel.crons.map((entry) => entry.path),
-    ['/api/jobs/newsletter'],
-  );
+  assert.deepEqual(vercel.crons, []);
 });

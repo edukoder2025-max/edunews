@@ -1,4 +1,5 @@
 import { createAdminSupabaseClient } from '../../../../lib/supabase-server';
+import { isJobsEnabled } from '../../../../lib/pipeline/preflight';
 import { GROUPING_JOB_ROUTE, handleGroupingJob, type GroupingJobRepository } from '../../../../lib/grouping-job';
 import type { ComparisonGroup, ComparisonHeadline } from '../../../../lib/comparisons';
 
@@ -61,9 +62,15 @@ function createRepository(): GroupingJobRepository {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  if (!isJobsEnabled(process.env)) {
+    return Response.json(
+      { error: 'jobs_disabled', jobsEnabled: false },
+      { status: 403, headers: { 'Cache-Control': 'no-store, max-age=0' } },
+    );
+  }
   return handleGroupingJob(request, {
     cronSecret: process.env.CRON_SECRET,
-    enabled: process.env.GROUPING_JOB_ENABLED === 'true',
+    enabled: isJobsEnabled(process.env) && process.env.GROUPING_JOB_ENABLED === 'true',
     createRepository,
   });
 }

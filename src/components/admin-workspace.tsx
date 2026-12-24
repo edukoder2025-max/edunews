@@ -34,7 +34,7 @@ import {
   type Formato,
 } from '../lib/editorial-validator';
 import { AdminPwa } from './admin-pwa';
-import { EditorialDraftForm } from './editorial-draft-form';
+import { AdminPipelineWorkspace } from './admin-pipeline-workspace';
 
 type Item = {
   id: string;
@@ -550,7 +550,7 @@ export function AdminWorkspace({ view, itemId }: Props) {
       </div>
     )}
     {view === 'dashboard' && <>
-      <EditorialDraftForm onCreated={load} concentration={concentration} />
+      <AdminPipelineWorkspace onPublished={load} />
       <section className="admin-summary" aria-label="Resumen">
         <article><strong>{pending.length}</strong><span>Pendientes</span></article>
         <article><strong>{items.filter((item) => item.status === 'approved').length}</strong><span>Aprobados</span></article>

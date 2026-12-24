@@ -1,4 +1,5 @@
 import 'server-only';
+import { isJobsEnabled } from '../../../../../src/lib/pipeline/preflight';
 import { createAdminSupabaseClient } from '../../../../../src/lib/supabase-server';
 import { createClickbaitAnalyzer, type UsageLedger } from '../../../../../src/lib/gemini';
 import { handleClickbaitJob, type ClickbaitJobRepository, type ClickbaitScoreRow } from '../../../../../src/lib/clickbait-job';
@@ -63,9 +64,15 @@ function createRepository(): ClickbaitJobRepository {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  if (!isJobsEnabled(process.env)) {
+    return Response.json(
+      { error: 'jobs_disabled', jobsEnabled: false },
+      { status: 403, headers: { 'Cache-Control': 'no-store, max-age=0' } },
+    );
+  }
   return handleClickbaitJob(request, {
     cronSecret: process.env.CRON_SECRET,
-    enabled: process.env.CLICKBAIT_JOB_ENABLED === 'true',
+    enabled: isJobsEnabled(process.env) && process.env.CLICKBAIT_JOB_ENABLED === 'true',
     createRepository,
     createAnalyzer: (ledger) => createClickbaitAnalyzer({ ledger }),
   });

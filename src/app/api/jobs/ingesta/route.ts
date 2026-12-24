@@ -1,4 +1,5 @@
 import feeds from '../../../../../feeds.json';
+import { isJobsEnabled } from '../../../../../src/lib/pipeline/preflight';
 import { handleIngestion, type IngestionRepository, type SiteFeed } from '../../../../../src/lib/ingestion';
 import { createAdminSupabaseClient } from '../../../../../src/lib/supabase-server';
 import type { ParsedHeadline } from '../../../../../src/lib/rss';
@@ -75,8 +76,11 @@ function createRepository(): IngestionRepository {
 }
 
 export async function GET(request: Request): Promise<Response> {
-  if (process.env.INGESTION_ENABLED !== 'true') {
-    return Response.json({ error: 'ingestion_disabled' }, { status: 404, headers: { 'Cache-Control': 'no-store, max-age=0' } });
+  if (!isJobsEnabled(process.env) || process.env.INGESTION_ENABLED !== 'true') {
+    return Response.json(
+      { error: 'ingestion_disabled', jobsEnabled: false },
+      { status: 404, headers: { 'Cache-Control': 'no-store, max-age=0' } },
+    );
   }
   return handleIngestion(request, {
     cronSecret: process.env.CRON_SECRET,

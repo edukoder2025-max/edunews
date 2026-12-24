@@ -15,6 +15,12 @@ function json(status: number, body: unknown): Response {
 export async function GET(request: Request): Promise<Response> {
   const adminEmail = await requireAdmin(request);
   if (!adminEmail) return json(401, { error: 'admin_authentication_required' });
+  if (process.env.JOBS_ENABLED !== 'true' || process.env.NEWS_PROVIDERS_ENABLED !== 'true') {
+    return json(410, {
+      error: 'news_providers_disabled',
+      message: 'Proveedores externos GDELT y RSS desactivados (JOBS_ENABLED=false). Usá el pipeline de 4 etapas en /admin.',
+    });
+  }
 
   const url = new URL(request.url);
   const customQuery = url.searchParams.get('q')?.trim();

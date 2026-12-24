@@ -8,10 +8,5 @@
       ]
     }
   ],
-  "crons": [
-    {
-      "path": "/api/jobs/newsletter",
-      "schedule": "0 10 * * *"
-    }
-  ]
+  "crons": []
 }

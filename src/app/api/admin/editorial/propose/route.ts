@@ -14,5 +14,11 @@ function json(status: number, body: unknown): Response {
 export async function POST(request: Request): Promise<Response> {
   const actor = await requireAdmin(request);
   if (!actor) return json(401, { error: 'admin_authentication_required' });
+  if (process.env.JOBS_ENABLED !== 'true' || process.env.NEWS_PROVIDERS_ENABLED !== 'true') {
+    return json(410, {
+      error: 'news_providers_disabled',
+      message: 'Proveedores externos GDELT y RSS desactivados (JOBS_ENABLED=false). Cargá cada tema manualmente en /admin.',
+    });
+  }
   return runBoundedProposalsGeneration();
 }
