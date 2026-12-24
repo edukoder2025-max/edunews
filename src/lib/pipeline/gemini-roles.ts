@@ -156,9 +156,9 @@ export function sanitizeUntrustedExternalText(input: string, maxChars = 6_000): 
   return input
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<\/?DATO_EXTERNO_NO_CONFIABLE>/gi, '[etiqueta_removida]')
     .replace(/<[^>]+>/g, ' ')
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, ' ')
-    .replace(/<\/?DATO_EXTERNO_NO_CONFIABLE>/gi, '[etiqueta_removida]')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, maxChars);

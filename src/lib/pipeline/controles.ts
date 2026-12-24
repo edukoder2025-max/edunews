@@ -334,7 +334,7 @@ export async function ejecutarControlesPostVerificacion(
   const hallazgos: ValidatedHallazgoEntry[] = verificacion.hallazgos.map((h) => {
     const snap = sourceCache.get(h.fuente_url);
     const isMedia = isMediaOutletSource(h.fuente_url, '');
-    if (!snap?.ok || isMedia || (!validPrimaryUrls.has(h.fuente_url) && validPrimaryUrls.size > 0)) {
+    if (!snap?.ok || isMedia || !validPrimaryUrls.has(h.fuente_url)) {
       return {
         ...h,
         validado_en_codigo: false,
