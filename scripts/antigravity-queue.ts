@@ -109,14 +109,17 @@ function createWorkerRepo(db: SupabaseClient): PipelineRepository {
 }
 
 async function cmdOutlets(db: SupabaseClient): Promise<void> {
-  const recent = await listRecentPublishedOutletsFromClient(db, 30);
-  const distribution = computeOutletDistribution(recent);
-  const { data: queuedRows } = await db
+  const { data: queuedRows, error: qErr } = await db
     .from('pipeline_ejecuciones')
     .select('id,medio,url_canonica,titular_pieza,encuadre,creado_en')
     .in('estado', ['tema_cargado', 'pendiente_humano', 'necesita_humano'])
     .order('creado_en', { ascending: false })
     .limit(50);
+  if (qErr) {
+    throw new Error(`Error consultando medios/cola en Supabase: ${qErr.message}`);
+  }
+  const recent = await listRecentPublishedOutletsFromClient(db, 30);
+  const distribution = computeOutletDistribution(recent);
 
   console.log(
     JSON.stringify(
