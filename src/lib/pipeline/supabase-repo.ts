@@ -112,7 +112,11 @@ export function createSupabasePipelineRepository(): PipelineRepository {
         .insert(input)
         .select('id,slug_informe,estado,etapa,ciclos,url_pieza,url_canonica,url_hash,medio,medio_slug,publicado_segun_medio,visto_por_sistema,observaciones_editor,citas_editor,fuentes_editor,genero,titular_pieza,encuadre,lectura_automatica,robots_permitido,tokens_por_clave,errores,motivo_cierre,pausa_clave_rol,pausa_motivo,informe_id,aprobado_por,aprobado_en,creado_en,actualizado_en')
         .single();
-      if (error || !data) throw new Error('pipeline_create_execution_failed');
+      if (error || !data) {
+        throw new Error(
+          `pipeline_create_execution_failed: ${error?.code ?? 'no_data'} ${error?.message ?? ''}`.trim(),
+        );
+      }
       return data as unknown as StoredExecutionRecord;
     },
 
@@ -123,7 +127,11 @@ export function createSupabasePipelineRepository(): PipelineRepository {
         .eq('id', id)
         .select('id,slug_informe,estado,etapa,ciclos,url_pieza,url_canonica,url_hash,medio,medio_slug,publicado_segun_medio,visto_por_sistema,observaciones_editor,citas_editor,fuentes_editor,genero,titular_pieza,encuadre,lectura_automatica,robots_permitido,tokens_por_clave,errores,motivo_cierre,pausa_clave_rol,pausa_motivo,informe_id,aprobado_por,aprobado_en,creado_en,actualizado_en')
         .single();
-      if (error || !data) throw new Error('pipeline_update_execution_failed');
+      if (error || !data) {
+        throw new Error(
+          `pipeline_update_execution_failed: ${error?.code ?? 'no_data'} ${error?.message ?? ''}`.trim(),
+        );
+      }
       return data as unknown as StoredExecutionRecord;
     },
 
@@ -225,7 +233,12 @@ export function createSupabasePipelineRepository(): PipelineRepository {
         .select('id')
         .order('actualizado_en', { ascending: false })
         .limit(80);
-      if (error || !data) return [];
+      if (error) {
+        throw new Error(
+          `pipeline_list_executions_failed: ${error.code ?? 'error'} ${error.message ?? ''}`.trim(),
+        );
+      }
+      if (!data) return [];
       const snapshots = await Promise.all(data.map((r) => this.getExecutionFull(String(r.id))));
       return snapshots.filter((s): s is FullExecutionSnapshot => s !== null);
     },

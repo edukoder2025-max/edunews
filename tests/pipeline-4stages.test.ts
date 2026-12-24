@@ -1002,5 +1002,8 @@ describe('Pipeline de 4 etapas (100% mockeado, sin red real)', () => {
       const src = await readFile(new URL(rel, import.meta.url), 'utf8');
       assert.match(src, /NEWS_PROVIDERS_ENABLED/, `${rel} debe bloquear proveedores externos por defecto`);
     }
+    const repoSrc = await readFile(new URL('../src/lib/pipeline/supabase-repo.ts', import.meta.url), 'utf8');
+    assert.match(repoSrc, /pipeline_list_executions_failed:/);
+    assert.match(repoSrc, /pipeline_create_execution_failed:/);
   });
 });

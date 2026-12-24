@@ -21,7 +21,7 @@ function json(status: number, body: unknown): Response {
 
 function isMissingPipelineSchemaError(error: unknown): boolean {
   const msg = error instanceof Error ? error.message : String(error ?? '');
-  return /42P01|PGRST205|pipeline_ejecuciones|pipeline_llamadas|schema cache/i.test(msg);
+  return /42P01|PGRST205|pipeline_ejecuciones|pipeline_llamadas|criticas_informe|schema cache/i.test(msg);
 }
 
 export async function GET(request: Request): Promise<Response> {
@@ -75,7 +75,7 @@ export async function GET(request: Request): Promise<Response> {
       return json(200, {
         ok: true,
         schemaReady: false,
-        migrationPending: '0006_pipeline_4_etapas.sql',
+        migrationPending: '0005_strict_publish_guards_and_criticas.sql + 0006_pipeline_4_etapas.sql',
         actorEmail: actor,
         executions: [],
         concentration: computeOutletDistribution(recentOutlets),

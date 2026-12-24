@@ -410,9 +410,9 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
         </p>
         {data && !data.schemaReady && (
           <div className="validator-panel error" role="alert">
-            <strong>Falta aplicar la migración en Supabase ({data.migrationPending}):</strong>
+            <strong>Falta aplicar migraciones en Supabase ({data.migrationPending}):</strong>
             <p>
-              Hacé un respaldo previo (<code>pg_dump</code>, ya que el plan Free no genera backups automáticos) antes de aplicar <code>0006_pipeline_4_etapas.sql</code>.
+              Hacé un respaldo previo (<code>pg_dump</code>, ya que el plan Free no genera backups automáticos) antes de aplicar en orden <code>0005_strict_publish_guards_and_criticas.sql</code> y <code>0006_pipeline_4_etapas.sql</code>.
             </p>
           </div>
         )}
