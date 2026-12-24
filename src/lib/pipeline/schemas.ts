@@ -1,0 +1,245 @@
+import { z } from 'zod';
+import { esNombreRevisorHumano, sanitizeSourceUrl } from '../editorial-schemas';
+
+const contarPalabras = (value: string): number =>
+  value.trim() === '' ? 0 : value.trim().split(/\s+/u).filter(Boolean).length;
+
+export const HttpsUrlSchema = z
+  .string()
+  .trim()
+  .transform(sanitizeSourceUrl)
+  .pipe(
+    z
+      .string()
+      .url('La URL debe ser válida')
+      .refine((u) => /^https:\/\//i.test(u), 'Solo se admiten enlaces HTTPS'),
+  );
+
+export const EstadoPipelineSchema = z.enum([
+  'tema_cargado',
+  'preflight_ok',
+  'analizado',
+  'verificado',
+  'redactado',
+  'auditado',
+  'pendiente_humano',
+  'publicado',
+  'sin_base',
+  'sin_hallazgos',
+  'descartado_por_genero',
+  'necesita_humano',
+  'descartado',
+]);
+
+export type EstadoPipeline = z.infer<typeof EstadoPipelineSchema>;
+
+export const ESTADOS_ARCHIVADOS = new Set<EstadoPipeline>([
+  'sin_base',
+  'sin_hallazgos',
+  'descartado_por_genero',
+  'descartado',
+]);
+
+export const PipelineRolSchema = z.enum(['ANALISTA', 'VERIFICADOR', 'REDACTOR', 'AUDITOR']);
+export type PipelineRol = z.infer<typeof PipelineRolSchema>;
+
+export const PipelineGeneroSchema = z.enum([
+  'noticia_dura',
+  'analisis',
+  'opinion',
+  'entretenimiento_celebridades',
+  'otro',
+]);
+export type PipelineGenero = z.infer<typeof PipelineGeneroSchema>;
+
+export const PreflightInputSchema = z.object({
+  url: HttpsUrlSchema,
+  medio: z.string().trim().min(2, 'Seleccioná un medio curado').max(120),
+  publicado_segun_medio: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'La fecha de publicación del medio (YYYY-MM-DD) es obligatoria'),
+  observaciones: z.array(z.string().trim().min(5).max(500)).max(8).optional().default([]),
+  citas_cortas: z
+    .array(
+      z.object({
+        texto: z
+          .string()
+          .trim()
+          .min(3)
+          .refine((t) => contarPalabras(t) <= 15, 'Cita breve: máximo 15 palabras'),
+        url: HttpsUrlSchema,
+      }),
+    )
+    .max(6)
+    .optional()
+    .default([]),
+  fuentes_editor: z
+    .array(
+      z.object({
+        url: HttpsUrlSchema,
+        clase: z.enum(['fuente_primaria', 'cobertura_analizada', 'contexto']).default('fuente_primaria'),
+        organismo: z.string().trim().min(2).max(120),
+        fecha_documento: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        revisada_por: z
+          .string()
+          .trim()
+          .refine((v) => esNombreRevisorHumano(v), 'revisada_por exige nombre humano real')
+          .nullable()
+          .optional(),
+      }),
+    )
+    .max(6)
+    .optional()
+    .default([]),
+  titular_orientativo: z.string().trim().min(3).max(240).optional(),
+});
+
+export type PreflightInput = z.infer<typeof PreflightInputSchema>;
+
+// ETAPA 1 — ANALISTA
+export const AnalistaAfirmacionSchema = z.object({
+  id: z.string().trim().min(1).max(20),
+  texto: z
+    .string()
+    .trim()
+    .min(5)
+    .refine((t) => contarPalabras(t) <= 30, 'La afirmación debe parafrasearse en máximo 30 palabras'),
+  tipo: z.enum(['hecho', 'cifra', 'atribucion', 'inferencia']),
+  cita_corta: z
+    .string()
+    .trim()
+    .min(3)
+    .refine((t) => contarPalabras(t) <= 15, 'Cita literal de máximo 15 palabras')
+    .nullable(),
+  verificable_con: z.string().trim().min(3).max(260),
+});
+
+export const AnalistaOutputSchema = z.object({
+  genero: PipelineGeneroSchema,
+  titular_pieza: z.string().trim().min(3).max(300),
+  afirmaciones: z.array(AnalistaAfirmacionSchema).max(15),
+  encuadre: z.object({
+    voces: z.array(z.string().trim().min(1).max(140)).max(20),
+    lenguaje_cargado: z.array(z.string().trim().min(1).max(140)).max(20),
+    omisiones_sospechadas: z.array(z.string().trim().min(1).max(240)).max(15),
+  }),
+  fuentes_primarias_candidatas: z
+    .array(
+      z.object({
+        descripcion: z.string().trim().min(3).max(260),
+        organismo: z.string().trim().min(2).max(140),
+        url: HttpsUrlSchema.nullable(),
+      }),
+    )
+    .max(10),
+  recomendacion: z.enum(['continuar', 'descartar_por_genero', 'descartar_sin_verificable']),
+});
+
+export type AnalistaOutput = z.infer<typeof AnalistaOutputSchema>;
+
+// ETAPA 2 — VERIFICADOR
+export const LibroEntradaSchema = z.object({
+  afirmacion_id: z.string().trim().min(1).max(20),
+  evidencia: z.object({
+    fuente_url: HttpsUrlSchema,
+    ubicacion: z.string().trim().min(2).max(200),
+    cita_corta: z
+      .string()
+      .trim()
+      .min(3)
+      .refine((t) => contarPalabras(t) <= 15, 'La cita corta no puede superar 15 palabras')
+      .nullable(),
+    dato: z.string().trim().min(2).max(400),
+  }),
+  estado: z.enum(['documentado', 'atribuido', 'inferido', 'no_verificado', 'contradice']),
+  nota: z.string().trim().max(400).default(''),
+});
+
+export const VerificadorCifraSchema = z.object({
+  valor: z.string().trim().min(1).max(80),
+  unidad: z.string().trim().min(1).max(80),
+  periodo: z.string().trim().min(1).max(80),
+  base_comparativa: z.string().trim().max(200).default(''),
+  fuente_url: HttpsUrlSchema,
+});
+
+export const VerificadorFuenteSchema = z.object({
+  url: HttpsUrlSchema,
+  clase: z.enum(['fuente_primaria', 'cobertura_analizada', 'contexto']),
+  organismo: z.string().trim().min(2).max(140),
+  fecha_documento: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+});
+
+export const VerificadorHallazgoSchema = z.object({
+  tipo: z.enum(['error_factual', 'omision_relevante', 'encuadre_discutible', 'consistente']),
+  afirmacion_id: z.string().trim().min(1).max(20),
+  dato_correcto: z.string().trim().min(4).max(450),
+  fuente_url: HttpsUrlSchema,
+  gravedad: z.enum(['alta', 'media', 'baja']),
+});
+
+export const VerificadorOutputSchema = z.object({
+  libro: z.array(LibroEntradaSchema).max(25),
+  cifras: z.array(VerificadorCifraSchema).max(20),
+  fuentes: z.array(VerificadorFuenteSchema).max(15),
+  hallazgos: z.array(VerificadorHallazgoSchema).max(20),
+  veredicto: z.enum(['con_hallazgos', 'sin_hallazgos', 'sin_base']),
+});
+
+export type LibroEntrada = z.infer<typeof LibroEntradaSchema>;
+export type VerificadorCifra = z.infer<typeof VerificadorCifraSchema>;
+export type VerificadorFuente = z.infer<typeof VerificadorFuenteSchema>;
+export type VerificadorHallazgo = z.infer<typeof VerificadorHallazgoSchema>;
+export type VerificadorOutput = z.infer<typeof VerificadorOutputSchema>;
+
+// ETAPA 3 — REDACTOR
+export const RedactorDraftSchema = z.object({
+  formato: z.enum(['informe', 'nota_breve']),
+  titulo: z.string().trim().min(5).max(90),
+  bajada: z
+    .string()
+    .trim()
+    .min(5)
+    .refine((b) => contarPalabras(b) <= 35, 'La bajada admite hasta 35 palabras'),
+  parrafos: z.array(z.string().trim().min(20)).min(4).max(7),
+});
+
+export const RedactorNotasInsuficientesSchema = z.object({
+  error: z.literal('notas_insuficientes'),
+});
+
+export const RedactorResponseSchema = z.union([RedactorDraftSchema, RedactorNotasInsuficientesSchema]);
+export type RedactorDraft = z.infer<typeof RedactorDraftSchema>;
+
+// ETAPA 4 — AUDITORA
+export const PuntajesAuditoriaSchema = z.object({
+  fidelidad: z.number().min(0).max(10),
+  neutralidad: z.number().min(0).max(10),
+  cautela: z.number().min(0).max(10),
+  aporte: z.number().min(0).max(10),
+  fuentes: z.number().min(0).max(10),
+  claridad: z.number().min(0).max(10),
+});
+
+export const AuditorOutputSchema = z.object({
+  veredicto: z.enum(['aprobado', 'corregir', 'rechazar']),
+  puntajes: PuntajesAuditoriaSchema,
+  problemas: z
+    .array(
+      z.object({
+        fragmento: z.string().trim().min(1).max(400),
+        motivo: z.string().trim().min(3).max(400),
+      }),
+    )
+    .max(20),
+  objeciones_fuertes: z.array(z.string().trim().min(3).max(400)).max(15),
+  instrucciones_correccion: z.array(z.string().trim().min(3).max(400)).max(20),
+  resumen_para_dueno: z
+    .string()
+    .trim()
+    .min(5)
+    .refine((s) => contarPalabras(s) <= 40, 'El resumen para el dueño admite hasta 40 palabras'),
+});
+
+export type AuditorOutput = z.infer<typeof AuditorOutputSchema>;
+export type PuntajesAuditoria = z.infer<typeof PuntajesAuditoriaSchema>;
