@@ -46,7 +46,27 @@ const httpsUrlSchema = z
       .refine((u) => /^https:\/\//i.test(u), 'La URL debe usar HTTPS'),
   );
 
-export const ClaseFuente = z.enum(['fuente_primaria', 'cobertura_analizada', 'contexto']);
+export const ClaseFuente = z.enum([
+  'fuente_primaria',
+  'fuente_declarativa',
+  'cobertura_analizada',
+  'contexto',
+]);
+
+export function sourceClassLabel(clase?: z.infer<typeof ClaseFuente> | string | null): string {
+  switch (clase) {
+    case 'fuente_primaria':
+      return 'Fuente primaria';
+    case 'fuente_declarativa':
+      return 'Fuente declarativa';
+    case 'cobertura_analizada':
+      return 'Cobertura analizada';
+    case 'contexto':
+      return 'Contexto';
+    default:
+      return 'Fuente';
+  }
+}
 export const FormatoSchema = z.enum(['informe', 'nota_breve']);
 export const GeneroSchema = z.enum(['noticia_dura', 'reportaje', 'entrevista', 'opinion', 'gacetilla']);
 export const GeneroPiezaSchema = z.enum([

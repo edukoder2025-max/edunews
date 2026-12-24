@@ -1,4 +1,5 @@
 import { assertSafePublicHttpsUrl } from '../editorial-preanalysis';
+import { isLowValueCritiqueText } from '../editorial-validator';
 import { CURATED_OUTLETS } from './preflight';
 import type {
   VerificadorCifra,
@@ -222,21 +223,36 @@ export async function ejecutarControlesPostVerificacion(
     sourceCache.set(url, await fetchSourceSnapshotTransient(url, options));
   }
 
-  // Control 1, 4 y 5 sobre fuentes.
+  // Control 1, 4, 5 y anacronismo (Regla 4.1) sobre fuentes.
+  const anachronisticUrls = new Set<string>();
   const fuentes: ValidatedFuenteEntry[] = verificacion.fuentes.map((f) => {
     const snap = sourceCache.get(f.url);
-    const isMedia = f.clase === 'fuente_primaria' && isMediaOutletSource(f.url, f.organismo);
-    const plausible = !isMedia && (f.clase !== 'fuente_primaria' || isPlausibleDomainForOrganism(f.url, f.organismo));
-    if (isMedia) {
-      erroresControl.push(`Fuente primaria rechazada por ser medio de comunicación: ${f.organismo} (${f.url}).`);
+    const isMediaSource =
+      (f.clase === 'fuente_primaria' || f.clase === 'fuente_declarativa')
+      && isMediaOutletSource(f.url, f.organismo);
+    const plausible =
+      !isMediaSource
+      && (f.clase !== 'fuente_primaria' || isPlausibleDomainForOrganism(f.url, f.organismo));
+    if (isMediaSource) {
+      erroresControl.push(`Fuente rechazada por ser medio de comunicación: ${f.organismo} (${f.url}).`);
     } else if (!snap?.ok) {
       erroresControl.push(`La fuente ${f.url} no respondió HTTP 200 (status ${snap?.status ?? 0}).`);
     } else if (!plausible) {
       erroresControl.push(`Dominio no plausible para el organismo "${f.organismo}": ${f.url}.`);
     }
+    if (
+      f.clase === 'fuente_primaria'
+      && /^\d{4}-\d{2}-\d{2}$/.test(options.publicadoSegunMedio)
+      && f.fecha_documento > options.publicadoSegunMedio
+    ) {
+      anachronisticUrls.add(f.url);
+      erroresControl.push(
+        `Anacronismo (Regla 4.1): el documento primario ${f.url} (${f.fecha_documento}) es posterior a la nota (${options.publicadoSegunMedio}).`,
+      );
+    }
     return {
       ...f,
-      clase: isMedia ? 'cobertura_analizada' : f.clase,
+      clase: isMediaSource ? 'cobertura_analizada' : f.clase,
       http_status: snap?.status ?? null,
       dominio_plausible: plausible,
       visto_por_sistema: vistoPorSistema,
@@ -338,10 +354,26 @@ export async function ejecutarControlesPostVerificacion(
 
   const validLibroIds = new Set(libro.filter((l) => l.validado_en_codigo).map((l) => `${l.afirmacion_id}::${l.evidencia.fuente_url}`));
 
-  // Control 6 sobre hallazgos.
+  // Control 6 sobre hallazgos (incluye Regla 4.1 anacronismo en omisiones y Regla 4.11 críticas de bajo valor).
   const hallazgos: ValidatedHallazgoEntry[] = verificacion.hallazgos.map((h) => {
     const snap = sourceCache.get(h.fuente_url);
     const isMedia = isMediaOutletSource(h.fuente_url, '');
+    if (h.tipo !== 'consistente' && isLowValueCritiqueText(h.dato_correcto)) {
+      return {
+        ...h,
+        validado_en_codigo: false,
+        motivo_invalidacion:
+          'Crítica de bajo valor (Regla 4.11): "no enlaza" o "no incluye el anexo" no justifica un informe.',
+      };
+    }
+    if (h.tipo === 'omision_relevante' && anachronisticUrls.has(h.fuente_url)) {
+      return {
+        ...h,
+        validado_en_codigo: false,
+        motivo_invalidacion:
+          'Anacronismo (Regla 4.1): el documento oficial fue publicado después de la nota analizada.',
+      };
+    }
     if (!snap?.ok || isMedia || !validPrimaryUrls.has(h.fuente_url)) {
       return {
         ...h,

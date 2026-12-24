@@ -15,6 +15,7 @@ export interface Borrador {
   genero?: Genero;
   titulo: string;
   bajada: string;
+  meta_descripcion?: string;
   parrafos: string[]; // en el orden de los bloques definidos en REGLAS
   tabla_contraste?: FilaContrasteValidar[];
 }
@@ -152,6 +153,37 @@ export const FRASES_RELLENO_EVALUATIVO: readonly string[] = [
   'cumple correctamente',
 ];
 
+// Regla 4.11 (Instrucciones Maestras): críticas de bajo valor que no justifican un informe ni reemplazan evidencia.
+export const CRITICAS_BAJO_VALOR_PATTERNS: readonly RegExp[] = [
+  /\bno\s+enlaza(?:n)?\s+(?:la|el|a\s+la|al|su)?\s*(?:fuente|norma|resoluci[oó]n|decreto|ley|informe|texto|documento|link|enlace)\b/i,
+  /\bomite(?:n)?\s+enlazar\b/i,
+  /\bfalta\s+(?:el\s+)?enlace\s+(?:a\s+la|al)\b/i,
+  /\bno\s+incluye(?:n)?\s+(?:el|los)\s+anexos?\b/i,
+  /\bsin\s+incluir\s+(?:el|los)\s+anexos?\b/i,
+];
+
+const META_AUTOELOGIO_RE =
+  /\b(an[aá]lisis riguroso|rigurosa auditor[ií]a|auditor[ií]a rigurosa|m[aá]xima precisi[oó]n|investigaci[oó]n exhaustiva|an[aá]lisis exhaustivo|imparcialidad absoluta)\b/i;
+
+export function isLowValueCritiqueText(text: string): boolean {
+  return CRITICAS_BAJO_VALOR_PATTERNS.some((re) => re.test(text));
+}
+
+export function validarMetaDescripcionCompleta(desc: string): { ok: boolean; error?: string } {
+  const clean = desc.trim().replace(/\s+/g, ' ');
+  if (!clean) return { ok: false, error: 'La meta descripción está vacía.' };
+  if (clean.length > 155) {
+    return { ok: false, error: `Meta descripción de ${clean.length} caracteres (máximo 155).` };
+  }
+  if (/(\.\.\.|…)$/u.test(clean) || !/[.!?]$/u.test(clean)) {
+    return { ok: false, error: 'La meta descripción debe cerrar como oración completa sin cortarse.' };
+  }
+  if (META_AUTOELOGIO_RE.test(clean)) {
+    return { ok: false, error: 'La meta descripción no debe incluir autoelogios ("análisis riguroso", etc.).' };
+  }
+  return { ok: true };
+}
+
 const NO_ES_PERSONA_INICIO = new Set([
   'informe', 'nota', 'auditoria', 'boletin', 'ministerio', 'secretaria', 'direccion', 'subsecretaria',
   'instituto', 'fundacion', 'universidad', 'tribunal', 'corte', 'juzgado', 'fiscalia', 'comision',
@@ -285,6 +317,12 @@ export function validarBorrador(
 
   if (b.titulo.length === 0 || b.titulo.length > 90) errores.push('El título debe tener entre 1 y 90 caracteres.');
   if (contarPalabras(b.bajada) > 35) errores.push('La bajada supera las 35 palabras.');
+  if (typeof b.meta_descripcion === 'string' && b.meta_descripcion.trim().length > 0) {
+    const metaCheck = validarMetaDescripcionCompleta(b.meta_descripcion);
+    if (!metaCheck.ok && metaCheck.error) {
+      errores.push(metaCheck.error);
+    }
+  }
 
   const tablaTexto = Array.isArray(b.tabla_contraste)
     ? b.tabla_contraste.map((f) => `${f.dimension} ${f.lo_que_dice_el_medio ?? f.medio ?? ''} ${f.evidencia}`).join('\n')
@@ -305,6 +343,12 @@ export function validarBorrador(
 
   for (const re of FRASES_PROHIBIDAS) if (re.test(todo)) errores.push(`Frase prohibida: ${re}`);
   for (const re of ATRIBUCION_DE_INTENCION) if (re.test(todo)) errores.push(`Atribución de intención o acusación sin base: ${re}`);
+  for (const re of CRITICAS_BAJO_VALOR_PATTERNS) {
+    if (re.test(todo)) {
+      errores.push(`Crítica de bajo valor no permitida (Regla 4.11): evitá señalar que la nota "no enlaza" o "no incluye el anexo" sin contradicción material.`);
+      break;
+    }
+  }
   if (b.parrafos[0] && APERTURAS_PROHIBIDAS.some((re) => re.test(b.parrafos[0]!))) {
     errores.push('Apertura prohibida (fórmula repetida).');
   }

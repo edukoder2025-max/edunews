@@ -42,6 +42,7 @@ export interface PublishedReport {
   genero: GeneroPeriodistico | null;
   generoPieza?: GeneroPieza | null;
   bajada: string;
+  metaDescripcion?: string | null;
   titularAnalizado: string | null;
   parrafos: string[];
   tablaContraste: TablaContrasteFila[];
@@ -81,7 +82,12 @@ function httpsUrl(value: unknown): value is string {
 }
 
 function validClase(value: unknown): value is ClaseFuenteType {
-  return value === 'fuente_primaria' || value === 'cobertura_analizada' || value === 'contexto';
+  return (
+    value === 'fuente_primaria'
+    || value === 'fuente_declarativa'
+    || value === 'cobertura_analizada'
+    || value === 'contexto'
+  );
 }
 
 function validFormato(value: unknown): Formato {
@@ -193,6 +199,7 @@ export function parsePublishedInforme(row: RawInformeRow): PublishedReport {
   let genero: GeneroPeriodistico | null = validGenero(row.genero);
   let generoPieza: GeneroPieza | null = validGeneroPieza(row.genero_pieza);
   let bajada = typeof row.bajada === 'string' ? row.bajada.trim() : '';
+  let decodedMeta: string | null = null;
   let titularAnalizado: string | null = null;
   let parrafos: string[] = [];
   let tablaContraste: TablaContrasteFila[] = [];
@@ -213,6 +220,7 @@ export function parsePublishedInforme(row: RawInformeRow): PublishedReport {
       genero?: unknown;
       genero_pieza?: unknown;
       bajada?: unknown;
+      meta_descripcion?: unknown;
       parrafos?: unknown;
       tabla_contraste?: unknown;
       criterios_aplicados?: unknown;
@@ -235,6 +243,9 @@ export function parsePublishedInforme(row: RawInformeRow): PublishedReport {
       generoPieza = generoPieza ?? validGeneroPieza(decoded.genero_pieza) ?? validGeneroPieza(decoded.notas_editor?.genero_pieza);
       if (!bajada && typeof decoded.bajada === 'string') {
         bajada = decoded.bajada.trim();
+      }
+      if (typeof decoded.meta_descripcion === 'string' && decoded.meta_descripcion.trim()) {
+        decodedMeta = decoded.meta_descripcion.trim();
       }
       if (decoded.notas_editor && typeof decoded.notas_editor.titular_analizado === 'string' && decoded.notas_editor.titular_analizado.trim()) {
         titularAnalizado = decoded.notas_editor.titular_analizado.trim();
@@ -353,6 +364,9 @@ export function parsePublishedInforme(row: RawInformeRow): PublishedReport {
     genero,
     generoPieza,
     bajada,
+    metaDescripcion: typeof (row as { meta_descripcion?: unknown }).meta_descripcion === 'string'
+      ? String((row as { meta_descripcion?: unknown }).meta_descripcion)
+      : (typeof decodedMeta === 'string' ? decodedMeta : null),
     titularAnalizado,
     parrafos,
     tablaContraste,

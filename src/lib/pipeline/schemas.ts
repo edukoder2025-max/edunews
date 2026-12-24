@@ -16,15 +16,19 @@ export const HttpsUrlSchema = z
   );
 
 export const EstadoPipelineSchema = z.enum([
+  'candidata',
+  'aprobada_por_humano',
   'tema_cargado',
   'preflight_ok',
   'analizado',
   'verificado',
+  'borrador',
   'redactado',
   'auditado',
   'pendiente_humano',
   'publicado',
   'sin_base',
+  'fuente_no_localizada',
   'sin_hallazgos',
   'descartado_por_genero',
   'necesita_humano',
@@ -52,6 +56,42 @@ export const PipelineGeneroSchema = z.enum([
 ]);
 export type PipelineGenero = z.infer<typeof PipelineGeneroSchema>;
 
+// Afirmación verificable compartida por Radar (Etapa 0) y Analista (Etapa 1).
+export const AnalistaAfirmacionSchema = z.object({
+  id: z.string().trim().min(1).max(20),
+  texto: z
+    .string()
+    .trim()
+    .min(5)
+    .refine((t) => contarPalabras(t) <= 30, 'La afirmación debe parafrasearse en máximo 30 palabras'),
+  tipo: z.enum(['hecho', 'cifra', 'atribucion', 'inferencia']),
+  cita_corta: z
+    .string()
+    .trim()
+    .min(3)
+    .refine((t) => contarPalabras(t) <= 15, 'Cita literal de máximo 15 palabras')
+    .nullable(),
+  verificable_con: z.string().trim().min(3).max(260),
+});
+
+export const RadarPuntajeSchema = z.object({
+  verificabilidad: z.number().min(0).max(30),
+  relevancia_publica: z.number().min(0).max(25),
+  riqueza_contraste: z.number().min(0).max(20),
+  novedad: z.number().min(0).max(15),
+  equilibrio: z.number().min(0).max(10),
+  total: z.number().min(0).max(100),
+});
+
+export type RadarPuntaje = z.infer<typeof RadarPuntajeSchema>;
+
+export const RadarDescartadaSchema = z.object({
+  url: z.string().trim().max(500).optional(),
+  medio: z.string().trim().min(1).max(120),
+  titular: z.string().trim().max(240).optional(),
+  motivo: z.string().trim().min(3).max(320),
+});
+
 export const PreflightInputSchema = z.object({
   url: HttpsUrlSchema,
   medio: z.string().trim().min(2, 'Seleccioná un medio curado').max(120),
@@ -77,7 +117,9 @@ export const PreflightInputSchema = z.object({
     .array(
       z.object({
         url: HttpsUrlSchema,
-        clase: z.enum(['fuente_primaria', 'cobertura_analizada', 'contexto']).default('fuente_primaria'),
+        clase: z
+          .enum(['fuente_primaria', 'fuente_declarativa', 'cobertura_analizada', 'contexto'])
+          .default('fuente_primaria'),
         organismo: z.string().trim().min(2).max(120),
         fecha_documento: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
         revisada_por: z
@@ -95,6 +137,15 @@ export const PreflightInputSchema = z.object({
   enfoque_profesional: z.array(z.string().trim().min(2).max(140)).max(8).optional().default([]),
   prioridad: z.enum(['normal', 'alta']).optional().default('normal'),
   origen: z.enum(['manual', 'radar_diario']).optional().default('manual'),
+  estado_inicial: z.enum(['candidata', 'aprobada_por_humano', 'tema_cargado']).optional(),
+  genero_sugerido: PipelineGeneroSchema.optional(),
+  version_vista: z.string().trim().max(60).optional(),
+  afirmaciones_iniciales: z.array(AnalistaAfirmacionSchema).max(6).optional().default([]),
+  fuente_primaria_ubicacion: z.string().trim().min(3).max(300).optional(),
+  puntaje_radar: RadarPuntajeSchema.optional(),
+  hipotesis_neutral: z.string().trim().min(5).max(320).optional(),
+  riesgos: z.array(z.string().trim().min(3).max(220)).max(6).optional().default([]),
+  descartadas_lote: z.array(RadarDescartadaSchema).max(20).optional().default([]),
   motivo_seleccion: z.string().trim().min(5).max(320).optional(),
   lote_fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
@@ -102,22 +153,6 @@ export const PreflightInputSchema = z.object({
 export type PreflightInput = z.infer<typeof PreflightInputSchema>;
 
 // ETAPA 1 — ANALISTA
-export const AnalistaAfirmacionSchema = z.object({
-  id: z.string().trim().min(1).max(20),
-  texto: z
-    .string()
-    .trim()
-    .min(5)
-    .refine((t) => contarPalabras(t) <= 30, 'La afirmación debe parafrasearse en máximo 30 palabras'),
-  tipo: z.enum(['hecho', 'cifra', 'atribucion', 'inferencia']),
-  cita_corta: z
-    .string()
-    .trim()
-    .min(3)
-    .refine((t) => contarPalabras(t) <= 15, 'Cita literal de máximo 15 palabras')
-    .nullable(),
-  verificable_con: z.string().trim().min(3).max(260),
-});
 
 export const AnalistaOutputSchema = z.object({
   genero: PipelineGeneroSchema,
@@ -170,7 +205,7 @@ export const VerificadorCifraSchema = z.object({
 
 export const VerificadorFuenteSchema = z.object({
   url: HttpsUrlSchema,
-  clase: z.enum(['fuente_primaria', 'cobertura_analizada', 'contexto']),
+  clase: z.enum(['fuente_primaria', 'fuente_declarativa', 'cobertura_analizada', 'contexto']),
   organismo: z.string().trim().min(2).max(140),
   fecha_documento: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 });
@@ -188,7 +223,7 @@ export const VerificadorOutputSchema = z.object({
   cifras: z.array(VerificadorCifraSchema).max(20).optional().default([]),
   fuentes: z.array(VerificadorFuenteSchema).max(15).optional().default([]),
   hallazgos: z.array(VerificadorHallazgoSchema).max(20).optional().default([]),
-  veredicto: z.enum(['con_hallazgos', 'sin_hallazgos', 'sin_base']),
+  veredicto: z.enum(['con_hallazgos', 'sin_hallazgos', 'sin_base', 'fuente_no_localizada']),
 });
 
 export type LibroEntrada = z.infer<typeof LibroEntradaSchema>;
@@ -206,6 +241,8 @@ export const RedactorDraftSchema = z.object({
     .trim()
     .min(5)
     .refine((b) => contarPalabras(b) <= 35, 'La bajada admite hasta 35 palabras'),
+  meta_descripcion: z.string().trim().min(10).max(155).optional(),
+  derecho_a_replica: z.string().trim().max(1500).nullable().optional(),
   parrafos: z.array(z.string().trim().min(20)).min(4).max(7),
 });
 
