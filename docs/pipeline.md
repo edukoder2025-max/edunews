@@ -92,8 +92,8 @@ En cualquier etapa con API (`analizado`, `verificado`, `redactado`, `auditado`),
 | `LEGACY_GENERATOR_ENABLED` | Endpoints del generador antiguo | `false` (reemplazado) |
 | `GEMINI_KEY_ANALISTA` | Clave exclusiva del Analista (respaldo local no superpuesto: `GEMINI_API_KEY`) | Requerida en servidor |
 | `GEMINI_KEY_VERIFICADOR` | Clave exclusiva del Verificador (respaldo: `GEMINI_API_KEY_FALLBACK` / `GEMINI_BACKUP_API_KEY_1`) | Requerida en servidor |
-| `GEMINI_KEY_REDACTOR` | Clave exclusiva del Redactor (respaldo: `GEMINI_API_KEY_3` / `GEMINI_GENERADORA_API_KEY` / `GEMINI_BACKUP_API_KEY_2`) | Requerida en servidor |
-| `GEMINI_KEY_AUDITOR` | Clave exclusiva de la Auditora (respaldo: `GEMINI_API_KEY_4` / `GEMINI_EDITORA_API_KEY` / `GEMINI_BACKUP_API_KEY_3`) | Requerida en servidor |
+| `GEMINI_KEY_REDACTOR` | Clave exclusiva del Redactor (respaldo: `GEMINI_BACKUP_API_KEY_2` / `GEMINI_API_KEY_5`) | Requerida en servidor |
+| `GEMINI_KEY_AUDITOR` | Clave exclusiva de la Auditora (respaldo: `GEMINI_BACKUP_API_KEY_4` / `GEMINI_API_KEY_6`) | Requerida en servidor |
 | `GEMINI_MODEL_ANALISTA` | Modelo Etapa 1 | `gemini-3.5-flash-lite` (extracción rápida/económica) |
 | `GEMINI_MODEL_VERIFICADOR` | Modelo Etapa 2 | `gemini-3.8-flash` (contraste documental preciso) |
 | `GEMINI_MODEL_REDACTOR` | Modelo Etapa 3 | `gemini-3.8-flash` (estructura estricta de redacción) |
