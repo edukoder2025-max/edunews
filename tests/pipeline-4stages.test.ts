@@ -1714,6 +1714,66 @@ describe('Pipeline de 4 etapas (100% mockeado, sin red real)', () => {
     const vigia = await scanPublishedCorrections(fakeDb!);
     assert.equal(vigia.checkedCount, 0);
 
+    // Vigía debe ignorar Last-Modified dinámicos (~hora actual/Date) y detectar cambios reales estables.
+    const vigiaMockDb = {
+      from(table: string) {
+        if (table === 'informes') {
+          return {
+            select() { return this; },
+            eq() { return this; },
+            gte() { return this; },
+            order() { return this; },
+            limit: async () => ({
+              data: [{ id: 'inf-v1', slug: 'informe-test-vigia', titulo: 'Nota Vigía', publicado_en: '2026-12-20T12:00:00.000Z' }],
+              error: null,
+            }),
+          };
+        }
+        return {
+          select() { return this; },
+          in: async () => ({
+            data: [
+              { informe_id: 'inf-v1', url: 'https://www.argentina.gob.ar/dinamico', clase: 'fuente_primaria', organismo_o_medio: 'OrgDinamico' },
+              { informe_id: 'inf-v1', url: 'https://www.lanacion.com.ar/estable', clase: 'cobertura_analizada', organismo_o_medio: 'LA NACION' },
+              { informe_id: 'inf-v1', url: 'https://www.indec.gob.ar/timeout', clase: 'fuente_primaria', organismo_o_medio: 'INDEC' },
+            ],
+            error: null,
+          }),
+        };
+      },
+    } as unknown as Parameters<typeof scanPublishedCorrections>[0];
+
+    const nowFixed = new Date('2026-12-24T21:00:00.000Z');
+    const vigiaReal = await scanPublishedCorrections(vigiaMockDb, {
+      now: nowFixed,
+      fetcher: async (u) => {
+        const url = String(u);
+        if (url.includes('dinamico')) {
+          return new Response('', {
+            status: 200,
+            headers: {
+              date: 'Thu, 24 Dec 2026 21:00:00 GMT',
+              'last-modified': 'Thu, 24 Dec 2026 20:58:00 GMT',
+            },
+          });
+        }
+        if (url.includes('estable')) {
+          return new Response('', {
+            status: 200,
+            headers: {
+              date: 'Thu, 24 Dec 2026 21:00:00 GMT',
+              'last-modified': 'Mon, 21 Dec 2026 15:00:00 GMT',
+            },
+          });
+        }
+        throw new Error('timeout');
+      },
+    });
+    assert.equal(vigiaReal.ignoredDynamicLastModified, 1);
+    assert.equal(vigiaReal.unreachable.length, 1);
+    assert.equal(vigiaReal.proposals.length, 1);
+    assert.equal(vigiaReal.proposals[0]!.hallazgosCambio[0]!.organismoOMedio, 'LA NACION');
+
     const balance = await evaluateWeeklyBalance(fakeDb!);
     assert.equal(balance.proporcionConsistenteVsHallazgos.alertaSesgoSeleccion, false);
 

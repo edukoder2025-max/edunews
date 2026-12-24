@@ -264,14 +264,28 @@ export interface VigiaCorrectionProposal {
   textoCorreccionesSugerido: string;
 }
 
+export interface VigiaUnreachableSource {
+  slug: string;
+  url: string;
+  organismoOMedio: string;
+  motivo: string;
+}
+
 export async function scanPublishedCorrections(
   db: SupabaseClient,
   options?: { days?: number; fetcher?: typeof fetch; now?: Date },
-): Promise<{ checkedCount: number; proposals: VigiaCorrectionProposal[]; checkedAt: string }> {
+): Promise<{
+  checkedCount: number;
+  proposals: VigiaCorrectionProposal[];
+  unreachable: VigiaUnreachableSource[];
+  ignoredDynamicLastModified: number;
+  checkedAt: string;
+}> {
   const days = options?.days ?? 30;
   const now = options?.now ?? new Date();
   const cutoff = new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString();
   const fetcher = options?.fetcher ?? fetch;
+  const dynamicWindowMs = 15 * 60 * 1000;
 
   const { data: pubRows, error } = await db
     .from('informes')
@@ -282,7 +296,13 @@ export async function scanPublishedCorrections(
     .limit(50);
 
   if (error || !pubRows?.length) {
-    return { checkedCount: 0, proposals: [], checkedAt: now.toISOString() };
+    return {
+      checkedCount: 0,
+      proposals: [],
+      unreachable: [],
+      ignoredDynamicLastModified: 0,
+      checkedAt: now.toISOString(),
+    };
   }
 
   const ids = pubRows.map((r) => String(r.id));
@@ -292,9 +312,13 @@ export async function scanPublishedCorrections(
     .in('informe_id', ids);
 
   const proposals: VigiaCorrectionProposal[] = [];
+  const unreachable: VigiaUnreachableSource[] = [];
+  let ignoredDynamicLastModified = 0;
 
   for (const row of pubRows) {
     const id = String(row.id);
+    const slug = String(row.slug);
+    const titulo = String(row.titulo);
     const pubIso = String(row.publicado_en ?? '');
     const pubMs = Date.parse(pubIso);
     const sources = (fuentesRows ?? []).filter((f) => String(f.informe_id) === id);
@@ -320,27 +344,38 @@ export async function scanPublishedCorrections(
         }
         const lm = res.headers.get('last-modified');
         const lmMs = lm ? Date.parse(lm) : Number.NaN;
-        if (!Number.isNaN(lmMs) && !Number.isNaN(pubMs) && lmMs > pubMs + 6 * 60 * 60 * 1000) {
-          cambios.push({
-            clase: String(src.clase),
-            url,
-            organismoOMedio: String(src.organismo_o_medio),
-            detalle: `Encabezado Last-Modified (${new Date(lmMs).toISOString()}) posterior a la fecha de publicación del informe (${pubIso.slice(0, 10)}). Verificar si hubo fe de erratas o edición.`,
-          });
+        if (!Number.isNaN(lmMs) && !Number.isNaN(pubMs)) {
+          const dateHeader = res.headers.get('date');
+          const dateHeaderMs = dateHeader ? Date.parse(dateHeader) : Number.NaN;
+          const isDynamicNearServerDate =
+            !Number.isNaN(dateHeaderMs) && Math.abs(dateHeaderMs - lmMs) <= dynamicWindowMs;
+          const isDynamicNearNow = Math.abs(now.getTime() - lmMs) <= dynamicWindowMs;
+
+          if (isDynamicNearServerDate || isDynamicNearNow) {
+            ignoredDynamicLastModified += 1;
+            continue;
+          }
+
+          if (lmMs > pubMs + 6 * 60 * 60 * 1000) {
+            cambios.push({
+              clase: String(src.clase),
+              url,
+              organismoOMedio: String(src.organismo_o_medio),
+              detalle: `Encabezado Last-Modified (${new Date(lmMs).toISOString()}) posterior a la publicación (${pubIso.slice(0, 10)}) y estable frente a la hora de consulta.`,
+            });
+          }
         }
       } catch {
-        cambios.push({
-          clase: String(src.clase),
+        unreachable.push({
+          slug,
           url,
           organismoOMedio: String(src.organismo_o_medio),
-          detalle: 'No se pudo consultar la URL durante la vigilancia diaria.',
+          motivo: 'Timeout o error transitorio de red durante HEAD.',
         });
       }
     }
 
     if (cambios.length > 0) {
-      const slug = String(row.slug);
-      const titulo = String(row.titulo);
       proposals.push({
         informeId: id,
         slug,
@@ -355,6 +390,8 @@ export async function scanPublishedCorrections(
   return {
     checkedCount: pubRows.length,
     proposals,
+    unreachable,
+    ignoredDynamicLastModified,
     checkedAt: now.toISOString(),
   };
 }
