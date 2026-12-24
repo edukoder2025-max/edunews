@@ -216,6 +216,11 @@ function reconstructAnalistaFromSnapshot(snapshot: FullExecutionSnapshot): Anali
 }
 
 function reconstructInputFromExecution(execution: StoredExecutionRecord) {
+  const rawEnc = (execution.encuadre ?? {}) as Record<string, unknown>;
+  const enfoque = Array.isArray(rawEnc.enfoque_profesional)
+    ? rawEnc.enfoque_profesional.filter((x): x is string => typeof x === 'string')
+    : [];
+  const prioridad = rawEnc.prioridad === 'alta' ? ('alta' as const) : ('normal' as const);
   return {
     url: execution.url_pieza,
     medio: execution.medio,
@@ -224,6 +229,8 @@ function reconstructInputFromExecution(execution: StoredExecutionRecord) {
     citas_cortas: execution.citas_editor,
     fuentes_editor: execution.fuentes_editor,
     ...(execution.titular_pieza ? { titular_orientativo: execution.titular_pieza } : {}),
+    enfoque_profesional: enfoque,
+    prioridad,
   };
 }
 
@@ -998,6 +1005,60 @@ export async function advancePipelineOneStage(
   };
 
   try {
+    if (execution.estado === 'tema_cargado' || execution.estado === 'preflight_ok') {
+      const input = reconstructInputFromExecution(execution);
+      const e1 = await runEtapa1Analista(
+        {
+          input,
+          canonicalUrl: execution.url_canonica,
+          publicadoSegunMedio: execution.publicado_segun_medio,
+          transientText: null,
+        },
+        stageDeps,
+      );
+      const tokens = {
+        ...execution.tokens_por_clave,
+        ANALISTA: (execution.tokens_por_clave.ANALISTA ?? 0) + e1.tokensTotal,
+      };
+      await deps.repo.saveAfirmaciones(execution.id, e1.analista.afirmaciones, {
+        modelo: e1.modelo,
+        promptVersion: e1.promptVersion,
+      });
+
+      const enrichedEncuadre = {
+        ...execution.encuadre,
+        ...e1.analista.encuadre,
+        fuentes_primarias_candidatas: e1.analista.fuentes_primarias_candidatas,
+      };
+
+      if (e1.gateStatus !== 'continuar') {
+        execution = await deps.repo.updateExecution(execution.id, {
+          estado: e1.gateStatus,
+          etapa: 1,
+          genero: e1.analista.genero,
+          titular_pieza: e1.analista.titular_pieza,
+          encuadre: enrichedEncuadre,
+          tokens_por_clave: tokens,
+          motivo_cierre: e1.gateReason,
+          pausa_clave_rol: null,
+          pausa_motivo: null,
+        });
+        return { ok: true, execution, warnings: [], quotaWarnings };
+      }
+
+      execution = await deps.repo.updateExecution(execution.id, {
+        estado: 'analizado',
+        etapa: 1,
+        genero: e1.analista.genero,
+        titular_pieza: e1.analista.titular_pieza,
+        encuadre: enrichedEncuadre,
+        tokens_por_clave: tokens,
+        pausa_clave_rol: null,
+        pausa_motivo: null,
+      });
+      return { ok: true, execution, warnings: [], quotaWarnings };
+    }
+
     if (execution.estado === 'analizado') {
       const analista = reconstructAnalistaFromSnapshot(snapshot);
       const input = reconstructInputFromExecution(execution);
@@ -1152,6 +1213,230 @@ export async function advancePipelineOneStage(
     });
     return { ok: false, paused: true, execution, warnings: [], quotaWarnings, error: msg };
   }
+}
+
+/** Modo híbrido: ejecuta solo Etapa 0 (preflight) y guarda el encargo en cola para Antigravity (0 llamadas a Gemini). */
+export async function enqueuePipelineTopic(
+  rawInput: unknown,
+  deps: PipelineRunDeps,
+): Promise<PipelineExecutionOutcome> {
+  const quotaWarnings: PipelineQuotaWarning[] = [];
+  const recentOutlets = await deps.repo.listRecentPublishedOutlets(30);
+  const { input, preflight } = await runEtapa0Preflight(rawInput, {
+    recentOutlets,
+    findCachedByUrlHash: (hash) => deps.repo.findCachedByUrlHash(hash),
+    fetcher: deps.fetcher,
+    skipDnsLookup: deps.skipDnsLookup,
+    env: deps.env,
+    now: deps.now,
+  });
+
+  if (!preflight.ok || !input || !preflight.curatedOutlet) {
+    return {
+      ok: false,
+      execution: null,
+      preflight,
+      warnings: preflight.warnings,
+      quotaWarnings,
+      error: preflight.errors.join(' ') || 'Preflight fallido.',
+    };
+  }
+
+  const hybridEncuadre: Record<string, unknown> = {
+    modo: 'antigravity_hibrido',
+    enfoque_profesional: input.enfoque_profesional ?? [],
+    prioridad: input.prioridad ?? 'normal',
+  };
+
+  if (preflight.cachedExecution) {
+    const existing = await deps.repo.getExecutionFull(preflight.cachedExecution.ejecucionId);
+    if (existing) {
+      const canRequeueArchived = ['sin_base', 'sin_hallazgos', 'descartado', 'descartado_por_genero'].includes(
+        existing.execution.estado,
+      );
+      if (!canRequeueArchived) {
+        return {
+          ok: true,
+          cachedHit: true,
+          execution: existing.execution,
+          preflight,
+          warnings: [
+            ...preflight.warnings,
+            `Este artículo ya está en curso o publicado (estado: ${existing.execution.estado}).`,
+          ],
+          quotaWarnings,
+        };
+      }
+
+      const mergedObs = Array.from(
+        new Set([...existing.execution.observaciones_editor, ...input.observaciones]),
+      ).slice(0, 12);
+      const updated = await deps.repo.updateExecution(existing.execution.id, {
+        estado: 'tema_cargado',
+        etapa: 0,
+        observaciones_editor: mergedObs,
+        citas_editor: input.citas_cortas.length > 0 ? input.citas_cortas : existing.execution.citas_editor,
+        fuentes_editor: input.fuentes_editor.length > 0 ? input.fuentes_editor : existing.execution.fuentes_editor,
+        titular_pieza: input.titular_orientativo ?? existing.execution.titular_pieza,
+        encuadre: { ...existing.execution.encuadre, ...hybridEncuadre },
+        motivo_cierre: null,
+        pausa_clave_rol: null,
+        pausa_motivo: null,
+      });
+      return {
+        ok: true,
+        execution: updated,
+        preflight,
+        warnings: [...preflight.warnings, 'Ejecución archivada previa reenviada a la cola de Antigravity.'],
+        quotaWarnings,
+      };
+    }
+  }
+
+  const execution = await deps.repo.createExecution({
+    slug_informe: `informe-${randomUUID()}`,
+    estado: 'tema_cargado',
+    etapa: 0,
+    ciclos: 0,
+    url_pieza: input.url,
+    url_canonica: preflight.canonicalUrl,
+    url_hash: preflight.urlHash,
+    medio: preflight.curatedOutlet.name,
+    medio_slug: preflight.curatedOutlet.slug,
+    publicado_segun_medio: preflight.publicadoSegunMedio,
+    visto_por_sistema: preflight.vistoPorSistema,
+    observaciones_editor: input.observaciones,
+    citas_editor: input.citas_cortas,
+    fuentes_editor: input.fuentes_editor,
+    genero: null,
+    titular_pieza: input.titular_orientativo ?? null,
+    encuadre: hybridEncuadre,
+    lectura_automatica: preflight.lecturaAutomatica,
+    robots_permitido: preflight.robotsPermitido,
+    tokens_por_clave: {},
+    errores: [],
+    motivo_cierre: null,
+    pausa_clave_rol: null,
+    pausa_motivo: null,
+    informe_id: null,
+    aprobado_por: null,
+    aprobado_en: null,
+  });
+
+  return {
+    ok: true,
+    execution,
+    preflight,
+    warnings: preflight.warnings,
+    quotaWarnings,
+  };
+}
+
+/** Reenvía a la cola híbrida de Antigravity cualquier ejecución no publicada (p. ej. archivada en sin_base). */
+export async function requeueExecutionToAntigravity(
+  ejecucionId: string,
+  deps: PipelineRunDeps,
+): Promise<{ ok: boolean; execution: StoredExecutionRecord | null; error?: string }> {
+  const snapshot = await deps.repo.getExecutionFull(ejecucionId);
+  if (!snapshot) {
+    return { ok: false, execution: null, error: 'Ejecución no encontrada.' };
+  }
+  if (snapshot.execution.estado === 'publicado') {
+    return { ok: false, execution: snapshot.execution, error: 'Un informe ya publicado no se reencola.' };
+  }
+  const updated = await deps.repo.updateExecution(ejecucionId, {
+    estado: 'tema_cargado',
+    etapa: 0,
+    pausa_clave_rol: null,
+    pausa_motivo: null,
+    motivo_cierre: 'En cola para investigación documental con Antigravity.',
+    encuadre: {
+      ...snapshot.execution.encuadre,
+      modo: 'antigravity_hibrido',
+    },
+  });
+  return { ok: true, execution: updated };
+}
+
+/** Archiva manualmente una ejecución como descartada sin publicar. */
+export async function discardPipelineExecution(
+  params: { ejecucionId: string; motivo?: string },
+  deps: PipelineRunDeps,
+): Promise<{ ok: boolean; execution: StoredExecutionRecord | null; error?: string }> {
+  const snapshot = await deps.repo.getExecutionFull(params.ejecucionId);
+  if (!snapshot) {
+    return { ok: false, execution: null, error: 'Ejecución no encontrada.' };
+  }
+  if (snapshot.execution.estado === 'publicado') {
+    return { ok: false, execution: snapshot.execution, error: 'No se puede descartar un informe ya publicado.' };
+  }
+  const updated = await deps.repo.updateExecution(params.ejecucionId, {
+    estado: 'descartado',
+    pausa_clave_rol: null,
+    pausa_motivo: null,
+    motivo_cierre: params.motivo?.trim() || 'Descartado manualmente desde /admin.',
+  });
+  return { ok: true, execution: updated };
+}
+
+/** Modo híbrido: guarda nota humana de rechazo y devuelve el encargo a tema_cargado para Antigravity. */
+export async function returnExecutionToQueueWithNote(
+  params: { ejecucionId: string; autor: string; nota: string },
+  deps: PipelineRunDeps,
+): Promise<PipelineExecutionOutcome> {
+  if (!esNombreRevisorHumano(params.autor)) {
+    return {
+      ok: false,
+      execution: null,
+      warnings: [],
+      quotaWarnings: [],
+      error: 'El revisor debe firmar con nombre y apellido humano real ("Redacción El Irónico" no cuenta).',
+    };
+  }
+  const cleanNote = params.nota.trim();
+  if (cleanNote.length < 5) {
+    return {
+      ok: false,
+      execution: null,
+      warnings: [],
+      quotaWarnings: [],
+      error: 'Ingresá una nota de rechazo con instrucciones concretas (mínimo 5 caracteres).',
+    };
+  }
+
+  const snapshot = await deps.repo.getExecutionFull(params.ejecucionId);
+  if (!snapshot) {
+    return { ok: false, execution: null, warnings: [], quotaWarnings: [], error: 'Ejecución no encontrada.' };
+  }
+  if (snapshot.execution.estado === 'publicado') {
+    return {
+      ok: false,
+      execution: snapshot.execution,
+      warnings: [],
+      quotaWarnings: [],
+      error: 'No se puede devolver un informe ya publicado.',
+    };
+  }
+
+  await deps.repo.addHumanNote(params.ejecucionId, {
+    autor: params.autor.trim(),
+    decision: 'rechazar',
+    nota: cleanNote,
+  });
+
+  const updated = await deps.repo.updateExecution(params.ejecucionId, {
+    estado: 'tema_cargado',
+    etapa: 0,
+    pausa_clave_rol: null,
+    pausa_motivo: null,
+    motivo_cierre: 'Devuelto con notas humanas para rehacer en cola Antigravity.',
+    encuadre: {
+      ...snapshot.execution.encuadre,
+      modo: 'antigravity_hibrido',
+    },
+  });
+
+  return { ok: true, execution: updated, warnings: [], quotaWarnings: [] };
 }
 
 /** Etapa 5: Rechazo humano con nota acumulada reiniciando el ciclo desde Redactor. */

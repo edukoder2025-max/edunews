@@ -1,0 +1,329 @@
+import { z } from 'zod';
+import { validarBorrador } from '../editorial-validator';
+import { ejecutarControlesPostVerificacion, type ControlesResult } from './controles';
+import {
+  buildDraftValidationNotas,
+  evaluateAuditorDecision,
+  passesAnalistaGenreGate,
+  PROMPT_VERSIONS,
+} from './etapas';
+import type {
+  FullExecutionSnapshot,
+  PipelineRunDeps,
+  StoredExecutionRecord,
+} from './orchestrator';
+import {
+  AnalistaAfirmacionSchema,
+  AuditorOutputSchema,
+  PipelineGeneroSchema,
+  RedactorDraftSchema,
+  VerificadorOutputSchema,
+  type EstadoPipeline,
+} from './schemas';
+
+export const WorkerSubmitPayloadSchema = z.object({
+  ejecucionId: z.string().min(4).max(80),
+  genero: PipelineGeneroSchema,
+  titular_pieza: z.string().trim().min(3).max(300),
+  afirmaciones: z.array(AnalistaAfirmacionSchema).max(12),
+  encuadre: z
+    .object({
+      voces: z.array(z.string().trim()).max(12).optional().default([]),
+      lenguaje_cargado: z.array(z.string().trim()).max(12).optional().default([]),
+      omisiones_sospechadas: z.array(z.string().trim()).max(12).optional().default([]),
+    })
+    .optional()
+    .default({ voces: [], lenguaje_cargado: [], omisiones_sospechadas: [] }),
+  verificacion: VerificadorOutputSchema,
+  borrador: RedactorDraftSchema.optional(),
+  auditoria: AuditorOutputSchema.optional(),
+  modelo_worker: z.string().trim().min(2).max(80).optional().default('antigravity-worker'),
+  prompt_version: z.string().trim().min(2).max(60).optional().default('hibrido-v1'),
+});
+
+export type WorkerSubmitPayload = z.infer<typeof WorkerSubmitPayloadSchema>;
+
+export interface WorkerSubmitOutcome {
+  ok: boolean;
+  dryRun: boolean;
+  outcomeState: EstadoPipeline | null;
+  execution: StoredExecutionRecord | null;
+  controles?: ControlesResult;
+  errors: string[];
+  warnings: string[];
+}
+
+/**
+ * Valida y aplica el resultado preparado por Antigravity sobre una ejecución en cola (`tema_cargado`),
+ * aplicando los mismos controles deterministas, validador editorial y umbrales de Auditora (>= 8)
+ * que el pipeline en la nube, sin depender de llamadas HTTP a Gemini desde Vercel.
+ */
+export async function validateAndApplyWorkerResult(
+  rawPayload: unknown,
+  deps: Pick<PipelineRunDeps, 'repo' | 'fetcher' | 'skipDnsLookup' | 'now'> & { dryRun?: boolean },
+): Promise<WorkerSubmitOutcome> {
+  const dryRun = deps.dryRun === true;
+  const parsed = WorkerSubmitPayloadSchema.safeParse(rawPayload);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      dryRun,
+      outcomeState: null,
+      execution: null,
+      errors: parsed.error.issues.map((i) => `${i.path.join('.') || 'raíz'}: ${i.message}`),
+      warnings: [],
+    };
+  }
+
+  const payload = parsed.data;
+  const snapshot: FullExecutionSnapshot | null = await deps.repo.getExecutionFull(payload.ejecucionId);
+  if (!snapshot) {
+    return {
+      ok: false,
+      dryRun,
+      outcomeState: null,
+      execution: null,
+      errors: [`No se encontró la ejecución ${payload.ejecucionId}.`],
+      warnings: [],
+    };
+  }
+
+  const ex = snapshot.execution;
+  if (ex.estado === 'publicado') {
+    return {
+      ok: false,
+      dryRun,
+      outcomeState: 'publicado',
+      execution: ex,
+      errors: ['La ejecución ya se encuentra publicada y no puede sobrescribirse.'],
+      warnings: [],
+    };
+  }
+
+  const mergedEncuadre: Record<string, unknown> = {
+    ...ex.encuadre,
+    modo: 'antigravity_hibrido',
+    voces: payload.encuadre.voces,
+    lenguaje_cargado: payload.encuadre.lenguaje_cargado,
+    omisiones_sospechadas: payload.encuadre.omisiones_sospechadas,
+  };
+
+  // Regla de género estricta idéntica a Etapa 1.
+  const syntheticAnalista = {
+    genero: payload.genero,
+    titular_pieza: payload.titular_pieza,
+    afirmaciones: payload.afirmaciones,
+    encuadre: payload.encuadre,
+    fuentes_primarias_candidatas: payload.verificacion.fuentes
+      .filter((f) => f.clase === 'fuente_primaria')
+      .map((f) => ({ descripcion: f.organismo, organismo: f.organismo, url: f.url })),
+    recomendacion: 'continuar' as const,
+  };
+
+  if (!passesAnalistaGenreGate(syntheticAnalista)) {
+    const motivo = `Pieza clasificada como "${payload.genero}" sin afirmaciones verificables tipo hecho o cifra con fuente primaria.`;
+    if (dryRun) {
+      return { ok: true, dryRun: true, outcomeState: 'descartado_por_genero', execution: ex, errors: [], warnings: [motivo] };
+    }
+    await deps.repo.saveAfirmaciones(ex.id, payload.afirmaciones, {
+      modelo: payload.modelo_worker,
+      promptVersion: payload.prompt_version,
+    });
+    const updated = await deps.repo.updateExecution(ex.id, {
+      estado: 'descartado_por_genero',
+      etapa: 1,
+      genero: payload.genero,
+      titular_pieza: payload.titular_pieza,
+      encuadre: mergedEncuadre,
+      motivo_cierre: motivo,
+      pausa_clave_rol: null,
+      pausa_motivo: null,
+    });
+    return { ok: true, dryRun: false, outcomeState: 'descartado_por_genero', execution: updated, errors: [], warnings: [motivo] };
+  }
+
+  const hasPrimariaDeclarada = payload.verificacion.fuentes.some((f) => f.clase === 'fuente_primaria');
+  if (payload.verificacion.veredicto === 'sin_base' || !hasPrimariaDeclarada) {
+    const motivo = 'Sin fuente primaria externa comprobable (veredicto sin_base). No se genera informe.';
+    if (dryRun) {
+      return { ok: true, dryRun: true, outcomeState: 'sin_base', execution: ex, errors: [], warnings: [motivo] };
+    }
+    await deps.repo.saveAfirmaciones(ex.id, payload.afirmaciones, {
+      modelo: payload.modelo_worker,
+      promptVersion: payload.prompt_version,
+    });
+    const updated = await deps.repo.updateExecution(ex.id, {
+      estado: 'sin_base',
+      etapa: 2,
+      genero: payload.genero,
+      titular_pieza: payload.titular_pieza,
+      encuadre: mergedEncuadre,
+      motivo_cierre: motivo,
+      pausa_clave_rol: null,
+      pausa_motivo: null,
+    });
+    return { ok: true, dryRun: false, outcomeState: 'sin_base', execution: updated, errors: [], warnings: [motivo] };
+  }
+
+  // Controles duros en código (HTTP 200, dominio plausible, cita literal en RAM, cifras, bloqueo a medios como primaria).
+  const controles = await ejecutarControlesPostVerificacion(payload.verificacion, {
+    publicadoSegunMedio: ex.publicado_segun_medio,
+    vistoPorSistema: ex.visto_por_sistema,
+    fetcher: deps.fetcher,
+    skipDnsLookup: deps.skipDnsLookup,
+  });
+
+  if (controles.sinHallazgos) {
+    const motivo = controles.motivoSinHallazgos || 'Tras verificar fuentes en RAM no quedaron hallazgos válidos.';
+    if (dryRun) {
+      return { ok: true, dryRun: true, outcomeState: 'sin_hallazgos', execution: ex, controles, errors: [], warnings: [motivo] };
+    }
+    await deps.repo.saveAfirmaciones(ex.id, payload.afirmaciones, {
+      modelo: payload.modelo_worker,
+      promptVersion: payload.prompt_version,
+    });
+    await deps.repo.saveVerificationArtifacts(ex.id, controles, {
+      modelo: payload.modelo_worker,
+      promptVersion: payload.prompt_version,
+    });
+    const updated = await deps.repo.updateExecution(ex.id, {
+      estado: 'sin_hallazgos',
+      etapa: 2,
+      genero: payload.genero,
+      titular_pieza: payload.titular_pieza,
+      encuadre: mergedEncuadre,
+      errores: controles.erroresControl,
+      motivo_cierre: motivo,
+      pausa_clave_rol: null,
+      pausa_motivo: null,
+    });
+    return { ok: true, dryRun: false, outcomeState: 'sin_hallazgos', execution: updated, controles, errors: [], warnings: [motivo] };
+  }
+
+  // Si hay hallazgos válidos, el borrador + auditoría son obligatorios y deben superar las mismas reglas estrictas.
+  if (!payload.borrador || !payload.auditoria) {
+    return {
+      ok: false,
+      dryRun,
+      outcomeState: null,
+      execution: ex,
+      controles,
+      errors: [
+        'Existen hallazgos válidos tras controles.ts: se requieren borrador y auditoria completos para pasar a pendiente_humano.',
+      ],
+      warnings: controles.erroresControl,
+    };
+  }
+
+  const notasHumanas = snapshot.notas_humanas.map((n) => `${n.autor}: ${n.nota}`);
+  const valData = buildDraftValidationNotas({
+    titularPieza: payload.titular_pieza,
+    medioAnalizado: ex.medio,
+    publicadoSegunMedio: ex.publicado_segun_medio,
+    controles,
+    observacionesEditor: ex.observaciones_editor,
+    notasHumanasAcumuladas: notasHumanas,
+  });
+
+  const errors: string[] = [];
+  if (payload.borrador.formato !== valData.formato) {
+    errors.push(
+      `Formato inválido: por cantidad de hallazgos/libro validado correspondía "${valData.formato}" y llegó "${payload.borrador.formato}".`,
+    );
+  }
+
+  const aperturasPrevias = await deps.repo.listRecentAperturas(30);
+  const draftCheck = validarBorrador(
+    {
+      formato: payload.borrador.formato,
+      titulo: payload.borrador.titulo,
+      bajada: payload.borrador.bajada,
+      parrafos: payload.borrador.parrafos,
+    },
+    {
+      mediosAnalizados: [ex.medio],
+      evidenciasRespaldadas: valData.evidenciasRespaldadas,
+      citas: valData.citasLibro,
+      textoNotas: valData.corpusNotas,
+    },
+    aperturasPrevias,
+  );
+  if (!draftCheck.ok) {
+    errors.push(...draftCheck.errores);
+  }
+
+  const auditDecision = evaluateAuditorDecision(payload.auditoria);
+  if (auditDecision.effectiveVerdict !== 'aprobado') {
+    errors.push(
+      'La autoevaluación de Auditoría debe tener veredicto="aprobado", todos los puntajes >= 8 y objeciones_fuertes=[] para pasar a pendiente_humano.',
+    );
+  }
+
+  if (errors.length > 0) {
+    return {
+      ok: false,
+      dryRun,
+      outcomeState: null,
+      execution: ex,
+      controles,
+      errors,
+      warnings: controles.erroresControl,
+    };
+  }
+
+  if (dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      outcomeState: 'pendiente_humano',
+      execution: ex,
+      controles,
+      errors: [],
+      warnings: controles.erroresControl,
+    };
+  }
+
+  await deps.repo.saveAfirmaciones(ex.id, payload.afirmaciones, {
+    modelo: payload.modelo_worker,
+    promptVersion: payload.prompt_version,
+  });
+  await deps.repo.saveVerificationArtifacts(ex.id, controles, {
+    modelo: payload.modelo_worker,
+    promptVersion: payload.prompt_version,
+  });
+
+  const nextVersion = snapshot.borradores.length + 1;
+  const savedDraft = await deps.repo.saveBorradorVersion(ex.id, nextVersion, payload.borrador, {
+    modelo: payload.modelo_worker,
+    promptVersion: `${payload.prompt_version}:${PROMPT_VERSIONS.REDACTOR}`,
+  });
+
+  const nextCycle = snapshot.auditorias.length + 1;
+  await deps.repo.saveAuditoria(ex.id, savedDraft.id, nextCycle, payload.auditoria, {
+    modelo: payload.modelo_worker,
+    promptVersion: `${payload.prompt_version}:${PROMPT_VERSIONS.AUDITOR}`,
+  });
+
+  const updated = await deps.repo.updateExecution(ex.id, {
+    estado: 'pendiente_humano',
+    etapa: 5,
+    ciclos: nextCycle,
+    genero: payload.genero,
+    titular_pieza: payload.titular_pieza,
+    encuadre: mergedEncuadre,
+    errores: controles.erroresControl,
+    motivo_cierre: null,
+    pausa_clave_rol: null,
+    pausa_motivo: null,
+  });
+
+  return {
+    ok: true,
+    dryRun: false,
+    outcomeState: 'pendiente_humano',
+    execution: updated,
+    controles,
+    errors: [],
+    warnings: controles.erroresControl,
+  };
+}

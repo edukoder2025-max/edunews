@@ -1,5 +1,8 @@
 import { requireAdmin } from '../../../../../../lib/admin-auth';
-import { rejectExecutionAndRestartRedactor } from '../../../../../../lib/pipeline/orchestrator';
+import {
+  rejectExecutionAndRestartRedactor,
+  returnExecutionToQueueWithNote,
+} from '../../../../../../lib/pipeline/orchestrator';
 import { createSupabasePipelineRepository } from '../../../../../../lib/pipeline/supabase-repo';
 
 export const runtime = 'nodejs';
@@ -23,28 +26,29 @@ export async function POST(
   const { id } = await context.params;
   if (!id || id.length > 80) return json(400, { error: 'invalid_execution_id' });
 
-  let body: { nota?: unknown; autor?: unknown };
+  let body: { nota?: unknown; autor?: unknown; mode?: unknown };
   try {
-    body = (await request.json()) as { nota?: unknown; autor?: unknown };
+    body = (await request.json()) as { nota?: unknown; autor?: unknown; mode?: unknown };
   } catch {
     return json(400, { error: 'invalid_json' });
   }
 
   const nota = typeof body.nota === 'string' ? body.nota.trim() : '';
   const autor = typeof body.autor === 'string' && body.autor.trim() ? body.autor.trim() : actor;
+  const mode = body.mode === 'api_redactor' ? 'api_redactor' : 'antigravity_queue';
   if (nota.length < 5 || nota.length > 2000) {
     return json(422, {
       error: 'rejection_note_required',
-      detail: 'Indicá una observación concreta (5 a 2000 caracteres) para reiniciar al Redactor.',
+      detail: 'Indicá una observación concreta (5 a 2000 caracteres) para ajustar el informe.',
     });
   }
 
   try {
     const repo = createSupabasePipelineRepository();
-    const outcome = await rejectExecutionAndRestartRedactor(
-      { ejecucionId: id, autor, nota },
-      { repo, env: process.env },
-    );
+    const outcome =
+      mode === 'api_redactor'
+        ? await rejectExecutionAndRestartRedactor({ ejecucionId: id, autor, nota }, { repo, env: process.env })
+        : await returnExecutionToQueueWithNote({ ejecucionId: id, autor, nota }, { repo, env: process.env });
     return json(200, { ok: outcome.ok, outcome });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'pipeline_reject_failed';

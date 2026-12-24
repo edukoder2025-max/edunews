@@ -165,6 +165,9 @@ export async function runEtapa1Analista(
     params.input.titular_orientativo
       ? wrapExternalDataForModel('Titular orientativo cargado por editor', params.input.titular_orientativo, 300)
       : '',
+    (params.input.enfoque_profesional?.length ?? 0) > 0
+      ? `Enfoque profesional priorizado por el editor: ${params.input.enfoque_profesional.join('; ')}`
+      : '',
     params.input.observaciones.length > 0
       ? `Observaciones del editor:\n${params.input.observaciones.map((o, i) => `${i + 1}. ${o}`).join('\n')}`
       : 'Observaciones del editor: (ninguna)',
@@ -320,6 +323,59 @@ export function selectDraftFormato(hallazgosValidos: readonly ValidatedHallazgoE
   return highOrMedium >= 2 || libroValido.length >= 3 ? 'informe' : 'nota_breve';
 }
 
+export function buildDraftValidationNotas(params: {
+  titularPieza: string;
+  medioAnalizado: string;
+  publicadoSegunMedio: string;
+  controles: ControlesResult;
+  observacionesEditor: readonly string[];
+  notasHumanasAcumuladas: readonly string[];
+}): {
+  formato: Formato;
+  libroValido: ValidatedLibroEntry[];
+  hallazgosValidos: ValidatedHallazgoEntry[];
+  cifrasValidas: ControlesResult['cifras'];
+  citasLibro: Array<{ texto: string; url: string }>;
+  corpusNotas: string;
+  evidenciasRespaldadas: string[];
+} {
+  const libroValido = params.controles.libro.filter((l) => l.validado_en_codigo);
+  const hallazgosValidos = params.controles.hallazgos.filter((h) => h.validado_en_codigo);
+  const cifrasValidas = params.controles.cifras.filter((c) => c.validado_en_codigo);
+  const formato = selectDraftFormato(hallazgosValidos, libroValido);
+
+  const citasLibro = libroValido
+    .filter((l) => typeof l.evidencia.cita_corta === 'string' && l.evidencia.cita_corta.trim())
+    .map((l) => ({ texto: l.evidencia.cita_corta!, url: l.evidencia.fuente_url }));
+
+  const corpusNotas = [
+    params.titularPieza,
+    params.medioAnalizado,
+    params.publicadoSegunMedio,
+    ...params.observacionesEditor,
+    ...params.notasHumanasAcumuladas,
+    ...libroValido.map((l) => `${l.afirmacion_id} ${l.evidencia.dato} ${l.evidencia.ubicacion} ${l.nota}`),
+    ...hallazgosValidos.map((h) => `${h.afirmacion_id} ${h.dato_correcto} ${h.tipo} ${h.fuente_url}`),
+    ...cifrasValidas.map((c) => `${c.valor} ${c.unidad} ${c.periodo} ${c.base_comparativa}`),
+    ...params.controles.fuentes.map((f) => `${f.organismo} ${f.fecha_documento} ${f.url}`),
+  ].join(' ');
+
+  const evidenciasRespaldadas = [
+    ...params.controles.fuentes.filter((f) => f.clase === 'fuente_primaria').flatMap((f) => [f.organismo, f.url]),
+    ...hallazgosValidos.map((h) => h.fuente_url),
+  ];
+
+  return {
+    formato,
+    libroValido,
+    hallazgosValidos,
+    cifrasValidas,
+    citasLibro,
+    corpusNotas,
+    evidenciasRespaldadas,
+  };
+}
+
 export async function runEtapa3Redactor(
   params: {
     genero: PipelineGenero;
@@ -342,32 +398,23 @@ export async function runEtapa3Redactor(
   tokensTotal: number;
   validationErrors: string[];
 }> {
-  const libroValido = params.controles.libro.filter((l) => l.validado_en_codigo);
-  const hallazgosValidos = params.controles.hallazgos.filter((h) => h.validado_en_codigo);
-  const cifrasValidas = params.controles.cifras.filter((c) => c.validado_en_codigo);
-  const formato = selectDraftFormato(hallazgosValidos, libroValido);
+  const {
+    formato,
+    libroValido,
+    hallazgosValidos,
+    cifrasValidas,
+    citasLibro,
+    corpusNotas,
+    evidenciasRespaldadas,
+  } = buildDraftValidationNotas({
+    titularPieza: params.titularPieza,
+    medioAnalizado: params.medioAnalizado,
+    publicadoSegunMedio: params.publicadoSegunMedio,
+    controles: params.controles,
+    observacionesEditor: params.observacionesEditor,
+    notasHumanasAcumuladas: params.notasHumanasAcumuladas,
+  });
   const regla = REGLAS[formato];
-
-  const citasLibro = libroValido
-    .filter((l) => typeof l.evidencia.cita_corta === 'string' && l.evidencia.cita_corta.trim())
-    .map((l) => ({ texto: l.evidencia.cita_corta!, url: l.evidencia.fuente_url }));
-
-  const corpusNotas = [
-    params.titularPieza,
-    params.medioAnalizado,
-    params.publicadoSegunMedio,
-    ...params.observacionesEditor,
-    ...params.notasHumanasAcumuladas,
-    ...libroValido.map((l) => `${l.afirmacion_id} ${l.evidencia.dato} ${l.evidencia.ubicacion} ${l.nota}`),
-    ...hallazgosValidos.map((h) => `${h.afirmacion_id} ${h.dato_correcto} ${h.tipo} ${h.fuente_url}`),
-    ...cifrasValidas.map((c) => `${c.valor} ${c.unidad} ${c.periodo} ${c.base_comparativa}`),
-    ...params.controles.fuentes.map((f) => `${f.organismo} ${f.fecha_documento} ${f.url}`),
-  ].join(' ');
-
-  const evidenciasRespaldadas = [
-    ...params.controles.fuentes.filter((f) => f.clase === 'fuente_primaria').flatMap((f) => [f.organismo, f.url]),
-    ...hallazgosValidos.map((h) => h.fuente_url),
-  ];
 
   const bloquesTexto = regla.bloques
     .map((b, idx) => `${idx + 1}. ${b} (${regla.porParrafo[idx]!.min}–${regla.porParrafo[idx]!.max} palabras)`)

@@ -10,7 +10,8 @@
     "dev": "next dev",
     "build": "next build",
     "test": "tsx --test tests/*.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "queue": "tsx scripts/antigravity-queue.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.57.0",

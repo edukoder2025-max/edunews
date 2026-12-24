@@ -540,7 +540,7 @@ export function AdminWorkspace({ view, itemId }: Props) {
 
   return <main id="contenido" className="admin-shell">
     <AdminPwa />
-    <div className="admin-top"><div><p className="eyebrow">Área privada · Panel editorial</p><h1>Revisión editorial</h1><p className="lead">Bandeja de control humano: clasificá la pieza por género, revisá contra el validador y decidí qué informes se publican.</p></div><nav aria-label="Navegación de administración" className="admin-nav"><Link href="/admin" aria-current={view === 'dashboard' ? 'page' : undefined}>Bandeja</Link><Link href="/admin/settings" aria-current={view === 'settings' ? 'page' : undefined}>Ajustes</Link></nav></div>
+    <div className="admin-top"><div><p className="eyebrow">Área privada · Modo Híbrido Profesional</p><h1>Control editorial</h1><p className="lead">Cargá encargos en cola para Antigravity Mobile o PC, auditá cada prueba documental y decidí con tu firma qué se publica.</p></div><nav aria-label="Navegación de administración" className="admin-nav"><Link href="/admin" aria-current={view === 'dashboard' ? 'page' : undefined}>Bandeja</Link><Link href="/admin/settings" aria-current={view === 'settings' ? 'page' : undefined}>Ajustes</Link></nav></div>
     <p className="admin-status" role="status">{message}</p>
     {error && <p className="admin-error" role="alert">{error}</p>}
     {publishErrors.length > 0 && (
@@ -551,42 +551,47 @@ export function AdminWorkspace({ view, itemId }: Props) {
     )}
     {view === 'dashboard' && <>
       <AdminPipelineWorkspace onPublished={load} />
-      <section className="admin-summary" aria-label="Resumen">
-        <article><strong>{pending.length}</strong><span>Pendientes</span></article>
-        <article><strong>{items.filter((item) => item.status === 'approved').length}</strong><span>Aprobados</span></article>
-        <article><strong>{items.filter((item) => item.status === 'published').length}</strong><span>Publicados</span></article>
-        <article><strong>{items.filter((item) => item.status === 'despublicado').length}</strong><span>Despublicados</span></article>
-        <article><strong>{items.filter((item) => item.status === 'rejected').length}</strong><span>Rechazados</span></article>
-      </section>
-      {concentration && (
-        <section className="panel" aria-label="Distribución de cobertura por medio">
-          <h2>Distribución por medio (últimos {concentration.windowDays} días · límite {Math.round(concentration.limit * 100)} %)</h2>
-          <p className="source-meta">
-            Total publicados en la ventana: {concentration.totalPublished}. Ningún medio puede concentrar más del 40 %.
-          </p>
-          {concentration.warnings.length > 0 && (
-            <div className="validator-panel error" role="alert">
-              <strong>Alerta de concentración (Regla 3g):</strong>
-              <ul>{concentration.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
-            </div>
-          )}
-          {concentration.outlets.length > 0 ? (
-            <ul>
-              {concentration.outlets.map((entry) => (
-                <li key={entry.clave}>
-                  <strong>{entry.medio}:</strong> {entry.count}/{concentration.totalPublished} ({entry.percentage} %)
-                  {entry.exceedsCap ? ' — Bloqueado hasta equilibrar' : entry.wouldExceedIfAdded ? ' — Al límite del 40 %' : ' — OK'}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>Sin informes publicados en los últimos {concentration.windowDays} días.</p>
-          )}
+      <details className="panel pipeline-details">
+        <summary>
+          Archivo histórico y notas previas al pipeline híbrido ({items.length} elementos · {pending.length} pendientes · {items.filter((item) => item.status === 'published').length} publicados)
+        </summary>
+        <section className="admin-summary" aria-label="Resumen">
+          <article><strong>{pending.length}</strong><span>Pendientes</span></article>
+          <article><strong>{items.filter((item) => item.status === 'approved').length}</strong><span>Aprobados</span></article>
+          <article><strong>{items.filter((item) => item.status === 'published').length}</strong><span>Publicados</span></article>
+          <article><strong>{items.filter((item) => item.status === 'despublicado').length}</strong><span>Despublicados</span></article>
+          <article><strong>{items.filter((item) => item.status === 'rejected').length}</strong><span>Rechazados</span></article>
         </section>
-      )}
-      <h2>Por revisar</h2><div className="admin-list">{pending.length ? pending.map((item) => <Link className="admin-item" href={`/admin/${encodeURIComponent(item.id)}`} key={item.id}><div className="admin-pill-row"><span className="admin-pill">Pendiente</span>{item.formato && <span className="admin-pill formato">{formatLabel(item.formato)}</span>}{item.genero && <span className="admin-pill formato">{GENERO_DEFINICIONES[item.genero].label}</span>}</div><h3>{item.title}</h3><p>{previewExcerpt(item)}</p><small>{item.kind} · {item.sourceLabel}</small></Link>) : <p className="panel">No hay borradores pendientes por revisar.</p>}</div>
-      <h2>Revisados y publicados</h2><div className="admin-list">{items.filter((item) => item.status !== 'pending').length ? items.filter((item) => item.status !== 'pending').map((item) => <Link className="admin-item reviewed" href={`/admin/${encodeURIComponent(item.id)}`} key={item.id}><div className="admin-pill-row"><span className={`admin-pill ${item.status}`}>{statusLabel(item.status)}</span>{item.formato && <span className="admin-pill formato">{formatLabel(item.formato)}</span>}{item.genero && <span className="admin-pill formato">{GENERO_DEFINICIONES[item.genero].label}</span>}</div><h3>{item.title}</h3><p>{previewExcerpt(item)}</p><small>{item.sourceLabel}{item.status === 'published' && item.slug ? ` · /informes/${item.slug}` : ''}</small></Link>) : <p className="panel">Todavía no hay elementos revisados.</p>}</div>
-      <h2>Auditoría de decisiones</h2>{audit.length ? <ol className="panel">{audit.map((entry, index) => <li key={`${entry.itemId}-${entry.decidedAt}-${index}`}>{entry.decision} · {entry.itemId} · {entry.adminEmail} · {entry.decidedAt}{entry.note ? ` · ${entry.note}` : ''}</li>)}</ol> : <p className="panel">Todavía no hay decisiones registradas.</p>}
+        {concentration && (
+          <section className="panel" aria-label="Distribución de cobertura por medio">
+            <h2>Distribución por medio (últimos {concentration.windowDays} días · límite {Math.round(concentration.limit * 100)} %)</h2>
+            <p className="source-meta">
+              Total publicados en la ventana: {concentration.totalPublished}. Ningún medio puede concentrar más del 40 %.
+            </p>
+            {concentration.warnings.length > 0 && (
+              <div className="validator-panel error" role="alert">
+                <strong>Alerta de concentración (Regla 3g):</strong>
+                <ul>{concentration.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
+              </div>
+            )}
+            {concentration.outlets.length > 0 ? (
+              <ul>
+                {concentration.outlets.map((entry) => (
+                  <li key={entry.clave}>
+                    <strong>{entry.medio}:</strong> {entry.count}/{concentration.totalPublished} ({entry.percentage} %)
+                    {entry.exceedsCap ? ' — Bloqueado hasta equilibrar' : entry.wouldExceedIfAdded ? ' — Al límite del 40 %' : ' — OK'}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>Sin informes publicados en los últimos {concentration.windowDays} días.</p>
+            )}
+          </section>
+        )}
+        <h2>Por revisar</h2><div className="admin-list">{pending.length ? pending.map((item) => <Link className="admin-item" href={`/admin/${encodeURIComponent(item.id)}`} key={item.id}><div className="admin-pill-row"><span className="admin-pill">Pendiente</span>{item.formato && <span className="admin-pill formato">{formatLabel(item.formato)}</span>}{item.genero && <span className="admin-pill formato">{GENERO_DEFINICIONES[item.genero].label}</span>}</div><h3>{item.title}</h3><p>{previewExcerpt(item)}</p><small>{item.kind} · {item.sourceLabel}</small></Link>) : <p className="panel">No hay borradores pendientes por revisar.</p>}</div>
+        <h2>Revisados y publicados</h2><div className="admin-list">{items.filter((item) => item.status !== 'pending').length ? items.filter((item) => item.status !== 'pending').map((item) => <Link className="admin-item reviewed" href={`/admin/${encodeURIComponent(item.id)}`} key={item.id}><div className="admin-pill-row"><span className={`admin-pill ${item.status}`}>{statusLabel(item.status)}</span>{item.formato && <span className="admin-pill formato">{formatLabel(item.formato)}</span>}{item.genero && <span className="admin-pill formato">{GENERO_DEFINICIONES[item.genero].label}</span>}</div><h3>{item.title}</h3><p>{previewExcerpt(item)}</p><small>{item.sourceLabel}{item.status === 'published' && item.slug ? ` · /informes/${item.slug}` : ''}</small></Link>) : <p className="panel">Todavía no hay elementos revisados.</p>}</div>
+        <h2>Auditoría de decisiones</h2>{audit.length ? <ol className="panel">{audit.map((entry, index) => <li key={`${entry.itemId}-${entry.decidedAt}-${index}`}>{entry.decision} · {entry.itemId} · {entry.adminEmail} · {entry.decidedAt}{entry.note ? ` · ${entry.note}` : ''}</li>)}</ol> : <p className="panel">Todavía no hay decisiones registradas.</p>}
+      </details>
     </>}
     {view === 'detail' && <section className="panel admin-detail"><Link href="/admin">← Volver a la bandeja</Link>{selected ? (() => {
       const parsed = parseDraftSummary(selected.summary, selected.title, selected.formato, selected.genero, selected.bajada, selected.generoPieza);

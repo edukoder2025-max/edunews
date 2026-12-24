@@ -92,6 +92,8 @@ export const PreflightInputSchema = z.object({
     .optional()
     .default([]),
   titular_orientativo: z.string().trim().min(3).max(240).optional(),
+  enfoque_profesional: z.array(z.string().trim().min(2).max(140)).max(8).optional().default([]),
+  prioridad: z.enum(['normal', 'alta']).optional().default('normal'),
 });
 
 export type PreflightInput = z.infer<typeof PreflightInputSchema>;

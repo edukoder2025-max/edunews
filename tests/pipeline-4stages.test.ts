@@ -12,7 +12,11 @@ import {
 import {
   advancePipelineOneStage,
   approveExecutionAndPublish,
+  discardPipelineExecution,
+  enqueuePipelineTopic,
   rejectExecutionAndRestartRedactor,
+  requeueExecutionToAntigravity,
+  returnExecutionToQueueWithNote,
   runPipelineFromStart,
   startPipelineStage0And1,
   type FullExecutionSnapshot,
@@ -22,6 +26,7 @@ import {
   type StoredExecutionRecord,
   type StoredNotaHumanaRecord,
 } from '../src/lib/pipeline/orchestrator';
+import { validateAndApplyWorkerResult } from '../src/lib/pipeline/worker-submit';
 import type { PipelineRol } from '../src/lib/pipeline/schemas';
 import { isJobsEnabled } from '../src/lib/pipeline/preflight';
 import { POST as postNewsletterJob } from '../src/app/api/jobs/newsletter/route';
@@ -1143,5 +1148,290 @@ describe('Pipeline de 4 etapas (100% mockeado, sin red real)', () => {
       invokeRole: invokeResume,
     });
     assert.equal(s3Ok.execution?.estado, 'pendiente_humano');
+  });
+
+  it('13. Modo híbrido Antigravity: enqueue guarda tema_cargado (0 API calls), worker aplica controles estrictos, devolución y archivado', async () => {
+    const { repo, publishedInformes } = createInMemoryRepo();
+
+    // 1. Enqueue sin llamadas a Gemini ni lectura automática.
+    const enqueued = await enqueuePipelineTopic(
+      {
+        url: SAMPLE_ARTICLE_URL,
+        medio: 'LA NACION',
+        publicado_segun_medio: '2026-12-18',
+        prioridad: 'alta',
+        titular_orientativo: 'Presupuesto récord de 1200 millones para emergencia',
+        enfoque_profesional: ['Cifras, plazos y montos exactos', 'Titular vs cuerpo y documento oficial'],
+        observaciones: ['Verificar si la cifra es anual o trimestral según decreto oficial.'],
+      },
+      {
+        repo,
+        env: BASE_ENV,
+        fetcher: createMockSourceFetcher(),
+        skipDnsLookup: true,
+        invokeRole: async () => {
+          throw new Error('enqueuePipelineTopic NO debe invocar API Gemini.');
+        },
+      },
+    );
+
+    assert.equal(enqueued.ok, true);
+    assert.equal(enqueued.execution?.estado, 'tema_cargado');
+    assert.equal(enqueued.execution?.etapa, 0);
+    assert.equal((enqueued.execution?.encuadre as Record<string, unknown>).modo, 'antigravity_hibrido');
+    assert.equal((enqueued.execution?.encuadre as Record<string, unknown>).prioridad, 'alta');
+
+    const ejecucionId = enqueued.execution!.id;
+
+    // 2a. Worker payload con cita inexistente en fuente primaria queda en sin_hallazgos y NUNCA llega a pendiente_humano.
+    const badCitationRes = await validateAndApplyWorkerResult(
+      {
+        ejecucionId,
+        genero: 'noticia_dura',
+        titular_pieza: 'Presupuesto récord de 1200 millones',
+        afirmaciones: [
+          {
+            id: 'A1',
+            texto: 'La nota sostiene que se destinan 1200 millones como partida extraordinaria urgente.',
+            tipo: 'cifra',
+            cita_corta: null,
+            verificable_con: 'Boletín Oficial',
+          },
+        ],
+        verificacion: {
+          libro: [
+            {
+              afirmacion_id: 'A1',
+              evidencia: {
+                fuente_url: VALID_PRIMARY_URL,
+                ubicacion: 'Art. 4',
+                cita_corta: 'cita inventada que jamas aparece en el documento',
+                dato: '1200 millones anuales',
+              },
+              estado: 'contradice',
+              nota: '',
+            },
+          ],
+          cifras: [{ valor: '1200', unidad: 'millones', periodo: '2026', base_comparativa: 'anual', fuente_url: VALID_PRIMARY_URL }],
+          fuentes: [{ url: VALID_PRIMARY_URL, clase: 'fuente_primaria', organismo: 'Boletín Oficial', fecha_documento: '2026-12-18' }],
+          hallazgos: [{ tipo: 'omision_relevante', afirmacion_id: 'A1', dato_correcto: 'Anual.', fuente_url: VALID_PRIMARY_URL, gravedad: 'alta' }],
+          veredicto: 'con_hallazgos',
+        },
+        borrador: HAPPY_DRAFT,
+        auditoria: {
+          veredicto: 'aprobado',
+          puntajes: { fidelidad: 9, neutralidad: 9, cautela: 9, aporte: 9, fuentes: 9, claridad: 9 },
+          problemas: [],
+          objeciones_fuertes: [],
+          instrucciones_correccion: [],
+          resumen_para_dueno: 'Intento.',
+        },
+      },
+      { repo, fetcher: createMockSourceFetcher(), skipDnsLookup: true },
+    );
+    assert.equal(badCitationRes.ok, true);
+    assert.equal(badCitationRes.outcomeState, 'sin_hallazgos');
+
+    // 3. Reenviar un caso sin_hallazgos/sin_base a cola Antigravity lo devuelve a tema_cargado.
+    const requeued = await requeueExecutionToAntigravity(ejecucionId, { repo, env: BASE_ENV });
+    assert.equal(requeued.ok, true);
+    assert.equal(requeued.execution?.estado, 'tema_cargado');
+
+    // 3b. Worker payload con cita válida pero puntaje de Auditora < 8 falla y no promueve a pendiente_humano.
+    const lowScoreRes = await validateAndApplyWorkerResult(
+      {
+        ejecucionId,
+        genero: 'noticia_dura',
+        titular_pieza: 'Presupuesto récord de 1200 millones',
+        afirmaciones: [
+          {
+            id: 'A1',
+            texto: 'La nota sostiene que se destinan 1200 millones como partida extraordinaria urgente.',
+            tipo: 'cifra',
+            cita_corta: null,
+            verificable_con: 'Boletín Oficial',
+          },
+        ],
+        verificacion: {
+          libro: [
+            {
+              afirmacion_id: 'A1',
+              evidencia: {
+                fuente_url: VALID_PRIMARY_URL,
+                ubicacion: 'Art. 4',
+                cita_corta: 'presupuesto anual prorrogado sin ampliación extraordinaria adicional',
+                dato: '1200 millones anuales',
+              },
+              estado: 'contradice',
+              nota: '',
+            },
+          ],
+          cifras: [{ valor: '1200', unidad: 'millones', periodo: '2026', base_comparativa: 'anual', fuente_url: VALID_PRIMARY_URL }],
+          fuentes: [{ url: VALID_PRIMARY_URL, clase: 'fuente_primaria', organismo: 'Boletín Oficial', fecha_documento: '2026-12-18' }],
+          hallazgos: [{ tipo: 'omision_relevante', afirmacion_id: 'A1', dato_correcto: 'Anual.', fuente_url: VALID_PRIMARY_URL, gravedad: 'alta' }],
+          veredicto: 'con_hallazgos',
+        },
+        borrador: HAPPY_DRAFT,
+        auditoria: {
+          veredicto: 'aprobado',
+          puntajes: { fidelidad: 9, neutralidad: 9, cautela: 9, aporte: 9, fuentes: 9, claridad: 7 },
+          problemas: [],
+          objeciones_fuertes: [],
+          instrucciones_correccion: [],
+          resumen_para_dueno: 'Claridad baja.',
+        },
+      },
+      { repo, fetcher: createMockSourceFetcher(), skipDnsLookup: true },
+    );
+    assert.equal(lowScoreRes.ok, false);
+    assert.equal(lowScoreRes.execution?.estado, 'tema_cargado');
+
+    // 4. Worker válido con cita literal existente + puntaje >= 8 promueve a pendiente_humano.
+    const goodWorkerRes = await validateAndApplyWorkerResult(
+      {
+        ejecucionId,
+        genero: 'noticia_dura',
+        titular_pieza: 'Presupuesto récord de 1200 millones para emergencia',
+        afirmaciones: [
+          {
+            id: 'A1',
+            texto: 'La nota sostiene que se destinan 1200 millones como partida extraordinaria urgente.',
+            tipo: 'cifra',
+            cita_corta: 'presupuesto anual prorrogado sin ampliación extraordinaria adicional',
+            verificable_con: 'Decreto en Boletín Oficial',
+          },
+        ],
+        verificacion: {
+          libro: [
+            {
+              afirmacion_id: 'A1',
+              evidencia: {
+                fuente_url: VALID_PRIMARY_URL,
+                ubicacion: 'Art. 4',
+                cita_corta: 'presupuesto anual prorrogado sin ampliación extraordinaria adicional',
+                dato: 'Asignación anual ordinaria de 1200 millones prorrogada sin ampliación extraordinaria adicional.',
+              },
+              estado: 'contradice',
+              nota: '',
+            },
+          ],
+          cifras: [{ valor: '1200', unidad: 'millones', periodo: '2026', base_comparativa: 'anual', fuente_url: VALID_PRIMARY_URL }],
+          fuentes: [{ url: VALID_PRIMARY_URL, clase: 'fuente_primaria', organismo: 'Boletín Oficial', fecha_documento: '2026-12-18' }],
+          hallazgos: [
+            {
+              tipo: 'omision_relevante',
+              afirmacion_id: 'A1',
+              dato_correcto: 'El decreto prorroga 1200 millones anuales sin refuerzo trimestral extraordinario.',
+              fuente_url: VALID_PRIMARY_URL,
+              gravedad: 'alta',
+            },
+          ],
+          veredicto: 'con_hallazgos',
+        },
+        borrador: HAPPY_DRAFT,
+        auditoria: {
+          veredicto: 'aprobado',
+          puntajes: { fidelidad: 9, neutralidad: 9, cautela: 9, aporte: 9, fuentes: 9, claridad: 9 },
+          problemas: [],
+          objeciones_fuertes: [],
+          instrucciones_correccion: [],
+          resumen_para_dueno: 'Verificado con decreto oficial del Boletín Oficial y aprobado.',
+        },
+        modelo_worker: 'antigravity-pro-worker',
+      },
+      { repo, fetcher: createMockSourceFetcher(), skipDnsLookup: true },
+    );
+    assert.equal(goodWorkerRes.ok, true);
+    assert.equal(goodWorkerRes.outcomeState, 'pendiente_humano');
+
+    // 5. Devolución humana guarda nota acumulada y regresa a tema_cargado; descarte archiva; aprobación final publica.
+    const returned = await returnExecutionToQueueWithNote(
+      { ejecucionId, autor: 'Lucas Sarmiento', nota: 'Precisar fecha del artículo cuarto.' },
+      { repo, env: BASE_ENV },
+    );
+    assert.equal(returned.ok, true);
+    assert.equal(returned.execution?.estado, 'tema_cargado');
+    const snapAfterReturn = await repo.getExecutionFull(ejecucionId);
+    assert.equal(snapAfterReturn?.notas_humanas.length, 1);
+
+    // Reaplica el worker limpio tras corregir y aprueba para publicar.
+    const resubmit = await validateAndApplyWorkerResult(
+      {
+        ejecucionId,
+        genero: 'noticia_dura',
+        titular_pieza: 'Presupuesto récord de 1200 millones para emergencia',
+        afirmaciones: [
+          {
+            id: 'A1',
+            texto: 'La nota sostiene que se destinan 1200 millones como partida extraordinaria urgente.',
+            tipo: 'cifra',
+            cita_corta: 'presupuesto anual prorrogado sin ampliación extraordinaria adicional',
+            verificable_con: 'Decreto en Boletín Oficial',
+          },
+        ],
+        verificacion: {
+          libro: [
+            {
+              afirmacion_id: 'A1',
+              evidencia: {
+                fuente_url: VALID_PRIMARY_URL,
+                ubicacion: 'Art. 4',
+                cita_corta: 'presupuesto anual prorrogado sin ampliación extraordinaria adicional',
+                dato: 'Asignación anual ordinaria de 1200 millones prorrogada sin ampliación extraordinaria adicional.',
+              },
+              estado: 'contradice',
+              nota: '',
+            },
+          ],
+          cifras: [{ valor: '1200', unidad: 'millones', periodo: '2026', base_comparativa: 'anual', fuente_url: VALID_PRIMARY_URL }],
+          fuentes: [{ url: VALID_PRIMARY_URL, clase: 'fuente_primaria', organismo: 'Boletín Oficial', fecha_documento: '2026-12-18' }],
+          hallazgos: [
+            {
+              tipo: 'omision_relevante',
+              afirmacion_id: 'A1',
+              dato_correcto: 'El decreto prorroga 1200 millones anuales sin refuerzo trimestral extraordinario.',
+              fuente_url: VALID_PRIMARY_URL,
+              gravedad: 'alta',
+            },
+          ],
+          veredicto: 'con_hallazgos',
+        },
+        borrador: HAPPY_DRAFT,
+        auditoria: {
+          veredicto: 'aprobado',
+          puntajes: { fidelidad: 9, neutralidad: 9, cautela: 9, aporte: 9, fuentes: 9, claridad: 9 },
+          problemas: [],
+          objeciones_fuertes: [],
+          instrucciones_correccion: [],
+          resumen_para_dueno: 'Verificado y ajustado según nota humana.',
+        },
+        modelo_worker: 'antigravity-pro-worker',
+      },
+      { repo, fetcher: createMockSourceFetcher(), skipDnsLookup: true },
+    );
+    assert.equal(resubmit.ok, true);
+
+    const pubRes = await approveExecutionAndPublish(
+      { ejecucionId, aprobadorNombre: 'Lucas Sarmiento', nota: 'Publicación híbrida aprobada' },
+      { repo, env: BASE_ENV },
+    );
+    assert.equal(pubRes.ok, true);
+    assert.equal(publishedInformes.length, 1);
+
+    // No permite descartar un informe ya publicado; sí permite descartar otro encargo nuevo.
+    const discardPub = await discardPipelineExecution({ ejecucionId }, { repo, env: BASE_ENV });
+    assert.equal(discardPub.ok, false);
+
+    const extra = await enqueuePipelineTopic(
+      { url: 'https://www.clarin.com/economia/nota-descarte-0_abc123.html', medio: 'Clarín', publicado_segun_medio: '2026-12-20' },
+      { repo, env: BASE_ENV, skipDnsLookup: true },
+    );
+    assert.equal(extra.ok, true);
+    const discarded = await discardPipelineExecution(
+      { ejecucionId: extra.execution!.id, motivo: 'Sin relevancia editorial' },
+      { repo, env: BASE_ENV },
+    );
+    assert.equal(discarded.ok, true);
+    assert.equal(discarded.execution?.estado, 'descartado');
   });
 });
