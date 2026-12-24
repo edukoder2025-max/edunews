@@ -124,7 +124,7 @@ export function createSupabaseNewsletterStore(): NewsletterDigestStore {
       const { createAdminSupabaseClient } = await import('./supabase-server');
       const { data, error } = await createAdminSupabaseClient()
         .from('informes')
-        .select('id,slug,titulo,analisis,publicado_en,creado_en')
+        .select('id,slug,titulo,formato,genero,genero_pieza,bajada,analisis,aprobado_por,aprobado_en,publicado_en,creado_en')
         .eq('estado', 'published')
         .order('publicado_en', { ascending: false, nullsFirst: false })
         .limit(limit);

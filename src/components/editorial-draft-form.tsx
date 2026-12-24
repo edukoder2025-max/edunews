@@ -3,14 +3,21 @@
 import { useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   GENERO_DEFINICIONES,
+  GENERO_PIEZA_DEFINICIONES,
   NotasEditorGeneracionSchema,
+  esNombreRevisorHumano,
   sanitizeSourceUrl,
+  sugerirGeneroPiezaPorGenero,
   sugerirGeneroPorTitular,
   type ClaseFuenteType,
+  type CriticaInforme,
   type FuenteNota,
   type GeneroPeriodistico,
+  type GeneroPieza,
+  type PersonaVerificada,
   type PreAnalisisResultado,
 } from '../lib/editorial-schemas';
+import { normalizeOutletKey, type OutletConcentrationSummary } from '../lib/editorial-concentration';
 import { contarPalabras, REGLAS, type Formato } from '../lib/editorial-validator';
 
 type DiscoveredCandidate = {
@@ -33,6 +40,20 @@ type FuenteRow = {
 
 type CitaRow = { texto: string; url: string };
 type CifraRow = { valor: string; unidad: string; periodo: string; base_comparativa: string; url: string };
+type CriticaRow = {
+  que_afirma_nota: string;
+  cita_texto: string;
+  cita_url: string;
+  dato_correcto: string;
+  fuente_donde_se_comprueba: string;
+  es_error_factual_verificable: boolean;
+};
+type PersonaRow = {
+  nombre: string;
+  rol: string;
+  fuente: string;
+  es_figura_publica_central: boolean;
+};
 type ModalKeyProgress = {
   currentSlot: number;
   totalSlots: number | null;
@@ -63,6 +84,14 @@ const GENEROS_LIST: readonly GeneroPeriodistico[] = [
   'gacetilla',
 ];
 
+const GENEROS_PIEZA_LIST: readonly GeneroPieza[] = [
+  'noticia_dura',
+  'analisis',
+  'entretenimiento_celebridades',
+  'opinion',
+  'otro',
+];
+
 function todayIsoDate(): string {
   return new Date().toISOString().slice(0, 10);
 }
@@ -75,6 +104,26 @@ function emptyFuente(clase: ClaseFuenteType = 'cobertura_analizada'): FuenteRow 
     organismo_o_medio: '',
     fecha_documento: todayIsoDate(),
     revisada: false,
+  };
+}
+
+function emptyCritica(): CriticaRow {
+  return {
+    que_afirma_nota: '',
+    cita_texto: '',
+    cita_url: '',
+    dato_correcto: '',
+    fuente_donde_se_comprueba: '',
+    es_error_factual_verificable: false,
+  };
+}
+
+function emptyPersona(): PersonaRow {
+  return {
+    nombre: '',
+    rol: '',
+    fuente: '',
+    es_figura_publica_central: false,
   };
 }
 
@@ -98,19 +147,29 @@ function errorMessage(code: string, detail?: string): string {
   }
 }
 
-export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<void> }) {
+export function EditorialDraftForm({
+  onCreated,
+  concentration,
+}: {
+  onCreated: () => Promise<void>;
+  concentration?: OutletConcentrationSummary | null;
+}) {
   const [formato, setFormato] = useState<Formato>('nota_breve');
   const [genero, setGenero] = useState<GeneroPeriodistico>('noticia_dura');
+  const [generoPieza, setGeneroPieza] = useState<GeneroPieza>('noticia_dura');
   const [lecturaCompleta, setLecturaCompleta] = useState(false);
   const [titularAnalizado, setTitularAnalizado] = useState('');
   const [actoresInput, setActoresInput] = useState('');
-  const [editor, setEditor] = useState('Redacción El Irónico');
+  const [personasVerificadas, setPersonasVerificadas] = useState<PersonaRow[]>([]);
+  const [editor, setEditor] = useState('');
   const [observaciones, setObservaciones] = useState<string[]>(['', '', '']);
   const [queFalta, setQueFalta] = useState('');
+  const [criticas, setCriticas] = useState<CriticaRow[]>([emptyCritica()]);
   const [citas, setCitas] = useState<CitaRow[]>([]);
   const [cifras, setCifras] = useState<CifraRow[]>([]);
   const [fuentes, setFuentes] = useState<FuenteRow[]>([
     emptyFuente('cobertura_analizada'),
+    emptyFuente('fuente_primaria'),
   ]);
 
   const [busy, setBusy] = useState(false);
@@ -152,6 +211,31 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
         base_comparativa: c.base_comparativa.trim() ? c.base_comparativa.trim() : null,
         url: sanitizeSourceUrl(c.url),
       }));
+    const cleanCriticas: CriticaInforme[] = criticas
+      .filter(
+        (c) =>
+          c.que_afirma_nota.trim()
+          || c.cita_texto.trim()
+          || c.cita_url.trim()
+          || c.dato_correcto.trim()
+          || c.fuente_donde_se_comprueba.trim(),
+      )
+      .map((c) => ({
+        que_afirma_nota: c.que_afirma_nota.trim(),
+        cita_texto: c.cita_texto.trim(),
+        cita_url: sanitizeSourceUrl(c.cita_url),
+        dato_correcto: c.dato_correcto.trim(),
+        fuente_donde_se_comprueba: c.fuente_donde_se_comprueba.trim(),
+        es_error_factual_verificable: c.es_error_factual_verificable,
+      }));
+    const cleanPersonas: PersonaVerificada[] = personasVerificadas
+      .filter((p) => p.nombre.trim() || p.rol.trim() || p.fuente.trim())
+      .map((p) => ({
+        nombre: p.nombre.trim(),
+        rol: p.rol.trim(),
+        fuente: p.fuente.trim(),
+        es_figura_publica_central: p.es_figura_publica_central,
+      }));
     const cleanFuentes: FuenteNota[] = fuentes
       .filter((f) => f.url.trim() || f.titulo_corto.trim() || f.organismo_o_medio.trim())
       .map((f) => ({
@@ -160,23 +244,26 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
         titulo_corto: f.titulo_corto.trim(),
         organismo_o_medio: f.organismo_o_medio.trim(),
         fecha_documento: f.fecha_documento.trim(),
-        revisada_por: f.revisada ? (editor.trim() || 'Redacción El Irónico') : null,
+        revisada_por: f.revisada ? editor.trim() : null,
         revisada_en: f.revisada ? new Date().toISOString() : null,
       }));
     return {
       formato,
       genero,
+      genero_pieza: generoPieza,
       lectura_completa: lecturaCompleta,
       ...(titularAnalizado.trim() ? { titular_analizado: titularAnalizado.trim() } : {}),
       ...(cleanActores.length > 0 ? { actores_clave: cleanActores } : {}),
+      personas_verificadas: cleanPersonas,
       observaciones: cleanObs,
       que_falta: queFalta.trim(),
+      criticas: cleanCriticas,
       citas: cleanCitas,
       cifras: cleanCifras,
       fuentes: cleanFuentes,
       editor: editor.trim(),
     };
-  }, [formato, genero, lecturaCompleta, titularAnalizado, actoresInput, observaciones, queFalta, citas, cifras, fuentes, editor]);
+  }, [formato, genero, generoPieza, lecturaCompleta, titularAnalizado, actoresInput, personasVerificadas, observaciones, queFalta, criticas, citas, cifras, fuentes, editor]);
 
   const validation = useMemo(() => NotasEditorGeneracionSchema.safeParse(draftPayload), [draftPayload]);
   const missingIssues = useMemo(
@@ -336,6 +423,7 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
       const result = data.preanalysis;
       setPreanalysis(result);
       setGenero(result.genero);
+      setGeneroPieza(sugerirGeneroPiezaPorGenero(result.genero));
       setTitularAnalizado(result.titular_exacto.slice(0, 300));
       setLecturaCompleta(result.estado_lectura === 'completa');
       if (isRadar || result.actores_clave.length > 0) {
@@ -558,13 +646,15 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
       );
       setObservaciones(['', '', '']);
       setQueFalta('');
+      setCriticas([emptyCritica()]);
+      setPersonasVerificadas([]);
       setTitularAnalizado('');
       setActoresInput('');
       setLecturaCompleta(false);
       setPreanalysis(null);
       setCitas([]);
       setCifras([]);
-      setFuentes([emptyFuente('cobertura_analizada')]);
+      setFuentes([emptyFuente('cobertura_analizada'), emptyFuente('fuente_primaria')]);
       await onCreated();
     } catch (cause) {
       if (cause instanceof Error && cause.name === 'AbortError') {
@@ -580,7 +670,16 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
   }
 
   const regla = REGLAS[formato];
-  const hasPrimariaRevisada = draftPayload.fuentes.some((f) => f.clase === 'fuente_primaria' && f.revisada_por !== null);
+  const hasPrimariaRevisada = draftPayload.fuentes.some(
+    (f) => f.clase === 'fuente_primaria' && esNombreRevisorHumano(f.revisada_por),
+  );
+  const concentrationAlerts = useMemo(() => {
+    if (!concentration) return [];
+    const blockedKeys = new Set(concentration.blockedOutlets.map((name) => normalizeOutletKey(name)));
+    return draftPayload.fuentes
+      .filter((f) => f.clase === 'cobertura_analizada' && blockedKeys.has(normalizeOutletKey(f.organismo_o_medio)))
+      .map((f) => f.organismo_o_medio);
+  }, [concentration, draftPayload.fuentes]);
 
   return (
     <section className="panel" aria-labelledby="new-draft-heading">
@@ -839,13 +938,35 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
                     name="genero"
                     value={g}
                     checked={genero === g}
-                    onChange={() => setGenero(g)}
+                    onChange={() => {
+                      setGenero(g);
+                      setGeneroPieza(sugerirGeneroPiezaPorGenero(g));
+                    }}
                   />
                   <strong>{item.label}</strong>
                   <small>{item.senales}</small>
                 </label>
               );
             })}
+          </div>
+          <div style={{ marginTop: 14 }}>
+            <label htmlFor="genero-pieza-select"><strong>Clasificación editorial de pieza (`genero_pieza`, Regla 3c)</strong></label>
+            <select
+              id="genero-pieza-select"
+              value={generoPieza}
+              onChange={(event) => setGeneroPieza(event.target.value as GeneroPieza)}
+            >
+              {GENEROS_PIEZA_LIST.map((gp) => (
+                <option key={gp} value={gp}>
+                  {GENERO_PIEZA_DEFINICIONES[gp].label} ({gp}) — {GENERO_PIEZA_DEFINICIONES[gp].nota}
+                </option>
+              ))}
+            </select>
+            {generoPieza === 'entretenimiento_celebridades' && (
+              <p className="admin-error" style={{ marginTop: 8 }}>
+                Regla 3c: las piezas de entretenimiento o celebridades solo se pueden auditar y publicar si marcás un error factual verificable en el registro de críticas (`criticas_informe`).
+              </p>
+            )}
           </div>
           <div className="genre-rules-box">
             <div>
@@ -883,26 +1004,34 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
                   onChange={() => changeFormato('nota_breve')}
                 />
                 <strong>Nota breve</strong>
-                <small>4 párrafos · 250–350 pal. (límite {REGLAS.nota_breve.total.min}–{REGLAS.nota_breve.total.max}) · Permite auditar una cobertura revisada incluso sin fuente primaria externa.</small>
+                <small>4 párrafos · 250–350 pal. (límite {REGLAS.nota_breve.total.min}–{REGLAS.nota_breve.total.max}) · Sin excepciones: exige al menos una fuente primaria externa revisada por una persona.</small>
               </label>
             </div>
           </fieldset>
 
           <fieldset>
-            <legend>Editor que firma</legend>
-            <label htmlFor="editor-name">Firma editorial</label>
+            <legend>Persona que revisa y firma (Regla 3f)</legend>
+            <label htmlFor="editor-name">Nombre y apellido humano del revisor</label>
             <input
               id="editor-name"
               required
-              minLength={2}
+              minLength={4}
+              placeholder="Ej: Lucas Sarmiento («Redacción El Irónico» no cuenta)"
               value={editor}
               onChange={(event) => setEditor(event.target.value)}
             />
             <small>
-              {formato === 'informe' && !hasPrimariaRevisada
-                ? 'Aviso: elegiste «Informe verificado». Cargá y marcá como revisada al menos una fuente primaria externa (o pasá a «Nota breve»).'
-                : 'La nota del medio criticado va siempre en «cobertura_analizada», nunca en «fuente_primaria».'}
+              {editor.trim() && !esNombreRevisorHumano(editor)
+                ? 'Inválido (Regla 3f): ingresá nombre y apellido reales de una persona ("Redacción El Irónico" no cuenta).'
+                : !hasPrimariaRevisada
+                  ? 'Obligatorio en todo formato (Regla 3a/3f): cargá al menos una fuente primaria externa y marcala como revisada con nombre humano real.'
+                  : 'La nota del medio criticado va siempre en «cobertura_analizada», nunca en «fuente_primaria».'}
             </small>
+            {concentrationAlerts.length > 0 && (
+              <p className="admin-error" style={{ marginTop: 8 }}>
+                Regla 3g: {concentrationAlerts.join(', ')} supera el límite del 40 % de los últimos 30 días. El borrador no podrá publicarse hasta equilibrar con otros medios.
+              </p>
+            )}
           </fieldset>
         </div>
 
@@ -1045,6 +1174,144 @@ export function EditorialDraftForm({ onCreated }: { onCreated: () => Promise<voi
             value={queFalta}
             onChange={(event) => setQueFalta(event.target.value)}
           />
+        </fieldset>
+
+        <fieldset>
+          <legend>Críticas registradas (`criticas_informe` · mín. 1 obligatoria, Regla 3b)</legend>
+          <small>
+            Cada crítica requiere: (1) qué afirma la nota con cita breve (&le; 15 palabras) y enlace HTTPS, (2) dato correcto y (3) fuente donde se comprueba.
+          </small>
+          {criticas.map((critica, index) => {
+            const wc = contarPalabras(critica.cita_texto);
+            return (
+              <div className="editor-subcard" key={index}>
+                <div className="editor-subcard-head">
+                  <strong>Crítica #{index + 1} · cita {wc}/15 pal.</strong>
+                  {criticas.length > 1 && (
+                    <button
+                      type="button"
+                      className="link-reset"
+                      onClick={() => setCriticas((prev) => prev.filter((_, i) => i !== index))}
+                    >
+                      Quitar
+                    </button>
+                  )}
+                </div>
+                <label htmlFor={`critica-afirma-${index}`}>Qué afirma la nota analizada</label>
+                <input
+                  id={`critica-afirma-${index}`}
+                  placeholder="Afirmación concreta de la nota criticada"
+                  value={critica.que_afirma_nota}
+                  onChange={(e) => setCriticas((prev) => prev.map((row, i) => (i === index ? { ...row, que_afirma_nota: e.target.value } : row)))}
+                />
+                <div className="editor-row-2">
+                  <div>
+                    <label htmlFor={`critica-cita-${index}`}>Cita textual de la nota (máx. 15 palabras)</label>
+                    <input
+                      id={`critica-cita-${index}`}
+                      placeholder="Frase textual breve (<= 15 pal.)"
+                      value={critica.cita_texto}
+                      onChange={(e) => setCriticas((prev) => prev.map((row, i) => (i === index ? { ...row, cita_texto: e.target.value } : row)))}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor={`critica-url-${index}`}>Enlace HTTPS de la nota / cita</label>
+                    <input
+                      id={`critica-url-${index}`}
+                      type="url"
+                      placeholder="https://..."
+                      value={critica.cita_url}
+                      onChange={(e) => setCriticas((prev) => prev.map((row, i) => (i === index ? { ...row, cita_url: e.target.value } : row)))}
+                    />
+                  </div>
+                </div>
+                <div className="editor-row-2">
+                  <div>
+                    <label htmlFor={`critica-dato-${index}`}>Dato correcto verificado</label>
+                    <input
+                      id={`critica-dato-${index}`}
+                      placeholder="Dato o hecho comprobado"
+                      value={critica.dato_correcto}
+                      onChange={(e) => setCriticas((prev) => prev.map((row, i) => (i === index ? { ...row, dato_correcto: e.target.value } : row)))}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor={`critica-fuente-${index}`}>Fuente donde se comprueba</label>
+                    <input
+                      id={`critica-fuente-${index}`}
+                      placeholder="Organismo, documento y URL verificable"
+                      value={critica.fuente_donde_se_comprueba}
+                      onChange={(e) => setCriticas((prev) => prev.map((row, i) => (i === index ? { ...row, fuente_donde_se_comprueba: e.target.value } : row)))}
+                    />
+                  </div>
+                </div>
+                <label className="inline-check">
+                  <input
+                    type="checkbox"
+                    checked={critica.es_error_factual_verificable}
+                    onChange={(e) => setCriticas((prev) => prev.map((row, i) => (i === index ? { ...row, es_error_factual_verificable: e.target.checked } : row)))}
+                  />
+                  <span>Confirmo que esta crítica acredita un error factual verificable contra fuente primaria (requerido en entretenimiento/celebridades).</span>
+                </label>
+              </div>
+            );
+          })}
+          {criticas.length < 8 && (
+            <button type="button" className="secondary" onClick={() => setCriticas((prev) => [...prev, emptyCritica()])}>
+              + Agregar crítica comprobada
+            </button>
+          )}
+        </fieldset>
+
+        <fieldset>
+          <legend>Verificación de personas nombradas (`personas_verificadas`, Regla 3e)</legend>
+          <small>
+            Toda persona nombrada que no sea figura pública central debe figurar aquí con su rol exacto y fuente que la respalda.
+          </small>
+          {personasVerificadas.map((persona, index) => (
+            <div className="editor-subcard" key={index}>
+              <div className="editor-subcard-head">
+                <small>Persona #{index + 1}</small>
+                <button
+                  type="button"
+                  className="link-reset"
+                  onClick={() => setPersonasVerificadas((prev) => prev.filter((_, i) => i !== index))}
+                >
+                  Quitar
+                </button>
+              </div>
+              <div className="editor-row-3">
+                <input
+                  placeholder="Nombre y apellido"
+                  value={persona.nombre}
+                  onChange={(e) => setPersonasVerificadas((prev) => prev.map((row, i) => (i === index ? { ...row, nombre: e.target.value } : row)))}
+                />
+                <input
+                  placeholder="Rol en el hecho (ej: testigo, funcionaria)"
+                  value={persona.rol}
+                  onChange={(e) => setPersonasVerificadas((prev) => prev.map((row, i) => (i === index ? { ...row, rol: e.target.value } : row)))}
+                />
+                <input
+                  placeholder="Fuente que acredita nombre y rol"
+                  value={persona.fuente}
+                  onChange={(e) => setPersonasVerificadas((prev) => prev.map((row, i) => (i === index ? { ...row, fuente: e.target.value } : row)))}
+                />
+              </div>
+              <label className="inline-check">
+                <input
+                  type="checkbox"
+                  checked={persona.es_figura_publica_central}
+                  onChange={(e) => setPersonasVerificadas((prev) => prev.map((row, i) => (i === index ? { ...row, es_figura_publica_central: e.target.checked } : row)))}
+                />
+                <span>Figura pública central de la cobertura</span>
+              </label>
+            </div>
+          ))}
+          {personasVerificadas.length < 20 && (
+            <button type="button" className="secondary" onClick={() => setPersonasVerificadas((prev) => [...prev, emptyPersona()])}>
+              + Agregar persona verificada
+            </button>
+          )}
         </fieldset>
 
         <fieldset>

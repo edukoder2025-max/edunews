@@ -5,7 +5,7 @@ import { PageIntro } from '@/components/SiteChrome';
 
 export const metadata: Metadata = {
   title: 'Sobre el proyecto',
-  description: 'Qué es El Irónico, por qué analiza el encuadre informativo y cuáles son sus estándares de independencia y control humano.',
+  description: 'Conocé qué es El Irónico, cómo analiza los encuadres informativos y qué criterios regulan su edición.',
 };
 
 export default function AboutPage() {

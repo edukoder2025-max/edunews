@@ -21,8 +21,8 @@ export async function getQueue(request: Request): Promise<Response> {
   if (!actor) return denied();
   try {
     const { listEditorialQueue } = await import('./admin-data');
-    const { items, audit } = await listEditorialQueue();
-    return json({ mode: 'supabase-preview', items, audit, publicationEnabled: false });
+    const { items, audit, concentration } = await listEditorialQueue();
+    return json({ mode: 'supabase-preview', items, audit, concentration, publicationEnabled: false });
   } catch {
     return json({ error: 'editorial_queue_unavailable' }, 503);
   }
@@ -160,9 +160,21 @@ export async function publishItem(request: Request, id: string): Promise<Respons
 export async function unpublishItem(request: Request, id: string): Promise<Response> {
   const actor = await requireAdmin(request);
   if (!actor) return denied();
+  let reason: string | null = null;
+  try {
+    const text = await request.text();
+    if (text.trim()) {
+      const parsed = JSON.parse(text) as { reason?: unknown; note?: unknown };
+      const rawReason = parsed.reason ?? parsed.note;
+      if (rawReason !== undefined) {
+        if (typeof rawReason !== 'string' || rawReason.length > 4000) return json({ error: 'invalid_reason' }, 400);
+        reason = rawReason.trim() || null;
+      }
+    }
+  } catch { return json({ error: 'invalid_json' }, 400); }
   try {
     const { unpublishEditorialInforme } = await import('./admin-data');
-    const result = await unpublishEditorialInforme(id);
+    const result = await unpublishEditorialInforme(id, actor, reason);
     if (!result) return json({ error: 'not_found' }, 404);
     if ('conflict' in result) return json({ error: 'item_not_published' }, 409);
     return json({ mode: 'supabase-preview', item: result.item, publicationExecuted: false });

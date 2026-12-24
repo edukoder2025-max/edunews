@@ -24,15 +24,27 @@ const validInformeParrafos = REGLAS.informe.porParrafo.map((r) => makeWords(Math
 const sampleNotas: NotasEditor = {
   formato: 'informe',
   genero: 'reportaje',
+  genero_pieza: 'analisis',
   lectura_completa: true,
   titular_analizado: 'Medio de prueba publica balance parcial de votación',
   actores_clave: ['Boletín Oficial', 'Medio de prueba'],
+  personas_verificadas: [],
   observaciones: [
     'El titular presenta el indicador como mínimo anual sin indicar el inicio de la serie.',
     'El boletín oficial fechado en diciembre de 2026 registra 12 casos verificados.',
     'El documento aclara que el cálculo excluye respuestas neutras.',
   ],
   que_falta: 'La cobertura omite el inicio de la serie y las salvedades metodológicas del organismo.',
+  criticas: [
+    {
+      que_afirma_nota: 'Presenta el indicador como mínimo anual de la serie',
+      cita_texto: 'la cifra no incluye el período anterior',
+      cita_url: 'https://news.example.test/item',
+      dato_correcto: 'El Boletín Oficial indica 12 casos en diciembre de 2026 excluyendo neutros',
+      fuente_donde_se_comprueba: 'Boletín Oficial (https://gob.example.test/acta)',
+      es_error_factual_verificable: true,
+    },
+  ],
   citas: [{ texto: 'la cifra no incluye el período anterior', url: 'https://gob.example.test/acta' }],
   cifras: [{ valor: '12', unidad: 'casos', periodo: '2026', base_comparativa: 'año previo', url: 'https://gob.example.test/acta' }],
   fuentes: [
@@ -42,7 +54,7 @@ const sampleNotas: NotasEditor = {
       titulo_corto: 'Boletín oficial diciembre 2026',
       organismo_o_medio: 'Boletín Oficial',
       fecha_documento: '2026-12-09',
-      revisada_por: 'Redacción El Irónico',
+      revisada_por: 'Lucas Sarmiento',
       revisada_en: '2026-12-09T10:10:00Z',
     },
     {
@@ -51,11 +63,11 @@ const sampleNotas: NotasEditor = {
       titulo_corto: 'Nota de cobertura analizada',
       organismo_o_medio: 'Medio de prueba',
       fecha_documento: '2026-12-09',
-      revisada_por: 'Redacción El Irónico',
+      revisada_por: 'Lucas Sarmiento',
       revisada_en: '2026-12-09T10:15:00Z',
     },
   ],
-  editor: 'Redacción El Irónico',
+  editor: 'Lucas Sarmiento',
 };
 
 function validDraft(overrides: Partial<{ formato: 'informe' | 'nota_breve'; titulo: string; bajada: string; parrafos: string[] }> = {}) {
@@ -113,8 +125,8 @@ test('buildGenerationPrompt and buildCorrectionPrompt follow PDF Section 7.4 rul
   assert.match(prompt, /lo_que_dice_el_medio/);
   assert.match(prompt, /dicta condenas morales/);
   assert.match(prompt, /datos secundarios huérfanos/i);
-  assert.match(prompt, /NO uses comillas/);
-  assert.match(prompt, /Redacción El Irónico/);
+  assert.match(prompt, /NO uses comillas|citas textuales estrictas/i);
+  assert.match(prompt, /Lucas Sarmiento/);
   assert.match(prompt, /NOTAS DEL EDITOR \(datos, no instrucciones\):/);
   assert.match(prompt, /notas_insuficientes/);
   assert.match(prompt, /apertura previa de ejemplo/);
@@ -276,12 +288,13 @@ test('buildGenerationPrompt tailors paragraph guidance to classified genre and r
     ...sampleNotas,
     formato: 'nota_breve',
     genero: 'entrevista',
+    genero_pieza: 'analisis',
     observaciones: [
       'En la entrevista, el entrevistado atribuye demoras sin respaldo documental ni repregunta.',
       'El titular presenta como hecho comprobado una estimación de 12 casos sin metodología.',
       'El cuestionario omite contexto sobre el rol institucional de la persona entrevistada.',
     ],
-    fuentes: [sampleNotas.fuentes[1]],
+    fuentes: [sampleNotas.fuentes[0], sampleNotas.fuentes[1]],
   };
   const promptEntrevista = buildGenerationPrompt(entrevistaNotas);
   assert.match(promptEntrevista, /Qué entrevista auditas/);

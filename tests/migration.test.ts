@@ -68,3 +68,21 @@ test('genre migration adds genero, Regla 0 metadata, and format-aware trigger gu
   assert.match(genreMigration, /v_formato\s*:=\s*coalesce\(new\.formato,\s*'informe'\)/i);
   assert.match(genreMigration, /clase in \('fuente_primaria', 'cobertura_analizada'\)/i);
 });
+
+test('migration 0005 removes nota_breve primary-source exception, creates criticas_informe, unpublishes Eastwood Perfil row, and enforces rules 3a-3g', async () => {
+  const strictMigration = await readFile(join(root, '../supabase/migrations/0005_strict_publish_guards_and_criticas.sql'), 'utf8');
+  assert.match(strictMigration, /check \(estado in \('draft', 'pending', 'approved', 'rejected', 'published', 'despublicado'\)\)/i);
+  assert.match(strictMigration, /create table if not exists public\.criticas_informe/i);
+  assert.match(strictMigration, /alter table public\.criticas_informe enable row level security/i);
+  assert.match(strictMigration, /que_afirma_nota/i);
+  assert.match(strictMigration, /cita_texto/i);
+  assert.match(strictMigration, /cita_url/i);
+  assert.match(strictMigration, /dato_correcto/i);
+  assert.match(strictMigration, /fuente_donde_se_comprueba/i);
+  assert.match(strictMigration, /revision-2f14b6f9-a3c7-4f57-b4b1-637622c2d11f/i);
+  assert.match(strictMigration, /Sin fuente primaria; crítica central incorrecta; género mal clasificado; posible error sobre una persona/i);
+  assert.match(strictMigration, /es_nombre_revisor_humano/i);
+  assert.match(strictMigration, /entretenimiento_celebridades/i);
+  assert.match(strictMigration, /> 0\.40/);
+  assert.doesNotMatch(strictMigration, /clase in \('fuente_primaria', 'cobertura_analizada'\)/i);
+});

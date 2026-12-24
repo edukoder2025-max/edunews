@@ -12,14 +12,19 @@ import {
 import {
   construirTextoNotas,
   GENERO_DEFINICIONES,
+  GENERO_PIEZA_DEFINICIONES,
   normalizeTablaContrasteRow,
   NotasEditorSchema,
   type CifraNota,
   type CitaNota,
+  type CriticaInforme,
   type FuenteNota,
   type GeneroPeriodistico,
+  type GeneroPieza,
+  type PersonaVerificada,
   type TablaContrasteFila,
 } from '../lib/editorial-schemas';
+import type { OutletConcentrationSummary } from '../lib/editorial-concentration';
 import {
   BLOQUE_ETIQUETAS,
   CHECKLIST_EDITOR,
@@ -36,14 +41,17 @@ type Item = {
   entity?: string;
   title: string;
   kind: string;
-  status: 'pending' | 'approved' | 'rejected' | 'published';
+  status: 'pending' | 'approved' | 'rejected' | 'published' | 'despublicado';
   slug?: string;
   formato?: Formato | null;
   genero?: GeneroPeriodistico | null;
+  generoPieza?: GeneroPieza | null;
   bajada?: string | null;
   approvedBy?: string | null;
   approvedAt?: string | null;
   publishedAt?: string | null;
+  unpublishedAt?: string | null;
+  unpublishReason?: string | null;
   summary: string;
   sourceLabel: string;
   submittedAt: string;
@@ -53,10 +61,12 @@ type ParsedDraft = {
   isStructured: boolean;
   formato: Formato | null;
   genero: GeneroPeriodistico | null;
+  generoPieza: GeneroPieza | null;
   titulo: string;
   bajada: string;
   titularAnalizado: string | null;
   actoresClave: string[];
+  personasVerificadas: PersonaVerificada[];
   parrafos: string[];
   tablaContraste: TablaContrasteFila[];
   criteriosAplicados: string[];
@@ -65,6 +75,7 @@ type ParsedDraft = {
   comparisonText: string;
   editor: string;
   notasEditor: { observaciones: string[]; que_falta: string } | null;
+  criticas: CriticaInforme[];
   fuentes: FuenteNota[];
   citas: CitaNota[];
   cifras: CifraNota[];
@@ -94,18 +105,33 @@ function validGenero(value: unknown): GeneroPeriodistico | null {
   }
 }
 
+function validGeneroPieza(value: unknown): GeneroPieza | null {
+  switch (value) {
+    case 'noticia_dura':
+    case 'analisis':
+    case 'entretenimiento_celebridades':
+    case 'opinion':
+    case 'otro':
+      return value;
+    default:
+      return null;
+  }
+}
+
 function parseDraftSummary(
   summary: string,
   fallbackTitle = '',
   fallbackFormato?: Formato | null,
   fallbackGenero?: GeneroPeriodistico | null,
   fallbackBajada?: string | null,
+  fallbackGeneroPieza?: GeneroPieza | null,
 ): ParsedDraft | null {
   if (!summary.trim().startsWith('{')) return null;
   try {
     const parsed = JSON.parse(summary) as {
       formato?: unknown;
       genero?: unknown;
+      genero_pieza?: unknown;
       titulo?: unknown;
       bajada?: unknown;
       parrafos?: unknown;
@@ -115,7 +141,8 @@ function parseDraftSummary(
       report_text?: unknown;
       comparison_text?: unknown;
       editor?: unknown;
-      notas_editor?: { genero?: unknown; titular_analizado?: unknown; actores_clave?: unknown; observaciones?: unknown; que_falta?: unknown };
+      notas_editor?: { genero?: unknown; genero_pieza?: unknown; titular_analizado?: unknown; actores_clave?: unknown; personas_verificadas?: unknown; observaciones?: unknown; que_falta?: unknown };
+      criticas?: unknown;
       fuentes?: unknown;
       citas?: unknown;
       cifras?: unknown;
@@ -126,6 +153,7 @@ function parseDraftSummary(
         ? parsed.formato
         : (fallbackFormato ?? null);
     const genero = validGenero(parsed.genero) ?? validGenero(parsed.notas_editor?.genero) ?? fallbackGenero ?? null;
+    const generoPieza = validGeneroPieza(parsed.genero_pieza) ?? validGeneroPieza(parsed.notas_editor?.genero_pieza) ?? fallbackGeneroPieza ?? null;
     const parrafos = Array.isArray(parsed.parrafos)
       ? parsed.parrafos.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
       : [];
@@ -173,22 +201,32 @@ function parseDraftSummary(
       ? parsed.notas_editor.actores_clave.filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
       : [];
 
+    const personasVerificadas = parsed.notas_editor && Array.isArray(parsed.notas_editor.personas_verificadas)
+      ? (parsed.notas_editor.personas_verificadas as PersonaVerificada[]).filter((p) => Boolean(p) && typeof p.nombre === 'string')
+      : [];
+    const criticas = Array.isArray(parsed.criticas)
+      ? (parsed.criticas as CriticaInforme[]).filter((c) => Boolean(c) && typeof c.que_afirma_nota === 'string')
+      : [];
+
     return {
       isStructured: parrafos.length > 0 && Boolean(formato),
       formato,
       genero,
+      generoPieza,
       titulo: typeof parsed.titulo === 'string' && parsed.titulo.trim() ? parsed.titulo : fallbackTitle,
       bajada: typeof parsed.bajada === 'string' ? parsed.bajada : (fallbackBajada ?? ''),
       titularAnalizado,
       actoresClave,
+      personasVerificadas,
       parrafos: parrafos.length > 0 ? parrafos : reportText.split(/\n{2,}/).filter(Boolean),
       tablaContraste,
       criteriosAplicados,
       criteriosExcluidos,
       reportText,
       comparisonText: typeof parsed.comparison_text === 'string' ? parsed.comparison_text : '',
-      editor: typeof parsed.editor === 'string' && parsed.editor.trim() ? parsed.editor : 'Redacción El Irónico',
+      editor: typeof parsed.editor === 'string' && parsed.editor.trim() ? parsed.editor.trim() : '',
       notasEditor,
+      criticas,
       fuentes,
       citas,
       cifras,
@@ -211,6 +249,7 @@ function statusLabel(status: Item['status']): string {
     case 'pending': return 'Pendiente';
     case 'approved': return 'Aprobado';
     case 'published': return 'Publicado';
+    case 'despublicado': return 'Despublicado';
     case 'rejected': return 'Rechazado';
   }
 }
@@ -222,6 +261,7 @@ function formatLabel(formato?: Formato | null): string {
 export function AdminWorkspace({ view, itemId }: Props) {
   const [items, setItems] = useState<Item[]>([]);
   const [audit, setAudit] = useState<Array<{ itemId: string; decision: string; adminEmail: string; decidedAt: string; note: string | null }>>([]);
+  const [concentration, setConcentration] = useState<OutletConcentrationSummary | null>(null);
   const [selected, setSelected] = useState<Item | null>(null);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
@@ -274,6 +314,7 @@ export function AdminWorkspace({ view, itemId }: Props) {
       const list = Array.isArray(data.items) ? data.items as Item[] : [];
       setItems(list);
       setAudit(Array.isArray(data.audit) ? data.audit : []);
+      setConcentration(data.concentration && typeof data.concentration === 'object' ? (data.concentration as OutletConcentrationSummary) : null);
       setSelected(itemId ? list.find((item) => item.id === itemId) ?? null : null);
       setMessage(data.mode === 'supabase-preview' ? 'Bandeja y auditoría persistentes · Preview aislado' : 'Bandeja cargada');
     } catch (cause) { setSecretsConfigured(null); setError(cause instanceof Error ? cause.message : 'Error inesperado'); setMessage('Sin conexión autorizada'); }
@@ -389,14 +430,21 @@ export function AdminWorkspace({ view, itemId }: Props) {
 
   async function unpublishSelected() {
     if (!selected || busy) return;
-    const confirmed = window.confirm('¿Retirar este informe del sitio público? Pasará a estado Aprobado y dejará de mostrarse en /informes y en la portada.');
-    if (!confirmed) return;
+    const reason = window.prompt(
+      '¿Retirar este informe del sitio público? Pasará a estado Despublicado (con noindex y retiro de portada, listados, sitemap y newsletter). Motivo:',
+      'No cumple auditoría editorial vigente',
+    );
+    if (reason === null) return;
     setBusy(true); setError(''); setMessage('Retirando publicación…');
     try {
-      const response = await fetch(`/api/admin/items/${encodeURIComponent(selected.id)}/unpublish`, { method: 'POST' });
+      const response = await fetch(`/api/admin/items/${encodeURIComponent(selected.id)}/unpublish`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ reason }),
+      });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error === 'admin_authentication_required' ? 'Acceso cerrado: no hay una sesión de administrador verificada.' : 'No se pudo retirar la publicación.');
-      setMessage('Informe retirado del sitio público (estado: Aprobado).');
+      setMessage('Informe retirado del sitio público (estado: Despublicado).');
       await load();
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Error inesperado'); }
     finally { setBusy(false); }
@@ -502,22 +550,49 @@ export function AdminWorkspace({ view, itemId }: Props) {
       </div>
     )}
     {view === 'dashboard' && <>
-      <EditorialDraftForm onCreated={load} />
+      <EditorialDraftForm onCreated={load} concentration={concentration} />
       <section className="admin-summary" aria-label="Resumen">
         <article><strong>{pending.length}</strong><span>Pendientes</span></article>
         <article><strong>{items.filter((item) => item.status === 'approved').length}</strong><span>Aprobados</span></article>
         <article><strong>{items.filter((item) => item.status === 'published').length}</strong><span>Publicados</span></article>
+        <article><strong>{items.filter((item) => item.status === 'despublicado').length}</strong><span>Despublicados</span></article>
         <article><strong>{items.filter((item) => item.status === 'rejected').length}</strong><span>Rechazados</span></article>
       </section>
+      {concentration && (
+        <section className="panel" aria-label="Distribución de cobertura por medio">
+          <h2>Distribución por medio (últimos {concentration.windowDays} días · límite {Math.round(concentration.limit * 100)} %)</h2>
+          <p className="source-meta">
+            Total publicados en la ventana: {concentration.totalPublished}. Ningún medio puede concentrar más del 40 %.
+          </p>
+          {concentration.warnings.length > 0 && (
+            <div className="validator-panel error" role="alert">
+              <strong>Alerta de concentración (Regla 3g):</strong>
+              <ul>{concentration.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
+            </div>
+          )}
+          {concentration.outlets.length > 0 ? (
+            <ul>
+              {concentration.outlets.map((entry) => (
+                <li key={entry.clave}>
+                  <strong>{entry.medio}:</strong> {entry.count}/{concentration.totalPublished} ({entry.percentage} %)
+                  {entry.exceedsCap ? ' — Bloqueado hasta equilibrar' : entry.wouldExceedIfAdded ? ' — Al límite del 40 %' : ' — OK'}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>Sin informes publicados en los últimos {concentration.windowDays} días.</p>
+          )}
+        </section>
+      )}
       <h2>Por revisar</h2><div className="admin-list">{pending.length ? pending.map((item) => <Link className="admin-item" href={`/admin/${encodeURIComponent(item.id)}`} key={item.id}><div className="admin-pill-row"><span className="admin-pill">Pendiente</span>{item.formato && <span className="admin-pill formato">{formatLabel(item.formato)}</span>}{item.genero && <span className="admin-pill formato">{GENERO_DEFINICIONES[item.genero].label}</span>}</div><h3>{item.title}</h3><p>{previewExcerpt(item)}</p><small>{item.kind} · {item.sourceLabel}</small></Link>) : <p className="panel">No hay borradores pendientes por revisar.</p>}</div>
       <h2>Revisados y publicados</h2><div className="admin-list">{items.filter((item) => item.status !== 'pending').length ? items.filter((item) => item.status !== 'pending').map((item) => <Link className="admin-item reviewed" href={`/admin/${encodeURIComponent(item.id)}`} key={item.id}><div className="admin-pill-row"><span className={`admin-pill ${item.status}`}>{statusLabel(item.status)}</span>{item.formato && <span className="admin-pill formato">{formatLabel(item.formato)}</span>}{item.genero && <span className="admin-pill formato">{GENERO_DEFINICIONES[item.genero].label}</span>}</div><h3>{item.title}</h3><p>{previewExcerpt(item)}</p><small>{item.sourceLabel}{item.status === 'published' && item.slug ? ` · /informes/${item.slug}` : ''}</small></Link>) : <p className="panel">Todavía no hay elementos revisados.</p>}</div>
       <h2>Auditoría de decisiones</h2>{audit.length ? <ol className="panel">{audit.map((entry, index) => <li key={`${entry.itemId}-${entry.decidedAt}-${index}`}>{entry.decision} · {entry.itemId} · {entry.adminEmail} · {entry.decidedAt}{entry.note ? ` · ${entry.note}` : ''}</li>)}</ol> : <p className="panel">Todavía no hay decisiones registradas.</p>}
     </>}
     {view === 'detail' && <section className="panel admin-detail"><Link href="/admin">← Volver a la bandeja</Link>{selected ? (() => {
-      const parsed = parseDraftSummary(selected.summary, selected.title, selected.formato, selected.genero, selected.bajada);
+      const parsed = parseDraftSummary(selected.summary, selected.title, selected.formato, selected.genero, selected.bajada, selected.generoPieza);
       const isInforme = selected.id.startsWith('informe:');
-      const canEdit = isInforme && (selected.status === 'pending' || selected.status === 'approved');
-      const canPublish = isInforme && (selected.status === 'pending' || selected.status === 'approved');
+      const canEdit = isInforme && (selected.status === 'pending' || selected.status === 'approved' || selected.status === 'despublicado');
+      const canPublish = isInforme && (selected.status === 'pending' || selected.status === 'approved' || selected.status === 'despublicado');
       const formatoActivo: Formato = parsed?.formato ?? 'informe';
       const regla = REGLAS[formatoActivo];
 
@@ -526,10 +601,13 @@ export function AdminWorkspace({ view, itemId }: Props) {
         const notasCandidate = NotasEditorSchema.safeParse({
           formato: formatoActivo,
           ...(parsed.genero ? { genero: parsed.genero } : {}),
+          ...(parsed.generoPieza ? { genero_pieza: parsed.generoPieza } : {}),
           ...(parsed.titularAnalizado ? { titular_analizado: parsed.titularAnalizado } : {}),
           ...(parsed.actoresClave.length > 0 ? { actores_clave: parsed.actoresClave } : {}),
+          personas_verificadas: parsed.personasVerificadas,
           observaciones: parsed.notasEditor.observaciones,
           que_falta: parsed.notasEditor.que_falta,
+          criticas: parsed.criticas,
           citas: parsed.citas,
           cifras: parsed.cifras,
           fuentes: parsed.fuentes,
@@ -555,7 +633,17 @@ export function AdminWorkspace({ view, itemId }: Props) {
               mediosAnalizados: notasCandidate.data.fuentes
                 .filter((f) => f.clase === 'cobertura_analizada')
                 .map((f) => f.organismo_o_medio),
-              citas: notasCandidate.data.citas,
+              evidenciasRespaldadas: [
+                ...notasCandidate.data.fuentes
+                  .filter((f) => f.clase === 'fuente_primaria')
+                  .flatMap((f) => [f.organismo_o_medio, f.titulo_corto, f.url]),
+                ...notasCandidate.data.criticas.flatMap((c) => [c.fuente_donde_se_comprueba, c.cita_url]),
+              ],
+              personasVerificadas: notasCandidate.data.personas_verificadas,
+              citas: [
+                ...notasCandidate.data.citas,
+                ...notasCandidate.data.criticas.map((c) => ({ texto: c.cita_texto, url: c.cita_url })),
+              ],
               textoNotas: construirTextoNotas(notasCandidate.data),
             },
             [],
@@ -569,9 +657,16 @@ export function AdminWorkspace({ view, itemId }: Props) {
             <span className={`admin-pill ${selected.status}`}>{statusLabel(selected.status)}</span>
             {parsed?.formato && <span className="admin-pill formato">{formatLabel(parsed.formato)}</span>}
             {parsed?.genero && <span className="admin-pill formato">{GENERO_DEFINICIONES[parsed.genero].label}</span>}
+            {parsed?.generoPieza && <span className="admin-pill formato">{GENERO_PIEZA_DEFINICIONES[parsed.generoPieza].label}</span>}
           </div>
           {selected.status === 'published' && selected.slug && <div className="admin-actions"><Link className="admin-public-link" href={`/informes/${selected.slug}`}>Ver publicado en /informes →</Link><button type="button" className="secondary" disabled={busy} onClick={() => void unpublishSelected()}>Retirar publicación</button></div>}
         </div>
+        {selected.status === 'despublicado' && (
+          <div className="validator-panel error">
+            <strong>Despublicado ({selected.unpublishedAt ?? 'sin fecha'})</strong>
+            {selected.unpublishReason && <p style={{ margin: '6px 0 0' }}>Motivo: {selected.unpublishReason}</p>}
+          </div>
+        )}
         {editing ? (
           <form onSubmit={(event) => void saveEdit(event)} className="admin-edit-form">
             <label htmlFor="edit-title">Título ({editTitle.length}/{editStructured ? 90 : 240} caracteres)</label>
@@ -790,6 +885,36 @@ export function AdminWorkspace({ view, itemId }: Props) {
                     <ul>
                       {parsed.cifras.map((cf, idx) => (
                         <li key={idx}><strong>{cf.valor} {cf.unidad}</strong> · {cf.periodo}{cf.base_comparativa ? ` (${cf.base_comparativa})` : ''} — <a href={cf.url} target="_blank" rel="noreferrer noopener">fuente</a></li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {parsed.criticas.length > 0 && (
+                  <div className="admin-draft-sources">
+                    <strong>Críticas registradas (`criticas_informe`: {parsed.criticas.length})</strong>
+                    <ul>
+                      {parsed.criticas.map((cr, idx) => (
+                        <li key={idx}>
+                          <strong>Afirma:</strong> {cr.que_afirma_nota} (&laquo;{cr.cita_texto}&raquo;) ·{' '}
+                          <strong>Dato correcto:</strong> {cr.dato_correcto} ·{' '}
+                          <strong>Comprobado en:</strong> {cr.fuente_donde_se_comprueba}
+                          {cr.es_error_factual_verificable ? ' · [Error factual verificable]' : ''}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {parsed.personasVerificadas.length > 0 && (
+                  <div className="admin-draft-sources">
+                    <strong>Personas verificadas ({parsed.personasVerificadas.length})</strong>
+                    <ul>
+                      {parsed.personasVerificadas.map((p, idx) => (
+                        <li key={idx}>
+                          <strong>{p.nombre}</strong> ({p.rol}) — {p.fuente}
+                          {p.es_figura_publica_central ? ' · [Figura pública central]' : ''}
+                        </li>
                       ))}
                     </ul>
                   </div>

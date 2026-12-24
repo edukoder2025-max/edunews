@@ -2,14 +2,19 @@ import 'server-only';
 import { createAdminSupabaseClient } from './supabase-server';
 import type { AdminDecision } from './admin-auth';
 import {
-  BorradorSchema,
-  construirTextoNotas,
+  GeneroPiezaSchema,
   GeneroSchema,
-  NotasEditorSchema,
   type GeneroPeriodistico,
+  type GeneroPieza,
   type TablaContrasteFila,
 } from './editorial-schemas';
-import { validarBorrador, type Formato } from './editorial-validator';
+import {
+  computeOutletDistribution,
+  type OutletConcentrationSummary,
+  type PublishedOutletWindowRecord,
+} from './editorial-concentration';
+import { evaluateInformeForPublication } from './editorial-publish-guard';
+import { type Formato } from './editorial-validator';
 import { listRecentPublishedAperturas } from './editorial-draft-persistence';
 
 export type QueueItem = {
@@ -17,14 +22,17 @@ export type QueueItem = {
   entity: 'titular' | 'cambio_titular' | 'grupo' | 'informe' | 'correccion';
   title: string;
   kind: 'analysis' | 'comparison';
-  status: 'pending' | 'approved' | 'rejected' | 'published';
+  status: 'pending' | 'approved' | 'rejected' | 'published' | 'despublicado';
   slug?: string;
   formato?: Formato | null;
   genero?: GeneroPeriodistico | null;
+  generoPieza?: GeneroPieza | null;
   bajada?: string | null;
   approvedBy?: string | null;
   approvedAt?: string | null;
   publishedAt?: string | null;
+  unpublishedAt?: string | null;
+  unpublishReason?: string | null;
   summary: string;
   sourceLabel: string;
   submittedAt: string;
@@ -51,7 +59,7 @@ const entityColumns = {
   titular: 'id,url_source,titulo,estado,primera_lectura_en,actualizado_en',
   cambio_titular: 'id,titulo_nuevo,estado,detectado_en,revisado_en',
   grupo: 'id,slug,titulo,analisis,estado,publicado_en,creado_en,actualizado_en',
-  informe: 'id,slug,titulo,formato,genero,bajada,analisis,estado,aprobado_por,aprobado_en,publicado_en,creado_en,actualizado_en',
+  informe: 'id,slug,titulo,formato,genero,genero_pieza,bajada,analisis,estado,aprobado_por,aprobado_en,publicado_en,despublicado_en,despublicado_motivo,creado_en,actualizado_en',
   correccion: 'id,nota,estado,publicado_en,creado_en',
 } as const;
 
@@ -62,6 +70,7 @@ function mapRow(entity: Entity, row: Record<string, unknown>): QueueItem {
   const summary = String(row.analisis ?? row.nota ?? (entity === 'titular' ? 'Titular de referencia; no incluye el cuerpo de la fuente.' : ''));
   const formato = row.formato === 'informe' || row.formato === 'nota_breve' ? row.formato : null;
   const generoCheck = GeneroSchema.safeParse(row.genero);
+  const generoPiezaCheck = GeneroPiezaSchema.safeParse(row.genero_pieza);
   return {
     id: `${entity}:${String(row.id)}`,
     entity,
@@ -72,9 +81,12 @@ function mapRow(entity: Entity, row: Record<string, unknown>): QueueItem {
     ...(entity === 'informe' ? {
       formato,
       genero: generoCheck.success ? generoCheck.data : null,
+      generoPieza: generoPiezaCheck.success ? generoPiezaCheck.data : null,
       bajada: typeof row.bajada === 'string' ? row.bajada : null,
       approvedBy: typeof row.aprobado_por === 'string' ? row.aprobado_por : null,
       approvedAt: typeof row.aprobado_en === 'string' ? row.aprobado_en : null,
+      unpublishedAt: typeof row.despublicado_en === 'string' ? row.despublicado_en : null,
+      unpublishReason: typeof row.despublicado_motivo === 'string' ? row.despublicado_motivo : null,
     } : {}),
     ...(row.publicado_en !== undefined ? { publishedAt: typeof row.publicado_en === 'string' ? row.publicado_en : null } : {}),
     summary,
@@ -93,33 +105,77 @@ function parseId(value: string): { entity: Entity; id: string } | null {
   return entities.includes(entity) && /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(id) ? { entity, id } : null;
 }
 
+async function loadRecentPublishedOutletRecords(
+  db: ReturnType<typeof createAdminSupabaseClient>,
+): Promise<PublishedOutletWindowRecord[]> {
+  const cutoffIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+  const { data: publishedRows, error: pubError } = await db
+    .from('informes')
+    .select('id,publicado_en,creado_en')
+    .eq('estado', 'published')
+    .gte('publicado_en', cutoffIso)
+    .limit(500);
+  if (pubError || !publishedRows || publishedRows.length === 0) return [];
+
+  const ids = publishedRows.map((r) => String(r.id));
+  const { data: coverageRows, error: covError } = await db
+    .from('fuentes_informe')
+    .select('informe_id,organismo_o_medio')
+    .eq('clase', 'cobertura_analizada')
+    .in('informe_id', ids);
+  if (covError) return [];
+
+  const outletsByInforme = new Map<string, string[]>();
+  for (const cov of coverageRows ?? []) {
+    const informeId = String(cov.informe_id);
+    const medio = String(cov.organismo_o_medio ?? '').trim();
+    if (!medio) continue;
+    const list = outletsByInforme.get(informeId) ?? [];
+    list.push(medio);
+    outletsByInforme.set(informeId, list);
+  }
+
+  return publishedRows.map((row) => ({
+    id: String(row.id),
+    publishedAt: typeof row.publicado_en === 'string' ? row.publicado_en : String(row.creado_en ?? ''),
+    outlets: outletsByInforme.get(String(row.id)) ?? [],
+  }));
+}
+
 export async function listEditorialQueue() {
   const db = createAdminSupabaseClient();
   const items: QueueItem[] = [];
   for (const entity of entities) {
+    const estados = entity === 'informe'
+      ? ['pending', 'approved', 'rejected', 'published', 'despublicado']
+      : ['pending', 'approved', 'rejected', 'published'];
     const { data, error } = await db
       .from(tables[entity])
       .select(entityColumns[entity])
-      .in('estado', ['pending', 'approved', 'rejected', 'published'])
+      .in('estado', estados)
       .limit(200);
     if (error) throw new Error('editorial_queue_unavailable');
     for (const row of data ?? []) items.push(mapRow(entity, row as unknown as Record<string, unknown>));
   }
   items.sort((a, b) => (a.status === b.status ? b.submittedAt.localeCompare(a.submittedAt) : a.status === 'pending' ? -1 : 1));
-  const { data: revisions, error } = await db
-    .from('revisiones')
-    .select('entidad,entidad_id,decision,admin_email,nota,creado_en')
-    .order('creado_en', { ascending: false })
-    .limit(500);
-  if (error) throw new Error('editorial_audit_unavailable');
-  const audit: AuditEntry[] = (revisions ?? []).map((row) => ({
+  const [revisionsRes, recentOutlets] = await Promise.all([
+    db
+      .from('revisiones')
+      .select('entidad,entidad_id,decision,admin_email,nota,creado_en')
+      .order('creado_en', { ascending: false })
+      .limit(500),
+    loadRecentPublishedOutletRecords(db),
+  ]);
+  if (revisionsRes.error) throw new Error('editorial_audit_unavailable');
+  const audit: AuditEntry[] = (revisionsRes.data ?? []).map((row) => ({
     itemId: `${row.entidad}:${row.entidad_id}`,
     decision: row.decision as AdminDecision,
     adminEmail: row.admin_email,
     decidedAt: row.creado_en,
     note: row.nota,
   }));
-  return { items, audit };
+  const concentration: OutletConcentrationSummary = computeOutletDistribution(recentOutlets);
+  return { items, audit, concentration };
 }
 
 export async function getEditorialItem(value: string) {
@@ -241,16 +297,18 @@ export async function publishEditorialInforme(value: string, adminEmail: string,
 
   const { data: existing, error: readError } = await db
     .from('informes')
-    .select('id,slug,titulo,formato,genero,bajada,analisis,estado')
+    .select('id,slug,titulo,formato,genero,genero_pieza,bajada,analisis,estado')
     .eq('id', parsed.id)
     .maybeSingle();
   if (readError || !existing) return null;
-  if (existing.estado !== 'pending' && existing.estado !== 'approved') return { conflict: true as const };
+  if (existing.estado !== 'pending' && existing.estado !== 'approved' && existing.estado !== 'despublicado') {
+    return { conflict: true as const };
+  }
 
-  const [notasRes, fuentesRes, citasRes, cifrasRes] = await Promise.all([
+  const [notasRes, fuentesRes, citasRes, cifrasRes, criticasRes, recentOutlets] = await Promise.all([
     db
       .from('notas_editor')
-      .select('formato,genero,lectura_completa,titular_analizado,actores_clave,observaciones,que_falta,editor')
+      .select('formato,genero,genero_pieza,lectura_completa,titular_analizado,actores_clave,personas_verificadas,observaciones,que_falta,editor')
       .eq('informe_id', parsed.id)
       .limit(1)
       .maybeSingle(),
@@ -260,114 +318,30 @@ export async function publishEditorialInforme(value: string, adminEmail: string,
       .eq('informe_id', parsed.id),
     db.from('citas_informe').select('texto,url').eq('informe_id', parsed.id),
     db.from('cifras_informe').select('valor,unidad,periodo,base_comparativa,url').eq('informe_id', parsed.id),
+    db
+      .from('criticas_informe')
+      .select('que_afirma_nota,cita_texto,cita_url,dato_correcto,fuente_donde_se_comprueba,es_error_factual_verificable')
+      .eq('informe_id', parsed.id),
+    loadRecentPublishedOutletRecords(db),
   ]);
 
-  if (notasRes.error || fuentesRes.error || citasRes.error || cifrasRes.error) {
+  if (notasRes.error || fuentesRes.error || citasRes.error || cifrasRes.error || criticasRes.error) {
     throw new Error('editorial_validation_read_failed');
   }
 
-  if (!notasRes.data) {
-    return { validationErrors: ['No hay notas del editor cargadas para este informe.'] };
-  }
-
-  const generoCheck = GeneroSchema.safeParse(notasRes.data.genero ?? existing.genero);
-  const notasParsed = NotasEditorSchema.safeParse({
-    formato: notasRes.data.formato,
-    ...(generoCheck.success ? { genero: generoCheck.data } : {}),
-    ...(typeof notasRes.data.lectura_completa === 'boolean' ? { lectura_completa: notasRes.data.lectura_completa } : {}),
-    ...(typeof notasRes.data.titular_analizado === 'string' && notasRes.data.titular_analizado.trim()
-      ? { titular_analizado: notasRes.data.titular_analizado }
-      : {}),
-    ...(Array.isArray(notasRes.data.actores_clave) && notasRes.data.actores_clave.length > 0
-      ? { actores_clave: notasRes.data.actores_clave }
-      : {}),
-    observaciones: notasRes.data.observaciones ?? [],
-    que_falta: notasRes.data.que_falta ?? '',
-    editor: notasRes.data.editor ?? '',
-    fuentes: (fuentesRes.data ?? []).map((f) => ({
-      url: f.url,
-      clase: f.clase,
-      titulo_corto: f.titulo_corto,
-      organismo_o_medio: f.organismo_o_medio,
-      fecha_documento: f.fecha_documento ? String(f.fecha_documento).slice(0, 10) : '',
-      revisada_por: f.revisada_por ?? null,
-      revisada_en: f.revisada_en ?? null,
-    })),
-    citas: (citasRes.data ?? []).map((c) => ({ texto: c.texto, url: c.url })),
-    cifras: (cifrasRes.data ?? []).map((cf) => ({
-      valor: cf.valor,
-      unidad: cf.unidad,
-      periodo: cf.periodo,
-      base_comparativa: cf.base_comparativa ?? null,
-      url: cf.url,
-    })),
-  });
-  if (!notasParsed.success) {
-    return {
-      validationErrors: notasParsed.error.issues.map((i) => {
-        const p = i.path.join('.');
-        return p ? `Notas (${p}): ${i.message}` : i.message;
-      }),
-    };
-  }
-
-  let decodedAnalisis: {
-    formato?: unknown;
-    genero?: unknown;
-    titulo?: unknown;
-    bajada?: unknown;
-    parrafos?: unknown;
-    tabla_contraste?: unknown;
-  } = {};
-  try {
-    const raw = JSON.parse(String(existing.analisis ?? '{}'));
-    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-      decodedAnalisis = raw as typeof decodedAnalisis;
-    }
-  } catch {
-    return { validationErrors: ['El contenido almacenado del borrador no es JSON válido.'] };
-  }
-
-  const borradorParsed = BorradorSchema.safeParse({
-    formato: existing.formato ?? decodedAnalisis.formato,
-    ...(generoCheck.success ? { genero: generoCheck.data } : {}),
-    titulo: existing.titulo ?? decodedAnalisis.titulo,
-    bajada: existing.bajada ?? decodedAnalisis.bajada,
-    parrafos: decodedAnalisis.parrafos,
-    ...(Array.isArray(decodedAnalisis.tabla_contraste) ? { tabla_contraste: decodedAnalisis.tabla_contraste } : {}),
-  });
-  if (!borradorParsed.success) {
-    return {
-      validationErrors: borradorParsed.error.issues.map((i) => {
-        const p = i.path.join('.');
-        return p ? `Borrador (${p}): ${i.message}` : i.message;
-      }),
-    };
-  }
-
   const aperturasPrevias = await listRecentPublishedAperturas(30, parsed.id);
-  const resultado = validarBorrador(
-    {
-      formato: borradorParsed.data.formato,
-      genero: notasParsed.data.genero,
-      titulo: borradorParsed.data.titulo,
-      bajada: borradorParsed.data.bajada,
-      parrafos: borradorParsed.data.parrafos,
-      tabla_contraste: borradorParsed.data.tabla_contraste,
-    },
-    {
-      genero: notasParsed.data.genero,
-      actoresClave: notasParsed.data.actores_clave,
-      mediosAnalizados: notasParsed.data.fuentes
-        .filter((f) => f.clase === 'cobertura_analizada')
-        .map((f) => f.organismo_o_medio),
-      citas: notasParsed.data.citas,
-      textoNotas: construirTextoNotas(notasParsed.data),
-    },
+  const evaluation = evaluateInformeForPublication({
+    informe: existing,
+    notas: notasRes.data,
+    fuentes: fuentesRes.data ?? [],
+    citas: citasRes.data ?? [],
+    cifras: cifrasRes.data ?? [],
+    criticas: criticasRes.data ?? [],
+    recentOutlets,
     aperturasPrevias,
-  );
-  if (!resultado.ok) {
-    return { validationErrors: resultado.errores };
+  });
+  if (!evaluation.ok) {
+    return { validationErrors: evaluation.validationErrors };
   }
 
   if (existing.estado === 'pending') {
@@ -380,16 +354,31 @@ export async function publishEditorialInforme(value: string, adminEmail: string,
     .from('informes')
     .update({
       estado: 'published',
+      genero_pieza: evaluation.notas.genero_pieza,
       aprobado_por: adminEmail,
       aprobado_en: now,
       publicado_en: now,
       actualizado_en: now,
     })
     .eq('id', parsed.id)
-    .eq('estado', 'approved')
+    .in('estado', ['approved', 'despublicado'])
     .select(entityColumns.informe)
     .single();
   if (publishError || !published) throw new Error('editorial_publish_failed');
+
+  if (existing.estado !== 'pending') {
+    try {
+      await db.from('revisiones').insert({
+        entidad: 'informe',
+        entidad_id: parsed.id,
+        decision: 'approve',
+        admin_email: adminEmail.toLowerCase(),
+        nota: note ?? 'Publicado desde panel admin',
+      });
+    } catch {
+      // Optional audit row on re-publish.
+    }
+  }
 
   const item = mapRow('informe', published as unknown as Record<string, unknown>);
   return {
@@ -405,7 +394,7 @@ export async function publishEditorialInforme(value: string, adminEmail: string,
   };
 }
 
-export async function unpublishEditorialInforme(value: string) {
+export async function unpublishEditorialInforme(value: string, adminEmail?: string, reason?: string | null) {
   const parsed = parseId(value);
   if (!parsed || parsed.entity !== 'informe') return null;
   const db = createAdminSupabaseClient();
@@ -416,14 +405,35 @@ export async function unpublishEditorialInforme(value: string) {
     .maybeSingle();
   if (readError || !existing) return null;
   if (existing.estado !== 'published') return { conflict: true as const };
+  const now = new Date().toISOString();
+  const cleanReason = reason?.trim() || 'Despublicado desde panel administrativo';
   const { data: updated, error: updateError } = await db
     .from('informes')
-    .update({ estado: 'approved', publicado_en: null, actualizado_en: new Date().toISOString() })
+    .update({
+      estado: 'despublicado',
+      publicado_en: null,
+      despublicado_en: now,
+      despublicado_motivo: cleanReason,
+      actualizado_en: now,
+    })
     .eq('id', parsed.id)
     .eq('estado', 'published')
     .select(entityColumns.informe)
     .single();
   if (updateError || !updated) throw new Error('editorial_unpublish_failed');
+  if (adminEmail) {
+    try {
+      await db.from('revisiones').insert({
+        entidad: 'informe',
+        entidad_id: parsed.id,
+        decision: 'unpublish',
+        admin_email: adminEmail.toLowerCase(),
+        nota: `Estado anterior: ${existing.estado}. Motivo: ${cleanReason}`,
+      });
+    } catch {
+      // Best-effort audit record on unpublish.
+    }
+  }
   return { item: mapRow('informe', updated as unknown as Record<string, unknown>) };
 }
 

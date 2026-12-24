@@ -10,11 +10,11 @@ export function generateMetadata(): Metadata {
   return {
     metadataBase: new URL(siteUrl),
     title: { default: 'El Irónico — Crítica periodística y verificación de fuentes', template: '%s | El Irónico' },
-    description: 'Medio de análisis crítico original sobre cobertura periodística, contraste de encuadres y trazabilidad con fuentes primarias verificadas.',
+    description: 'Crítica periodística sobre cómo los medios cubren los asuntos públicos y qué fuentes sostienen cada afirmación.',
     openGraph: {
       type: 'website', locale: 'es_AR', siteName: 'El Irónico',
       title: 'El Irónico — Crítica periodística y verificación de fuentes',
-      description: 'Análisis crítico original sobre cómo se narran los asuntos públicos, con fuentes primarias verificadas.',
+      description: 'Crítica periodística sobre el encuadre mediático de los asuntos públicos y sus fuentes documentadas.',
       images: [{ url: '/opengraph-image', width: 1200, height: 630, alt: 'El Irónico — leer también cómo se cuenta' }],
     },
     twitter: { card: 'summary_large_image', images: ['/opengraph-image'] },

@@ -12,15 +12,27 @@ const validInformeParrafos = REGLAS.informe.porParrafo.map((r) => makeWords(Math
 const notas: NotasEditor = {
   formato: 'informe',
   genero: 'noticia_dura',
+  genero_pieza: 'noticia_dura',
   lectura_completa: true,
   titular_analizado: 'Concejo deliberante aprueba presupuesto sin plazos',
   actores_clave: ['Concejo deliberante', 'Medio sintético'],
+  personas_verificadas: [],
   observaciones: [
     'El titular del medio resume la resolución oficial omitiendo el plazo.',
     'El documento del Concejo fechado en diciembre de 2026 registra 12 casos.',
     'Las salvedades del anexo indican que el indicador no es definitivo.',
   ],
   que_falta: 'La cobertura no informa las salvedades metodológicas ni el plazo de vigencia.',
+  criticas: [
+    {
+      que_afirma_nota: 'Sostiene que la aprobación tiene plazo definitivo',
+      cita_texto: 'no incluye datos definitivos',
+      cita_url: 'https://news.example.test/item',
+      dato_correcto: 'El anexo técnico del Concejo establece 12 casos provisorios sin plazo cerrado',
+      fuente_donde_se_comprueba: 'Concejo deliberante (https://gob.example.test/acta)',
+      es_error_factual_verificable: true,
+    },
+  ],
   citas: [{ texto: 'no incluye datos definitivos', url: 'https://gob.example.test/acta' }],
   cifras: [{ valor: '12', unidad: 'casos', periodo: '2026', base_comparativa: null, url: 'https://gob.example.test/acta' }],
   fuentes: [
@@ -30,7 +42,7 @@ const notas: NotasEditor = {
       titulo_corto: 'Acta oficial diciembre 2026',
       organismo_o_medio: 'Concejo deliberante',
       fecha_documento: '2026-12-09',
-      revisada_por: 'Redacción El Irónico',
+      revisada_por: 'Lucas Sarmiento',
       revisada_en: '2026-12-09T10:00:00Z',
     },
     {
@@ -39,11 +51,11 @@ const notas: NotasEditor = {
       titulo_corto: 'Nota analizada de ejemplo',
       organismo_o_medio: 'Medio sintético',
       fecha_documento: '2026-12-09',
-      revisada_por: 'Redacción El Irónico',
+      revisada_por: 'Lucas Sarmiento',
       revisada_en: '2026-12-09T10:05:00Z',
     },
   ],
-  editor: 'Redacción El Irónico',
+  editor: 'Lucas Sarmiento',
 };
 
 const validBorrador = {

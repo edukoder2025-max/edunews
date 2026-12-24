@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'Contacto',
-  description: 'Información de contacto y canales editoriales de El Irónico.',
+  description: 'Consultá los canales de contacto editorial y recepción de rectificaciones disponibles en El Irónico.',
 };
 
 export default function ContactPage() {

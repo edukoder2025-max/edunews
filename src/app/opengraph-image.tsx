@@ -17,7 +17,7 @@ export default function OpenGraphImage() {
           <span>Leer también</span>
           <span>cómo se cuenta.</span>
         </div>
-        <div style={{ display: 'flex', fontSize: 25, color: '#6c6860' }}>Crítica periodística · fuentes primarias verificadas</div>
+        <div style={{ display: 'flex', fontSize: 25, color: '#6c6860' }}>Crítica periodística y análisis de encuadres</div>
       </div>
       <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '2px solid #dbd5c8', paddingTop: 20, fontSize: 16, letterSpacing: 3 }}>
         <span>CRÍTICA PERIODÍSTICA</span>

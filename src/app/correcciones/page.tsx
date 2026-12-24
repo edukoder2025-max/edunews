@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'Correcciones',
-  description: 'Política de correcciones, rectificaciones y transparencia editorial de El Irónico.',
+  description: 'Conocé cómo El Irónico recibe, evalúa y documenta correcciones factuales en sus informes publicados.',
 };
 
 export default function CorrectionsPage() {

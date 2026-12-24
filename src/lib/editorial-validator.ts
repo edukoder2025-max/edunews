@@ -19,12 +19,21 @@ export interface Borrador {
   tabla_contraste?: FilaContrasteValidar[];
 }
 
+export interface PersonaVerificadaInput {
+  nombre: string;
+  rol: string;
+  fuente: string;
+  es_figura_publica_central?: boolean;
+}
+
 export interface NotasParaValidar {
   genero?: Genero;
   actoresClave?: string[];
   mediosAnalizados?: string[];
+  evidenciasRespaldadas?: string[];
+  personasVerificadas?: PersonaVerificadaInput[];
   citas: { texto: string; url: string }[]; // citas cargadas por el editor (<= 15 palabras)
-  textoNotas: string; // observaciones + cifras + "qué falta" + fechas de fuentes + actores, todo en un solo texto
+  textoNotas: string; // observaciones + criticas + cifras + "qué falta" + fechas de fuentes + actores, todo en un solo texto
 }
 
 interface Rango {
@@ -76,14 +85,14 @@ export const BLOQUE_ETIQUETAS: Record<string, string> = {
 
 export const CHECKLIST_EDITOR: readonly string[] = [
   'Regla 0: ¿Leí la pieza completa (~150+ palabras útiles, sin paywall ni corte)?',
-  'Paso 1: ¿Clasifiqué el género correcto antes de auditar y excluí lo que no corresponde exigir?',
-  '¿Separé el medio analizado (cobertura_analizada) de las fuentes primarias externas?',
-  '¿Nombré explícitamente a las personas, empresas y organismos (sin vaguedades)?',
+  'Paso 1: ¿Clasifiqué genero y genero_pieza (entretenimiento_celebridades exige error factual verificable)?',
+  'Regla 3a/3f: ¿Hay al menos una fuente primaria externa revisada con nombre humano real ("Redacción El Irónico" no cuenta)?',
+  'Regla 3b: ¿Registré al menos una crítica con qué afirma la nota (cita <=15 pal. + URL), dato correcto y fuente?',
+  'Regla 3d/3e: ¿Evité relleno evaluativo sin evidencia y verifiqué rol y fuente de cada persona no central nombrada?',
   '¿Cada cifra del texto y de la tabla de contraste está respaldada en mis notas?',
   '¿Cada cita tiene hasta 15 palabras, sin modificar y con enlace?',
   '¿Separé hechos de inferencias sin atribuir intenciones?',
-  '¿La etiqueta editorial es honesta (Informe verificado solo si hay fuente primaria externa; Nota breve si no la hay)?',
-  '¿Pasó el validador sin errores y el cierre lleva mi firma?',
+  '¿Pasó el validador sin errores y el cierre lleva mi nombre y apellido humano?',
 ];
 
 export const FRASES_PROHIBIDAS: RegExp[] = [
@@ -132,6 +141,90 @@ const FRASES_VAGAS_ACTORES: RegExp[] = [
   /\blas empresas mencionadas\b/i,
   /\blos actores se[ñn]alados\b/i,
 ];
+
+// Regla 3d: texto evaluativo de relleno prohibido si no tiene evidencia asociada en la oración/fila.
+export const FRASES_RELLENO_EVALUATIVO: readonly string[] = [
+  'con precision',
+  'rigor informativo adecuado',
+  'tono respetuoso y ordenado',
+  'analisis riguroso',
+  'cumple correctamente',
+];
+
+const NO_ES_PERSONA_INICIO = new Set([
+  'informe', 'nota', 'auditoria', 'boletin', 'ministerio', 'secretaria', 'direccion', 'subsecretaria',
+  'instituto', 'fundacion', 'universidad', 'tribunal', 'corte', 'juzgado', 'fiscalia', 'comision',
+  'congreso', 'senado', 'camara', 'gobierno', 'estado', 'municipio', 'municipalidad', 'provincia',
+  'ciudad', 'banco', 'diario', 'revista', 'canal', 'radio', 'agencia', 'redaccion', 'proyecto',
+  'programa', 'plan', 'ley', 'decreto', 'resolucion', 'acuerdo', 'convenio', 'fallo', 'sentencia',
+  'premios', 'premio', 'globo', 'oscar', 'oscars', 'el', 'la', 'los', 'las', 'un', 'una', 'unos', 'unas',
+  'este', 'esta', 'estos', 'estas', 'ese', 'esa', 'su', 'sus', 'buenos', 'estados',
+  'reino', 'america', 'nueva', 'santa', 'mar', 'puerto', 'villa', 'san', 'gdelt', 'indec', 'noaa',
+  'clarin', 'perfil', 'nacion', 'pagina', 'ciper', 'ambito', 'infobae', 'cronista', 'pais',
+  'cuadro', 'ficha', 'contexto', 'hechos', 'preguntas', 'cierre', 'foco', 'encuadre', 'titulo',
+  'titular', 'dato', 'datos', 'cifra', 'cifras', 'pieza', 'medio', 'medios', 'fuente', 'fuentes',
+  'tabla', 'afirma', 'afirmaciones', 'senala', 'indica', 'muestra', 'expone', 'omite', 'presenta',
+  'sostiene', 'describe', 'agrega', 'cita', 'incluye', 'excluye', 'cuestiona', 'exige', 'falta',
+  'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo', 'enero', 'febrero',
+  'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'setiembre', 'octubre',
+  'noviembre', 'diciembre', 'sin', 'sobre', 'durante', 'entre', 'desde', 'hacia', 'segun', 'contra',
+  'para', 'aunque', 'mientras', 'cuando', 'porque', 'como', 'pero', 'ademas', 'tambien', 'luego',
+  'antes', 'despues', 'no', 'si', 'hay', 'hubo', 'solo', 'casi', 'cobertura', 'editorial', 'legacy',
+]);
+
+const ROLE_PERSONA_PREFIJOS =
+  /\b(?:sr\.?|sra\.?|dr\.?|dra\.?|lic\.?|ing\.?|prof\.?|testigo|vecin[oa]|abogad[oa]|m[eé]dic[oa]|juez(?:a)?|fiscal|vocer[oa]|madre|padre|hij[oa]|herman[oa]|espos[oa]|novi[oa]|excompa[ñn]er[oa]|asistente|representante)\s+([A-ZÁÉÍÓÚÑ][a-záéíóúñ]{1,20}(?:\s+(?:de|del|la|y)\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñ]{1,20}|\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñ]{1,20})+)/g;
+
+const CONECTORES_NOMBRE = new Set(['de', 'del', 'la', 'las', 'los', 'y', 'da', 'do']);
+
+function extraerNombresPersonasCandidatas(fragmentos: readonly string[]): string[] {
+  const encontrados = new Set<string>();
+  const nombreRe = /([A-ZÁÉÍÓÚÑ][a-záéíóúñ]{1,20}(?:\s+(?:de|del|la|y)\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñ]{1,20}|\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñ]{1,20}){1,3})/g;
+
+  for (const rawFrag of fragmentos) {
+    const sinUrls = rawFrag.replace(/https?:\/\/\S+/g, ' ');
+    let roleMatch: RegExpExecArray | null;
+    ROLE_PERSONA_PREFIJOS.lastIndex = 0;
+    while ((roleMatch = ROLE_PERSONA_PREFIJOS.exec(sinUrls)) !== null) {
+      const candidate = roleMatch[1]?.trim();
+      if (candidate) encontrados.add(candidate);
+    }
+
+    for (const rawSentence of sinUrls.split(/[.!?;:\n]+/)) {
+      const sentence = rawSentence.trim();
+      if (!sentence) continue;
+      nombreRe.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = nombreRe.exec(sentence)) !== null) {
+        const candidate = m[1]!.trim();
+        const tokens = candidate.split(/\s+/);
+        const nonConnectors = tokens.filter((t) => !CONECTORES_NOMBRE.has(normalizar(t)));
+        if (nonConnectors.length < 2) continue;
+        if (nonConnectors.some((t) => NO_ES_PERSONA_INICIO.has(normalizar(t)))) continue;
+        encontrados.add(candidate);
+      }
+    }
+  }
+  return [...encontrados];
+}
+
+function tieneEvidenciaEnOracion(
+  oracion: string,
+  citasPermitidasNorm: string[],
+  corpusNotas: string,
+  evidenciasNorm: string[],
+): boolean {
+  const citasEnOracion = extraerCitas(oracion);
+  if (citasEnOracion.some((c) => citasPermitidasNorm.includes(normalizar(c)))) return true;
+
+  const numerosEnOracion = extraerNumeros(oracion);
+  if (numerosEnOracion.some((n) => corpusNotas.includes(normalizar(n)))) return true;
+
+  const normOracion = normalizar(oracion);
+  if (evidenciasNorm.some((ev) => ev.length >= 4 && normOracion.includes(ev))) return true;
+
+  return false;
+}
 
 export const contarPalabras = (t: string): number =>
   t.trim() === '' ? 0 : t.trim().split(/\s+/).length;
@@ -267,6 +360,56 @@ export function validarBorrador(
   const corpusNotas = normalizar(notas.textoNotas);
   for (const n of new Set(extraerNumeros(todo))) {
     if (!corpusNotas.includes(normalizar(n))) errores.push(`Cifra no respaldada por las notas: ${n}`);
+  }
+
+  // Regla 3d: bloquear frases de relleno evaluativo cuando no tengan evidencia asociada en esa oración o fila.
+  const evidenciasNorm = (notas.evidenciasRespaldadas ?? []).map(normalizar).filter((s) => s.length >= 4);
+  const unidadesTexto = [b.titulo, b.bajada, ...b.parrafos, ...(b.tabla_contraste ?? []).map((f) => `${f.lo_que_dice_el_medio ?? f.medio ?? ''} ${f.evidencia}`)];
+  for (const unidad of unidadesTexto) {
+    for (const oracion of unidad.split(/[.!?;]+|\n+/)) {
+      const oracionNorm = normalizar(oracion);
+      if (!oracionNorm) continue;
+      for (const frase of FRASES_RELLENO_EVALUATIVO) {
+        if (oracionNorm.includes(frase) && !tieneEvidenciaEnOracion(oracion, citasPermitidas, corpusNotas, evidenciasNorm)) {
+          errores.push(`Texto de relleno evaluativo sin evidencia asociada: "${frase}".`);
+          break;
+        }
+      }
+    }
+  }
+
+  // Regla 3e: toda persona no central nombrada en el informe debe figurar en personas_verificadas con rol y fuente.
+  const personasRegistradas = new Set<string>();
+  const personasIncompletas: string[] = [];
+  for (const p of notas.personasVerificadas ?? []) {
+    const key = normalizar(p.nombre);
+    if (!key) continue;
+    if (!p.es_figura_publica_central && (!p.rol?.trim() || !p.fuente?.trim())) {
+      personasIncompletas.push(p.nombre);
+      continue;
+    }
+    personasRegistradas.add(key);
+  }
+  if (personasIncompletas.length > 0) {
+    errores.push(`Personas verificadas sin rol o fuente completos: ${personasIncompletas.join(', ')}.`);
+  }
+  const conocidosNoPersona = new Set([
+    ...mediosNorm,
+    ...evidenciasNorm,
+  ]);
+  const fragmentosPersona = [
+    b.titulo,
+    b.bajada,
+    ...b.parrafos,
+    ...(b.tabla_contraste ?? []).flatMap((f) => [f.dimension, f.lo_que_dice_el_medio ?? f.medio ?? '', f.evidencia]),
+  ].filter(Boolean);
+  for (const candidato of extraerNombresPersonasCandidatas(fragmentosPersona)) {
+    const normCand = normalizar(candidato);
+    if (conocidosNoPersona.has(normCand)) continue;
+    if ([...conocidosNoPersona].some((k) => k.length >= 4 && (k === normCand || k.includes(normCand)))) continue;
+    if (![...personasRegistradas].some((reg) => reg === normCand || reg.includes(normCand) || normCand.includes(reg))) {
+      errores.push(`Persona nombrada sin verificación en notas del editor (personas_verificadas con rol y fuente): ${candidato}.`);
+    }
   }
 
   // Plantilla repetida: primeras 12 palabras iguales a las de un informe previo.

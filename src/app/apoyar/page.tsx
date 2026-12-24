@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'Apoyar',
-  description: 'Contribuí al periodismo crítico independiente de El Irónico mediante Google Reader Revenue Manager.',
+  description: 'Contribuí al sostenimiento editorial de El Irónico mediante la pasarela oficial de Google.',
 };
 
 export default function ApoyarPage() {
@@ -29,7 +29,7 @@ export default function ApoyarPage() {
           <article className="pillar-card">
             <span className="change-mark">01</span>
             <h3>Por qué financiar crítica verificable</h3>
-            <p>Contrastar titulares con documentos oficiales, registros públicos y datos trazables requiere tiempo editorial, revisión humana e infraestructura dedicada.</p>
+            <p>Contrastar titulares con documentos oficiales, registros públicos y datos trazables requiere tiempo editorial, control previo e infraestructura dedicada.</p>
           </article>
           <article className="pillar-card">
             <span className="change-mark">02</span>

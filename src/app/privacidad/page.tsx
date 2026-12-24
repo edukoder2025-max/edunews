@@ -4,7 +4,7 @@ import { PageIntro } from '@/components/SiteChrome';
 
 export const metadata: Metadata = {
   title: 'Privacidad',
-  description: 'Política de privacidad y manejo mínimo de datos en El Irónico.',
+  description: 'Consultá cómo El Irónico trata datos técnicos mínimos, suscripciones y cookies en el sitio público.',
 };
 
 export default function PrivacyPage() {

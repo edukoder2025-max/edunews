@@ -37,7 +37,7 @@ export function Footer() {
           <span className="brand-name">EL IRÓNICO</span>
         </div>
         <p>Mirar cómo se cuenta.<br />Preguntar qué queda afuera.</p>
-        <span className="footer-note">Análisis crítico independiente basado en fuentes primarias verificadas y revisión editorial humana.</span>
+        <span className="footer-note">Publicación de crítica periodística y trazabilidad documental de encuadres mediáticos.</span>
       </div>
       <div className="footer-col">
         <h3>Secciones</h3>

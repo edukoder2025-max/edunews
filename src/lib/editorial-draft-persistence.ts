@@ -16,6 +16,7 @@ export async function persistGeneratedEditorialDraft(record: PendingEditorialRec
       titulo: record.titulo,
       formato: record.formato,
       genero: record.genero ?? record.notas.genero ?? null,
+      genero_pieza: record.notas.genero_pieza,
       bajada: record.bajada,
       analisis: record.analisis,
       estado: 'pending',
@@ -39,14 +40,29 @@ export async function persistGeneratedEditorialDraft(record: PendingEditorialRec
       informe_id: informeId,
       formato: notas.formato,
       genero: notas.genero ?? record.genero ?? null,
+      genero_pieza: notas.genero_pieza,
       lectura_completa: notas.lectura_completa ?? true,
       titular_analizado: notas.titular_analizado ?? null,
       actores_clave: notas.actores_clave ?? [],
+      personas_verificadas: notas.personas_verificadas ?? [],
       observaciones: notas.observaciones,
       que_falta: notas.que_falta,
       editor: notas.editor,
     });
     if (notesError) throw notesError;
+
+    const { error: criticasError } = await db.from('criticas_informe').insert(
+      notas.criticas.map((c) => ({
+        informe_id: informeId,
+        que_afirma_nota: c.que_afirma_nota,
+        cita_texto: c.cita_texto,
+        cita_url: c.cita_url,
+        dato_correcto: c.dato_correcto,
+        fuente_donde_se_comprueba: c.fuente_donde_se_comprueba,
+        es_error_factual_verificable: Boolean(c.es_error_factual_verificable),
+      })),
+    );
+    if (criticasError) throw criticasError;
 
     const { error: sourcesError } = await db.from('fuentes_informe').insert(
       notas.fuentes.map((f) => ({

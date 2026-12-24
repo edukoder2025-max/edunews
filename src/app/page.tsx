@@ -1,10 +1,27 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { NewsletterSubscribeForm } from '@/components/NewsletterSubscribeForm';
 import { BreadcrumbJsonLd } from '@/components/StructuredData';
 import { ADS_ENABLED } from '@/lib/ads';
-import { formatReportDate, listPublishedInformes, readingMinutes, reportExcerpt } from '@/lib/public-reports';
+import {
+  buildMetaDescription,
+  formatReportDate,
+  hasVerifiedHumanReview,
+  hasVerifiedPrimarySources,
+  listPublishedInformes,
+  partitionReportSources,
+  readingMinutes,
+  reportExcerpt,
+} from '@/lib/public-reports';
 
 export const dynamic = 'force-dynamic';
+
+export const metadata: Metadata = {
+  description: buildMetaDescription(
+    'Portada de El Irónico con informes recientes que contrastan coberturas mediáticas frente a documentos verificables.',
+    '',
+  ),
+};
 
 const criticalQuestions = [
   { title: '¿Quién habla y quién falta?', detail: 'Identificamos qué voces oficiales o sectoriales dominan el relato y qué actores afectados quedaron sin réplica.' },
@@ -18,12 +35,17 @@ export default async function HomePage() {
   const reports = await listPublishedInformes(6);
   const lead = reports[0] ?? null;
   const archive = reports.slice(1);
+  const leadPartition = lead ? partitionReportSources(lead.sources) : null;
+  const leadVerified = lead ? hasVerifiedPrimarySources(lead) && hasVerifiedHumanReview(lead) : false;
+  const leadPrimary = leadPartition?.primarySources ?? [];
+  const leadCoverage = leadPartition?.coverageSources ?? [];
+  const leadComparePrimary = leadPrimary[0] ?? null;
 
   return <>
     <BreadcrumbJsonLd items={[{ name: 'Inicio', path: '/' }]} />
     <div className="edition-bar">
-      <span>{lead ? 'EDICIÓN DIGITAL · INFORMES VERIFICADOS' : 'EDICIÓN EN PREPARACIÓN · SIN INFORMES PUBLICADOS'}</span>
-      <span>CRÍTICA PERIODÍSTICA · FUENTES PRIMARIAS</span>
+      <span>{lead ? (leadVerified ? 'EDICIÓN DIGITAL · FUENTES PRIMARIAS VERIFICADAS' : 'EDICIÓN DIGITAL · INFORMES PUBLICADOS') : 'EDICIÓN EN PREPARACIÓN · SIN INFORMES PUBLICADOS'}</span>
+      <span>CRÍTICA PERIODÍSTICA · TRAZABILIDAD DE FUENTES</span>
     </div>
 
     {/* 1. Hero */}
@@ -41,15 +63,21 @@ export default async function HomePage() {
       {lead ? (
         <article className="lead-story-card" aria-label="Último informe publicado">
           <div className="lead-story-meta">
-            <span className="lead-badge">{lead.formato === 'nota_breve' ? 'Nota breve' : 'Informe'}</span>
+            <span className="lead-badge">{lead.formato === 'nota_breve' ? 'Nota breve' : (leadVerified ? 'Informe verificado' : 'Informe')}</span>
             <span>{formatReportDate(lead.publishedAt)} · {readingMinutes(lead.wordCount)} min</span>
           </div>
           <h2><Link href={`/informes/${lead.slug}`}>{lead.title}</Link></h2>
           <p>{lead.bajada || reportExcerpt(lead.reportText, 250)}</p>
-          {lead.sources.length > 0 && (
+          {leadPrimary.length > 0 && (
             <div className="lead-sources">
-              <span>{lead.sources.length} {lead.sources.length === 1 ? 'fuente primaria verificada' : 'fuentes primarias verificadas'}:</span>
-              <small>{lead.sources.map((source) => source.outlet).join(' · ')}</small>
+              <span>{leadPrimary.length} {leadPrimary.length === 1 ? 'fuente primaria verificada' : 'fuentes primarias verificadas'}:</span>
+              <small>{leadPrimary.map((source) => source.outlet).join(' · ')}</small>
+            </div>
+          )}
+          {leadCoverage.length > 0 && (
+            <div className="lead-sources">
+              <span>Cobertura analizada:</span>
+              <small>{leadCoverage.map((source) => source.outlet).join(' · ')}</small>
             </div>
           )}
           <Link className="text-link" href={`/informes/${lead.slug}`}>Leer análisis completo <span aria-hidden="true">→</span></Link>
@@ -58,10 +86,10 @@ export default async function HomePage() {
         <aside className="lead-story-card lead-story-empty" aria-label="Estado editorial">
           <div className="lead-story-meta">
             <span className="lead-badge">Archivo en curso</span>
-            <span>Revisión humana obligatoria</span>
+            <span>Control editorial previo</span>
           </div>
           <h2>Primero, evidencia verificable. Después, portada.</h2>
-          <p>Aún no hay informes publicados en esta edición. Cada pieza pasa por verificación de fuentes primarias y aprobación humana antes de mostrarse al público.</p>
+          <p>Aún no hay informes publicados en esta edición. Cada pieza pasa por verificación documental y control editorial previo antes de mostrarse al público.</p>
           <Link className="text-link" href="/metodologia">Leer criterios editoriales <span aria-hidden="true">→</span></Link>
         </aside>
       )}
@@ -71,7 +99,7 @@ export default async function HomePage() {
     <section className="statement-block" aria-labelledby="statement-title">
       <p className="eyebrow">Principio editorial</p>
       <h2 id="statement-title">LA NOTICIA NO TERMINA<br /><span>EN EL TITULAR.</span></h2>
-      <p className="statement-note">Analizamos el encuadre mediático frente a actas, boletines y registros públicos verificados, sin republicar artículos ajenos ni inventar métricas.</p>
+      <p className="statement-note">Analizamos el encuadre mediático frente a actas, boletines y registros públicos, sin republicar artículos ajenos ni inventar métricas.</p>
     </section>
 
     {/* 3. Report */}
@@ -86,18 +114,25 @@ export default async function HomePage() {
 
       {reports.length > 0 ? (
         <div className="front-reports-grid">
-          {(archive.length > 0 ? archive : [lead!]).map((item) => (
-            <article className="report-list-card" key={item.id}>
-              <p className="eyebrow">{item.formato === 'nota_breve' ? 'Nota breve' : 'Informe'} · {formatReportDate(item.publishedAt)} · {readingMinutes(item.wordCount)} min · {item.sources.length} {item.sources.length === 1 ? 'fuente' : 'fuentes'}</p>
-              <h3><Link href={`/informes/${item.slug}`}>{item.title}</Link></h3>
-              <p>{item.bajada || reportExcerpt(item.reportText, 190)}</p>
-              <Link className="text-link" href={`/informes/${item.slug}`}>Leer informe <span aria-hidden="true">→</span></Link>
-            </article>
-          ))}
+          {(archive.length > 0 ? archive : [lead!]).map((item) => {
+            const parts = partitionReportSources(item.sources);
+            const partsLabel = [
+              parts.primarySources.length > 0 ? `${parts.primarySources.length} ${parts.primarySources.length === 1 ? 'fuente primaria' : 'fuentes primarias'}` : null,
+              parts.coverageSources.length > 0 ? `${parts.coverageSources.length} cobertura analizada` : null,
+            ].filter(Boolean).join(' · ') || 'Sin fuentes adjuntas';
+            return (
+              <article className="report-list-card" key={item.id}>
+                <p className="eyebrow">{item.formato === 'nota_breve' ? 'Nota breve' : 'Informe'} · {formatReportDate(item.publishedAt)} · {readingMinutes(item.wordCount)} min · {partsLabel}</p>
+                <h3><Link href={`/informes/${item.slug}`}>{item.title}</Link></h3>
+                <p>{item.bajada || reportExcerpt(item.reportText, 190)}</p>
+                <Link className="text-link" href={`/informes/${item.slug}`}>Leer informe <span aria-hidden="true">→</span></Link>
+              </article>
+            );
+          })}
         </div>
       ) : (
         <div className="notice-card" role="status">
-          <b>Aún no hay informes publicados.</b> Cuando un análisis supere los controles editoriales y la revisión humana, aparecerá listado aquí con sus fuentes originales.
+          <b>Aún no hay informes publicados.</b> Cuando un análisis supere los controles editoriales y la validación documental, aparecerá listado aquí con sus fuentes originales.
         </div>
       )}
     </section>
@@ -114,8 +149,8 @@ export default async function HomePage() {
       <div className="compare-card">
         <div className="compare-side">
           <span className="compare-label">FUENTE PRIMARIA VERIFICADA</span>
-          <h3>{(lead?.sources.find((s) => s.clase === 'fuente_primaria') ?? lead?.sources[0]) ? (lead?.sources.find((s) => s.clase === 'fuente_primaria') ?? lead?.sources[0])!.outlet : 'Registro oficial o documento base'}</h3>
-          <p>{(lead?.sources.find((s) => s.clase === 'fuente_primaria') ?? lead?.sources[0]) ? `Documento consultado: ${(lead?.sources.find((s) => s.clase === 'fuente_primaria') ?? lead?.sources[0])!.tituloCorto || (lead?.sources.find((s) => s.clase === 'fuente_primaria') ?? lead?.sources[0])!.url}. Solo se acreditan los hechos comprobables en la fuente original.` : 'Documentación pública, actas, datos oficiales y resoluciones consultadas directamente antes de redactar.'}</p>
+          <h3>{leadComparePrimary ? leadComparePrimary.outlet : 'Registro oficial o documento base'}</h3>
+          <p>{leadComparePrimary ? `Documento consultado: ${leadComparePrimary.tituloCorto || leadComparePrimary.url}. Solo se acreditan los hechos comprobables en la fuente original.` : 'Documentación pública, actas, datos oficiales y resoluciones consultadas directamente antes de redactar.'}</p>
         </div>
         <div className="compare-divider" aria-hidden="true"><span>↔</span></div>
         <div className="compare-side compare-side-accent">
@@ -180,7 +215,7 @@ export default async function HomePage() {
       <div>
         <p className="eyebrow">Newsletter editorial</p>
         <h2 id="newsletter-title">Una lectura que<br />no llega apurada.</h2>
-        <p>Recibí los informes verificados nuevos con enlace directo a sus fuentes primarias. Solo enviamos correos cuando hay publicaciones nuevas, con baja en un clic.</p>
+        <p>Recibí cada informe nuevo con enlace directo a las fuentes consultadas. Solo enviamos correos cuando hay publicaciones nuevas, con baja en un clic.</p>
       </div>
       <NewsletterSubscribeForm variant="band" />
     </section>

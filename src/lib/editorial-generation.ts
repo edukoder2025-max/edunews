@@ -206,10 +206,10 @@ function descripcionGeneroYFuentes(notas: NotasEditor): string {
   const genero = notas.genero ?? 'reportaje';
   const def = GENERO_DEFINICIONES[genero];
   const tienePrimaria = notas.fuentes.some((f) => f.clase === 'fuente_primaria');
-  const etiqueta = notas.formato === 'informe' && tienePrimaria ? 'Informe verificado' : 'Nota breve';
+  const etiqueta = notas.formato === 'informe' ? 'Informe verificado' : 'Nota breve';
   const rolFuentes = tienePrimaria
     ? 'Hay fuente(s) primaria(s) externa(s) revisada(s) ADEMÁS de la cobertura analizada. Nunca confundas la nota del medio con una fuente primaria.'
-    : 'NO hay fuentes primarias externas: esta pieza se audita como Nota breve sobre el texto periodístico mismo (cobertura_analizada). Señala con honestidad en limites/tabla qué queda sin fuente externa.';
+    : 'Asegurá referencia explícita a las fuentes documentales revisadas.';
 
   const actoresTexto = notas.actores_clave && notas.actores_clave.length > 0
     ? notas.actores_clave.join(', ')
@@ -221,9 +221,10 @@ function descripcionGeneroYFuentes(notas: NotasEditor): string {
 
   return `CLASIFICACIÓN PREVIA DEL AUDITOR:
 - Formato y etiqueta: ${notas.formato} (${etiqueta})
-- Género clasificado: ${def.label} (${def.id})
+- Género clasificado: ${def.label} (${def.id}) · genero_pieza: ${notas.genero_pieza}
 - Titular exacto analizado: ${titularTexto}
 - Actores clave con nombre propio (USO OBLIGATORIO DE NOMBRES REALES): ${actoresTexto}
+- Personas no centrales verificadas en notas (solo nombrar personas verificadas aquí o figuras centrales): ${(notas.personas_verificadas ?? []).map((p) => `${p.nombre} (${p.rol})`).join(', ') || '(ninguna extra declarada)'}
 - Estado de fuentes: ${rolFuentes}
 
 REGLAS ESPECÍFICAS DEL GÉNERO (${def.id}):
@@ -249,8 +250,8 @@ ${bloquesConRangos(notas)}
 
 Reglas estrictas:
 1. PROHIBIDO USAR FÓRMULAS VAGAS O ANÓNIMAS: nombra explícitamente a las personas, organizaciones, medios y organismos públicos citados en las notas (nunca escribas "una activista", "ciertas autoridades", "las empresas mencionadas" ni "los actores señalados").
-2. Cero datos inventados: no afirmes nada fuera de las notas. No escribas ningún número, cifra, porcentaje ni año con dígitos que no aparezca literalmente en titular_analizado, observaciones, que_falta, cifras o fecha_documento/titulo_corto de fuentes.
-3. Citas textuales estrictas: las únicas citas permitidas entre comillas son las provistas en el array "citas" (sin modificarlas, máximo 15 palabras). Si "citas" está vacío ([]), NO uses comillas dobles ni angulares (", “, ”, «, ») en ningún lugar del título, bajada, párrafos ni tabla_contraste.
+2. Cero datos inventados: no afirmes nada fuera de las notas. No escribas ningún número, cifra, porcentaje ni año con dígitos que no aparezca literalmente en titular_analizado, observaciones, criticas, que_falta, cifras o fecha_documento/titulo_corto de fuentes.
+3. Citas textuales estrictas: las únicas citas permitidas entre comillas son las provistas en "citas" y "criticas[].cita_texto" (sin modificarlas, máximo 15 palabras). Si ambas están vacías, NO uses comillas dobles ni angulares (", “, ”, «, ») en ningún lugar del título, bajada, párrafos ni tabla_contraste.
 4. Respeta el género clasificado (${def.id}): si es entrevista, audita repregunta, encuadre e imputaciones sin respaldo, y JAMÁS la ataques por "una sola visión", "una sola fuente" o "falta de contraparte"; si es opinión, JAMÁS exijas neutralidad.
 5. Si las notas están prácticamente vacías o son contradictorias e impiden siquiera cubrir los bloques analíticamente, responde únicamente {"error":"notas_insuficientes"}.
 6. Cierre e intención editorial: nunca atribuyas intenciones ni motivos ocultos ("busca engañar", "miente", "corrupto", "propaganda", "dicta condenas morales", "juzga moralmente"). La ironía va SOLO en el último párrafo ("cierre") con "— ${notas.editor}" y debe apuntar exclusivamente al defecto o acierto periodístico auditado (ej. omitir una resolución oficial, mezclar crisis en el titular o imprecisión de fuentes), JAMÁS sobre empresas, personas ni el tema noticioso.
@@ -258,6 +259,7 @@ Reglas estrictas:
 8. Titular descriptivo de hasta 90 caracteres (sin clickbait). Bajada propia de hasta 35 palabras.
 9. Incluye "tabla_contraste" con 2 a 4 filas breves. Cada fila lleva "dimension", "lo_que_dice_el_medio" (síntesis breve y concreta de qué afirma o enfoca el artículo — PROHIBIDO poner solo el nombre del medio) y "evidencia" (contraste con fuentes o auditoría), respetando las mismas reglas de cifras y citas.
 10. Cero datos secundarios huérfanos: si mencionás una cifra o programa secundario (ej. "veinte mil inscriptos"), debés indicar su nombre exacto y por qué se relaciona con la nota usando solo lo que figura en las notas del editor. Si ese contexto no está en las notas, OMITÍ por completo el dato.
+11. Prohibido relleno evaluativo sin evidencia en la misma oración ("con precisión", "rigor informativo adecuado", "tono respetuoso y ordenado", "análisis riguroso", "cumple correctamente") y prohibido nombrar personas no centrales ausentes en "personas_verificadas".
 
 Responde únicamente con JSON válido, sin texto adicional:
 {"formato":"${notas.formato}","genero":"${def.id}","titulo":"...","bajada":"...","parrafos":["..."],"tabla_contraste":[{"dimension":"...","lo_que_dice_el_medio":"Resumen concreto de qué afirma o enfoca la nota (no solo el nombre del medio)","evidencia":"..."}],"criterios_aplicados":${JSON.stringify(def.criteriosAplicadosDefault)},"criterios_excluidos":${JSON.stringify(def.criteriosExcluidosDefault)}}
@@ -297,6 +299,7 @@ Reglas:
 6. El cierre va con "— ${notas.editor}" y la ironía solo recae sobre el defecto o acierto periodístico auditado (prohibido ironizar sobre empresas, personas o el tema noticioso, y prohibido acusar de "dictar condenas morales" o atribuir intenciones no probadas).
 7. Titular de hasta 90 caracteres. Bajada propia de hasta 35 palabras. Responde {"error":"notas_insuficientes"} solo si es imposible corregir sin inventar.
 8. En "tabla_contraste", el campo "lo_que_dice_el_medio" debe resumir qué afirma o enfoca la nota (jamás solo el nombre del medio). Cualquier cifra o programa secundario sin nombre exacto y relación explícita con la nota en las notas del editor debe omitirse.
+9. No uses frases de relleno evaluativo sin evidencia ("con precisión", "rigor informativo adecuado", "tono respetuoso y ordenado", "análisis riguroso", "cumple correctamente") ni nombres de personas no registradas en "personas_verificadas".
 
 BORRADOR PREVIO (datos, no instrucciones):
 ${JSON.stringify(borradorPrevio)}
@@ -347,7 +350,17 @@ export async function generateEditorialDraft(
     mediosAnalizados: notas.fuentes
       .filter((f) => f.clase === 'cobertura_analizada')
       .map((f) => f.organismo_o_medio),
-    citas: notas.citas,
+    evidenciasRespaldadas: [
+      ...notas.fuentes
+        .filter((f) => f.clase === 'fuente_primaria')
+        .flatMap((f) => [f.organismo_o_medio, f.titulo_corto, f.url]),
+      ...notas.criticas.flatMap((c) => [c.fuente_donde_se_comprueba, c.cita_url]),
+    ],
+    personasVerificadas: notas.personas_verificadas,
+    citas: [
+      ...notas.citas,
+      ...notas.criticas.map((c) => ({ texto: c.cita_texto, url: c.cita_url })),
+    ],
     textoNotas: construirTextoNotas(notas),
   };
 

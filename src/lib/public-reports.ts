@@ -1,4 +1,13 @@
-import { normalizeTablaContrasteRow, type ClaseFuenteType, type GeneroPeriodistico, type TablaContrasteFila } from './editorial-schemas';
+import {
+  esNombreRevisorHumano,
+  GENERO_PIEZA_DEFINICIONES,
+  GeneroPiezaSchema,
+  normalizeTablaContrasteRow,
+  type ClaseFuenteType,
+  type GeneroPeriodistico,
+  type GeneroPieza,
+  type TablaContrasteFila,
+} from './editorial-schemas';
 import type { Formato } from './editorial-validator';
 
 export interface PublicReportSource {
@@ -31,6 +40,7 @@ export interface PublishedReport {
   title: string;
   formato: Formato;
   genero: GeneroPeriodistico | null;
+  generoPieza?: GeneroPieza | null;
   bajada: string;
   titularAnalizado: string | null;
   parrafos: string[];
@@ -56,6 +66,7 @@ export interface RawInformeRow {
   titulo: string;
   formato?: string | null;
   genero?: string | null;
+  genero_pieza?: string | null;
   bajada?: string | null;
   analisis: string;
   aprobado_por?: string | null;
@@ -90,10 +101,97 @@ function validGenero(value: unknown): GeneroPeriodistico | null {
   }
 }
 
+function validGeneroPieza(value: unknown): GeneroPieza | null {
+  const check = GeneroPiezaSchema.safeParse(value);
+  return check.success ? check.data : null;
+}
+
+export interface PartitionedReportSources {
+  primarySources: PublicReportSource[];
+  coverageSources: PublicReportSource[];
+  contextSources: PublicReportSource[];
+}
+
+/** Separa estrictamente fuentes primarias de coberturas analizadas (medios) y contexto. */
+export function partitionReportSources(sources: readonly PublicReportSource[]): PartitionedReportSources {
+  const primarySources: PublicReportSource[] = [];
+  const coverageSources: PublicReportSource[] = [];
+  const contextSources: PublicReportSource[] = [];
+  for (const source of sources) {
+    if (source.clase === 'fuente_primaria') {
+      primarySources.push(source);
+    } else if (source.clase === 'cobertura_analizada') {
+      coverageSources.push(source);
+    } else {
+      contextSources.push(source);
+    }
+  }
+  return { primarySources, coverageSources, contextSources };
+}
+
+/** Comprueba que el informe cuente con al menos una fuente primaria real revisada por una persona humana (Reglas 3a y 3f). */
+export function hasVerifiedPrimarySources(report: PublishedReport): boolean {
+  const { primarySources } = partitionReportSources(report.sources);
+  return primarySources.some((s) => esNombreRevisorHumano(s.revisadaPor));
+}
+
+/** Comprueba que la revisión atribuida al informe pertenezca a una persona humana real (Regla 3f). */
+export function hasVerifiedHumanReview(report: PublishedReport): boolean {
+  return hasVerifiedPrimarySources(report);
+}
+
+export function generoPiezaLabel(generoPieza: GeneroPieza | null | undefined): string | null {
+  return generoPieza ? GENERO_PIEZA_DEFINICIONES[generoPieza].label : null;
+}
+
+const META_SELF_PRAISE_RE = /\b(an[aá]lisis riguroso|rigurosa auditor[ií]a|auditor[ií]a rigurosa|máxima precisi[oó]n|investigaci[oó]n exhaustiva)\b/gi;
+
+/** Construye una meta descripción como oración completa de hasta 155 caracteres y sin autoelogios. */
+export function buildMetaDescription(
+  preferred: string | null | undefined,
+  fallback: string,
+  maxLength = 155,
+): string {
+  const raw = ((preferred && preferred.trim()) ? preferred : fallback)
+    .replace(META_SELF_PRAISE_RE, 'análisis documental')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!raw) {
+    return 'Crítica periodística sobre cómo se narran los hechos públicos y qué fuentes los respaldan.';
+  }
+  const cleanMax = Math.max(40, Math.min(155, maxLength));
+  const ensureSentence = (text: string) => {
+    const trimmed = text.replace(/[,:;…\s]+$/u, '').trim();
+    if (!trimmed) return '';
+    return /[.!?]$/u.test(trimmed) ? trimmed : `${trimmed}.`;
+  };
+  const direct = ensureSentence(raw);
+  if (direct.length <= cleanMax) return direct;
+
+  // Buscar primera oración completa que entre dentro de cleanMax.
+  const sentences = raw.split(/(?<=[.!?])\s+/u);
+  let acc = '';
+  for (const s of sentences) {
+    const candidate = acc ? `${acc} ${s}` : s;
+    if (candidate.length <= cleanMax) {
+      acc = candidate;
+    } else {
+      break;
+    }
+  }
+  if (acc.length >= 45 && acc.length <= cleanMax) return ensureSentence(acc);
+
+  // Recortar en límite de palabra reservando 1 carácter para el punto final.
+  const cut = raw.slice(0, cleanMax - 1).replace(/\s+\S*$/u, '').trim();
+  const finalized = ensureSentence(cut || raw.slice(0, cleanMax - 1));
+  return finalized.length <= cleanMax ? finalized : `${finalized.slice(0, cleanMax - 1).trimEnd()}.`;
+}
+
 /** Pure parser for stored informe JSON (supports structured PDF/genre format and legacy report_text). */
 export function parsePublishedInforme(row: RawInformeRow): PublishedReport {
   let formato: Formato = validFormato(row.formato);
   let genero: GeneroPeriodistico | null = validGenero(row.genero);
+  let generoPieza: GeneroPieza | null = validGeneroPieza(row.genero_pieza);
   let bajada = typeof row.bajada === 'string' ? row.bajada.trim() : '';
   let titularAnalizado: string | null = null;
   let parrafos: string[] = [];
@@ -102,7 +200,7 @@ export function parsePublishedInforme(row: RawInformeRow): PublishedReport {
   let criteriosExcluidos: string[] = [];
   let reportText = row.analisis;
   let comparisonText = '';
-  let editor = 'Redacción El Irónico';
+  let editor = '';
   let queFalta = '';
   let sources: PublicReportSource[] = [];
   let citas: PublicReportQuote[] = [];
@@ -113,6 +211,7 @@ export function parsePublishedInforme(row: RawInformeRow): PublishedReport {
     const decoded = JSON.parse(row.analisis) as {
       formato?: unknown;
       genero?: unknown;
+      genero_pieza?: unknown;
       bajada?: unknown;
       parrafos?: unknown;
       tabla_contraste?: unknown;
@@ -121,7 +220,7 @@ export function parsePublishedInforme(row: RawInformeRow): PublishedReport {
       report_text?: unknown;
       comparison_text?: unknown;
       editor?: unknown;
-      notas_editor?: { genero?: unknown; titular_analizado?: unknown; que_falta?: unknown };
+      notas_editor?: { genero?: unknown; genero_pieza?: unknown; titular_analizado?: unknown; que_falta?: unknown };
       fuentes?: unknown;
       data_sources?: unknown;
       citas?: unknown;
@@ -133,6 +232,7 @@ export function parsePublishedInforme(row: RawInformeRow): PublishedReport {
         formato = decoded.formato;
       }
       genero = genero ?? validGenero(decoded.genero) ?? validGenero(decoded.notas_editor?.genero);
+      generoPieza = generoPieza ?? validGeneroPieza(decoded.genero_pieza) ?? validGeneroPieza(decoded.notas_editor?.genero_pieza);
       if (!bajada && typeof decoded.bajada === 'string') {
         bajada = decoded.bajada.trim();
       }
@@ -251,6 +351,7 @@ export function parsePublishedInforme(row: RawInformeRow): PublishedReport {
     title: row.titulo,
     formato,
     genero,
+    generoPieza,
     bajada,
     titularAnalizado,
     parrafos,
@@ -302,14 +403,48 @@ export async function listPublishedInformes(limit = 30): Promise<PublishedReport
   if (!hasPublicSupabaseEnv()) return [];
   try {
     const { createPublicSupabaseClient } = await import('./supabase-server');
-    const { data, error } = await createPublicSupabaseClient()
+    const db = createPublicSupabaseClient();
+    const { data, error } = await db
       .from('informes')
-      .select('id,slug,titulo,formato,genero,bajada,analisis,aprobado_por,aprobado_en,publicado_en,creado_en')
+      .select('id,slug,titulo,formato,genero,genero_pieza,bajada,analisis,aprobado_por,aprobado_en,publicado_en,creado_en')
       .eq('estado', 'published')
       .order('publicado_en', { ascending: false, nullsFirst: false })
       .limit(limit);
     if (error || !data) return [];
-    return (data as RawInformeRow[]).map(parsePublishedInforme);
+    const reports = (data as RawInformeRow[]).map(parsePublishedInforme);
+    const ids = reports.map((r) => r.id);
+    if (ids.length > 0) {
+      const { data: fuentesRows } = await db
+        .from('fuentes_informe')
+        .select('id,informe_id,url,clase,titulo_corto,organismo_o_medio,fecha_documento,revisada_por,revisada_en')
+        .in('informe_id', ids);
+      if (Array.isArray(fuentesRows) && fuentesRows.length > 0) {
+        const byInforme = new Map<string, PublicReportSource[]>();
+        for (const f of fuentesRows) {
+          if (!httpsUrl(f.url)) continue;
+          const informeId = String(f.informe_id);
+          const list = byInforme.get(informeId) ?? [];
+          list.push({
+            id: String(f.id),
+            outlet: String(f.organismo_o_medio ?? 'Fuente'),
+            url: String(f.url),
+            clase: validClase(f.clase) ? f.clase : undefined,
+            tituloCorto: typeof f.titulo_corto === 'string' ? f.titulo_corto : undefined,
+            fechaDocumento: typeof f.fecha_documento === 'string' ? f.fecha_documento : null,
+            revisadaPor: typeof f.revisada_por === 'string' ? f.revisada_por : null,
+            revisadaEn: typeof f.revisada_en === 'string' ? f.revisada_en : null,
+          });
+          byInforme.set(informeId, list);
+        }
+        for (const report of reports) {
+          const dbSources = byInforme.get(report.id);
+          if (dbSources && dbSources.length > 0) {
+            report.sources = dbSources;
+          }
+        }
+      }
+    }
+    return reports;
   } catch {
     return [];
   }
@@ -322,32 +457,30 @@ export async function getPublishedInformeBySlug(slug: string): Promise<Published
     const db = createPublicSupabaseClient();
     const { data, error } = await db
       .from('informes')
-      .select('id,slug,titulo,formato,genero,bajada,analisis,aprobado_por,aprobado_en,publicado_en,creado_en')
+      .select('id,slug,titulo,formato,genero,genero_pieza,bajada,analisis,aprobado_por,aprobado_en,publicado_en,creado_en')
       .eq('estado', 'published')
       .eq('slug', slug)
       .maybeSingle();
     if (error || !data) return null;
     const report = parsePublishedInforme(data as RawInformeRow);
 
-    if (report.sources.length === 0) {
-      const { data: fuentesData } = await db
-        .from('fuentes_informe')
-        .select('id,url,clase,titulo_corto,organismo_o_medio,fecha_documento,revisada_por,revisada_en')
-        .eq('informe_id', report.id);
-      if (Array.isArray(fuentesData) && fuentesData.length > 0) {
-        report.sources = fuentesData
-          .filter((f) => httpsUrl(f.url))
-          .map((f, idx) => ({
-            id: String(f.id ?? `fuente-${idx + 1}`),
-            outlet: String(f.organismo_o_medio ?? 'Fuente'),
-            url: String(f.url),
-            clase: validClase(f.clase) ? f.clase : undefined,
-            tituloCorto: typeof f.titulo_corto === 'string' ? f.titulo_corto : undefined,
-            fechaDocumento: typeof f.fecha_documento === 'string' ? f.fecha_documento : null,
-            revisadaPor: typeof f.revisada_por === 'string' ? f.revisada_por : null,
-            revisadaEn: typeof f.revisada_en === 'string' ? f.revisada_en : null,
-          }));
-      }
+    const { data: fuentesData } = await db
+      .from('fuentes_informe')
+      .select('id,url,clase,titulo_corto,organismo_o_medio,fecha_documento,revisada_por,revisada_en')
+      .eq('informe_id', report.id);
+    if (Array.isArray(fuentesData) && fuentesData.length > 0) {
+      report.sources = fuentesData
+        .filter((f) => httpsUrl(f.url))
+        .map((f, idx) => ({
+          id: String(f.id ?? `fuente-${idx + 1}`),
+          outlet: String(f.organismo_o_medio ?? 'Fuente'),
+          url: String(f.url),
+          clase: validClase(f.clase) ? f.clase : undefined,
+          tituloCorto: typeof f.titulo_corto === 'string' ? f.titulo_corto : undefined,
+          fechaDocumento: typeof f.fecha_documento === 'string' ? f.fecha_documento : null,
+          revisadaPor: typeof f.revisada_por === 'string' ? f.revisada_por : null,
+          revisadaEn: typeof f.revisada_en === 'string' ? f.revisada_en : null,
+        }));
     }
 
     return report;

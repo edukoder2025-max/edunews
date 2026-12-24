@@ -49,8 +49,79 @@ const httpsUrlSchema = z
 export const ClaseFuente = z.enum(['fuente_primaria', 'cobertura_analizada', 'contexto']);
 export const FormatoSchema = z.enum(['informe', 'nota_breve']);
 export const GeneroSchema = z.enum(['noticia_dura', 'reportaje', 'entrevista', 'opinion', 'gacetilla']);
+export const GeneroPiezaSchema = z.enum([
+  'noticia_dura',
+  'analisis',
+  'entretenimiento_celebridades',
+  'opinion',
+  'otro',
+]);
 
 export type GeneroPeriodistico = z.infer<typeof GeneroSchema>;
+export type GeneroPieza = z.infer<typeof GeneroPiezaSchema>;
+
+export const GENERO_PIEZA_DEFINICIONES: Record<GeneroPieza, { label: string; nota: string }> = {
+  noticia_dura: {
+    label: 'Noticia dura',
+    nota: 'Hecho reciente verificable de interés público.',
+  },
+  analisis: {
+    label: 'Análisis / Reportaje',
+    nota: 'Investigación, análisis de fondo o entrevista editorial.',
+  },
+  entretenimiento_celebridades: {
+    label: 'Entretenimiento / Celebridades',
+    nota: 'Solo auditable si hay error factual verificable registrado en criticas_informe.',
+  },
+  opinion: {
+    label: 'Opinión / Editorial',
+    nota: 'Columna firmada; se auditan los datos base, no la postura.',
+  },
+  otro: {
+    label: 'Otro',
+    nota: 'Otro formato editorial con fuente primaria contrastable.',
+  },
+};
+
+export function sugerirGeneroPiezaPorGenero(genero: GeneroPeriodistico): GeneroPieza {
+  switch (genero) {
+    case 'noticia_dura':
+      return 'noticia_dura';
+    case 'opinion':
+      return 'opinion';
+    case 'reportaje':
+    case 'entrevista':
+      return 'analisis';
+    case 'gacetilla':
+      return 'otro';
+  }
+}
+
+const GENERIC_REVIEWER_PATTERN =
+  /(redacci[oó]n|el ir[oó]nico|ir[oó]nico|equipo|staff|mesa|sistema|autom[aá]tic|bot|\bia\b|inteligencia artificial|an[oó]nim|sin firma|no especificado|\badmin\b|administrador|editorial)/i;
+const HUMAN_CONNECTORS = new Set(['de', 'del', 'la', 'las', 'los', 'y', 'da', 'do', 'dos', 'das']);
+
+/**
+ * Valida que revisada_por/editor contenga un nombre humano real (nombre y apellido).
+ * Etiquetas institucionales como "Redacción El Irónico" no cuentan (Regla 3f).
+ */
+export function esNombreRevisorHumano(value: string | null | undefined): boolean {
+  if (typeof value !== 'string') return false;
+  const clean = value.trim().replace(/\s+/g, ' ');
+  if (clean.length < 4 || clean.length > 120) return false;
+  if (/[@0-9]/.test(clean)) return false;
+  if (GENERIC_REVIEWER_PATTERN.test(clean)) return false;
+  const tokens = clean.split(' ');
+  if (tokens.length < 2) return false;
+  let significantWords = 0;
+  for (const token of tokens) {
+    if (!/^[\p{L}'’-]+$/u.test(token)) return false;
+    if (!HUMAN_CONNECTORS.has(token.toLowerCase()) && token.length >= 2) {
+      significantWords += 1;
+    }
+  }
+  return significantWords >= 2;
+}
 
 export interface DefinicionGenero {
   id: GeneroPeriodistico;
@@ -181,8 +252,37 @@ export const FuenteSchema = z.object({
   titulo_corto: z.string().trim().min(3, 'El título corto requiere al menos 3 caracteres').max(120, 'Máximo 120 caracteres'),
   organismo_o_medio: z.string().trim().min(2, 'Indicá el organismo o medio'),
   fecha_documento: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Formato de fecha inválido (YYYY-MM-DD)'),
-  revisada_por: z.string().trim().min(2).nullable(),
+  revisada_por: z
+    .string()
+    .trim()
+    .min(4, 'Indicá nombre y apellido humanos en revisada_por')
+    .refine((v) => esNombreRevisorHumano(v), 'revisada_por debe contener un nombre humano real («Redacción El Irónico» no cuenta)')
+    .nullable(),
   revisada_en: z.string().trim().min(10).nullable(),
+});
+
+export const CriticaInformeSchema = z.object({
+  que_afirma_nota: z.string().trim().min(5, 'Indicá qué afirma la nota analizada (mín. 5 caracteres)').max(500),
+  cita_texto: z
+    .string()
+    .trim()
+    .min(3, 'Toda crítica exige una cita breve del artículo (mín. 3 caracteres)')
+    .refine((t) => contarPalabrasSimple(t) <= 15, 'La cita de qué afirma la nota admite hasta 15 palabras'),
+  cita_url: httpsUrlSchema,
+  dato_correcto: z.string().trim().min(5, 'Indicá cuál es el dato correcto verificado (mín. 5 caracteres)').max(500),
+  fuente_donde_se_comprueba: z
+    .string()
+    .trim()
+    .min(5, 'Indicá la fuente donde se comprueba el dato correcto (mín. 5 caracteres)')
+    .max(500),
+  es_error_factual_verificable: z.boolean().optional().default(false),
+});
+
+export const PersonaVerificadaSchema = z.object({
+  nombre: z.string().trim().min(3, 'Indicá nombre y apellido de la persona').max(120),
+  rol: z.string().trim().min(3, 'Indicá rol o vínculo documentado en la nota').max(180),
+  fuente: z.string().trim().min(3, 'Indicá la fuente que verifica nombre y rol').max(300),
+  es_figura_publica_central: z.boolean().optional().default(false),
 });
 
 export const CitaSchema = z.object({
@@ -270,18 +370,28 @@ export const NotasEditorSchema = z
   .object({
     formato: FormatoSchema,
     genero: GeneroSchema.optional(),
+    genero_pieza: GeneroPiezaSchema,
     lectura_completa: z.boolean().optional(),
     titular_analizado: z.string().trim().min(5, 'El titular analizado requiere al menos 5 caracteres').max(300).optional(),
     actores_clave: z.array(z.string().trim().min(2).max(120)).max(12, 'Máximo 12 actores clave').optional(),
+    personas_verificadas: z.array(PersonaVerificadaSchema).max(20, 'Máximo 20 personas verificadas').optional().default([]),
     observaciones: z
       .array(z.string().trim().min(15, 'Cada observación requiere al menos 15 caracteres'))
       .min(3, 'Cargá al menos 3 observaciones propias')
       .max(8, 'Máximo 8 observaciones'),
     que_falta: z.string().trim().min(20, 'Describí qué falta (mínimo 20 caracteres)'),
+    criticas: z
+      .array(CriticaInformeSchema)
+      .min(1, 'Cargá al menos una crítica estructurada con cita (<=15 pal. + enlace), dato correcto y fuente donde se comprueba')
+      .max(8, 'Máximo 8 críticas registradas'),
     citas: z.array(CitaSchema).max(6, 'Máximo 6 citas textuales'),
     cifras: z.array(CifraSchema).max(10, 'Máximo 10 cifras'),
     fuentes: z.array(FuenteSchema).min(1, 'Agregá al menos una fuente'),
-    editor: z.string().trim().min(2, 'Indicá el editor que firma'),
+    editor: z
+      .string()
+      .trim()
+      .min(4, 'Indicá el nombre y apellido humano del editor que firma')
+      .refine((v) => esNombreRevisorHumano(v), 'El editor que firma debe ser un nombre humano real («Redacción El Irónico» no cuenta)'),
   })
   .superRefine((n, ctx) => {
     if (n.lectura_completa === false) {
@@ -292,33 +402,35 @@ export const NotasEditorSchema = z
       });
     }
     const primariaRevisada = n.fuentes.some(
-      (f) => f.clase === 'fuente_primaria' && f.revisada_por !== null,
-    );
-    const coberturaRevisada = n.fuentes.some(
-      (f) => f.clase === 'cobertura_analizada' && f.revisada_por !== null,
+      (f) => f.clase === 'fuente_primaria' && esNombreRevisorHumano(f.revisada_por),
     );
     const tieneCobertura = n.fuentes.some((f) => f.clase === 'cobertura_analizada');
 
-    if (n.formato === 'informe') {
-      if (!primariaRevisada) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['fuentes'],
-          message: 'El informe verificado requiere al menos una fuente primaria externa revisada por una persona',
-        });
-      }
-      if (!tieneCobertura) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['fuentes'],
-          message: 'El informe necesita la cobertura analizada como fuente (distinta de la fuente primaria)',
-        });
-      }
-    } else if (!primariaRevisada && !coberturaRevisada) {
+    // Regla 3a y 3f: ninguna nota de contraste (informe ni nota_breve) pasa sin al menos una fuente primaria revisada por una persona real.
+    if (!primariaRevisada) {
       ctx.addIssue({
         code: 'custom',
         path: ['fuentes'],
-        message: 'La nota breve requiere al menos una fuente revisada por una persona (fuente primaria o cobertura analizada)',
+        message: 'Ningún informe o nota breve puede aprobarse ni publicarse sin al menos una fuente primaria externa revisada por una persona con nombre humano',
+      });
+    }
+    if (n.formato === 'informe' && !tieneCobertura) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['fuentes'],
+        message: 'El informe necesita la cobertura analizada como fuente (distinta de la fuente primaria)',
+      });
+    }
+
+    // Regla 3c: piezas de entretenimiento/celebridades solo pueden auditarse con un error factual verificable en criticas_informe.
+    if (
+      n.genero_pieza === 'entretenimiento_celebridades'
+      && !n.criticas.some((c) => c.es_error_factual_verificable === true)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['criticas'],
+        message: 'Las piezas de entretenimiento o celebridades solo se pueden auditar si hay un error factual verificable registrado en criticas_informe',
       });
     }
 
@@ -411,18 +523,22 @@ export type PreAnalisisResultado = z.infer<typeof PreAnalisisResultadoSchema>;
 
 export type ClaseFuenteType = z.infer<typeof ClaseFuente>;
 export type FuenteNota = z.infer<typeof FuenteSchema>;
+export type CriticaInforme = z.infer<typeof CriticaInformeSchema>;
+export type PersonaVerificada = z.infer<typeof PersonaVerificadaSchema>;
 export type CitaNota = z.infer<typeof CitaSchema>;
 export type CifraNota = z.infer<typeof CifraSchema>;
 export type NotasEditor = z.infer<typeof NotasEditorSchema>;
 export type BorradorGenerado = z.infer<typeof BorradorSchema>;
 
-/** Concatena observaciones, qué falta, titular, actores, cifras y fechas de fuentes para respaldar datos del borrador. */
+/** Concatena observaciones, críticas, qué falta, titular, actores, personas verificadas, cifras y fechas de fuentes para respaldar datos del borrador. */
 export function construirTextoNotas(notas: NotasEditor): string {
   return [
     notas.titular_analizado ?? '',
     ...(notas.actores_clave ?? []),
+    ...(notas.personas_verificadas ?? []).map((p) => `${p.nombre} ${p.rol} ${p.fuente}`),
     ...notas.observaciones,
     notas.que_falta,
+    ...(notas.criticas ?? []).map((c) => `${c.que_afirma_nota} ${c.cita_texto} ${c.dato_correcto} ${c.fuente_donde_se_comprueba}`),
     ...notas.cifras.map((c) => `${c.valor} ${c.unidad} ${c.periodo} ${c.base_comparativa ?? ''}`),
     ...notas.fuentes.map((f) => `${f.fecha_documento} ${f.titulo_corto} ${f.organismo_o_medio}`),
   ].join(' ');

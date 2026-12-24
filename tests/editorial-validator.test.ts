@@ -88,12 +88,24 @@ test('PDF 7.5: contarPalabras', () => {
 // Additional Zod schema and nota_breve coverage:
 const validInformeNotas = {
   formato: 'informe' as const,
+  genero_pieza: 'noticia_dura' as const,
   observaciones: [
     'El titular presenta el dato como récord sin aclarar el período.',
     'El boletín oficial publicado el 2026-12-10 informa 12 casos registrados.',
     'El informe aclara que la serie comenzó en 2025.',
   ],
   que_falta: 'La cobertura omite la fecha de inicio de la serie y la salvedad metodológica.',
+  criticas: [
+    {
+      que_afirma_nota: 'Presenta la serie como récord histórico anual',
+      cita_texto: 'la cifra no incluye el período anterior',
+      cita_url: 'https://diario.example.com/nota',
+      dato_correcto: 'El Boletín Oficial informa 12 casos registrados en 2026 desde inicio en 2025',
+      fuente_donde_se_comprueba: 'Organismo Oficial (https://ejemplo.gob.ar/doc)',
+      es_error_factual_verificable: true,
+    },
+  ],
+  personas_verificadas: [],
   citas: [{ texto: 'la cifra no incluye el período anterior', url: 'https://ejemplo.gob.ar/doc' }],
   cifras: [{ valor: '12', unidad: 'casos', periodo: '2026', base_comparativa: 'sin base previa', url: 'https://ejemplo.gob.ar/doc' }],
   fuentes: [
@@ -103,7 +115,7 @@ const validInformeNotas = {
       titulo_corto: 'Boletín Oficial diciembre 2026',
       organismo_o_medio: 'Organismo Oficial',
       fecha_documento: '2026-12-10',
-      revisada_por: 'Redacción El Irónico',
+      revisada_por: 'Lucas Sarmiento',
       revisada_en: '2026-12-23T05:00:00Z',
     },
     {
@@ -112,11 +124,11 @@ const validInformeNotas = {
       titulo_corto: 'Cobertura de prueba sobre el dato',
       organismo_o_medio: 'Diario Ejemplo',
       fecha_documento: '2026-12-11',
-      revisada_por: 'Redacción El Irónico',
+      revisada_por: 'Lucas Sarmiento',
       revisada_en: '2026-12-23T05:00:00Z',
     },
   ],
-  editor: 'Redacción El Irónico',
+  editor: 'Lucas Sarmiento',
 };
 
 test('NotasEditorSchema enforces reviewed primary source, coverage for informe, and nota_breve limits', () => {
@@ -242,7 +254,7 @@ test('genre-aware guards reject interview balance complaints, opinion neutrality
   assert.ok(badOpinion.errores.some((e) => e.includes('Inconsistencia de género (opinión)')));
 });
 
-test('nota_breve allows reviewed cobertura_analizada without primary source, enforces Regla 0 & Paso 1 on generation, and cleans URLs', () => {
+test('nota_breve rejects cobertura_analizada without primary source, enforces Regla 0 & Paso 1 on generation, and cleans URLs', () => {
   const dirtyUrl = 'https://www.ciperchile.cl/2026/12/22/nota/?utm_source=rss&#038;utm_medium=rss&#038;id=42';
   assert.equal(sanitizeSourceUrl(dirtyUrl), 'https://www.ciperchile.cl/2026/12/22/nota/?id=42');
 
@@ -252,15 +264,29 @@ test('nota_breve allows reviewed cobertura_analizada without primary source, enf
   const notaBreveSinPrimaria = {
     formato: 'nota_breve' as const,
     genero: 'entrevista' as const,
+    genero_pieza: 'analisis' as const,
     lectura_completa: true,
     titular_analizado: 'Flavia Liberona: "Actuar dubitativo"',
     actores_clave: ['Flavia Liberona', 'CIPER Chile'],
+    personas_verificadas: [
+      { nombre: 'Flavia Liberona', rol: 'Directora de Fundación Terram', fuente: 'CIPER Chile', es_figura_publica_central: true },
+    ],
     observaciones: [
       'Falta repregunta ante imputaciones graves sin respaldo documental.',
       'El rango citado carece de metodología o estudio técnico verificable.',
       'No consulta impacto sanitario ni medidas oficiales vigentes.',
     ],
     que_falta: 'Falta repregunta concreta sobre vínculos y metodología económica citada.',
+    criticas: [
+      {
+        que_afirma_nota: 'Atribuye el dato sin especificar metodología pública',
+        cita_texto: 'el rango citado carece de respaldo',
+        cita_url: 'https://www.ciperchile.cl/2026/12/22/nota/?id=42',
+        dato_correcto: 'El registro público oficial aclara el método aplicado',
+        fuente_donde_se_comprueba: 'Superintendencia del Medio Ambiente (https://www.sma.gob.cl/)',
+        es_error_factual_verificable: true,
+      },
+    ],
     citas: [],
     cifras: [],
     fuentes: [
@@ -270,23 +296,42 @@ test('nota_breve allows reviewed cobertura_analizada without primary source, enf
         titulo_corto: 'Flavia Liberona: Actuar dubitativo',
         organismo_o_medio: 'CIPER Chile',
         fecha_documento: '2026-12-22',
-        revisada_por: 'Redacción El Irónico',
+        revisada_por: 'Lucas Sarmiento',
         revisada_en: '2026-12-23T06:59:11.710Z',
       },
     ],
-    editor: 'Redacción El Irónico',
+    editor: 'Lucas Sarmiento',
   };
 
-  const parsed = NotasEditorGeneracionSchema.safeParse(notaBreveSinPrimaria);
+  // Regla 3a: nota breve SIN fuente primaria debe fallar en ambos esquemas.
+  assert.equal(NotasEditorGeneracionSchema.safeParse(notaBreveSinPrimaria).success, false);
+
+  const notaBreveConPrimaria = {
+    ...notaBreveSinPrimaria,
+    fuentes: [
+      {
+        url: 'https://www.sma.gob.cl/resolucion-1',
+        clase: 'fuente_primaria' as const,
+        titulo_corto: 'Resolución oficial SMA 2026',
+        organismo_o_medio: 'SMA',
+        fecha_documento: '2026-12-22',
+        revisada_por: 'Lucas Sarmiento',
+        revisada_en: '2026-12-23T07:05:00.000Z',
+      },
+      ...notaBreveSinPrimaria.fuentes,
+    ],
+  };
+
+  const parsed = NotasEditorGeneracionSchema.safeParse(notaBreveConPrimaria);
   assert.equal(parsed.success, true);
   if (parsed.success) {
-    assert.equal(parsed.data.fuentes[0]?.url, 'https://www.ciperchile.cl/2026/12/22/nota/?id=42');
+    assert.equal(parsed.data.fuentes[1]?.url, 'https://www.ciperchile.cl/2026/12/22/nota/?id=42');
   }
 
   // Fails without lectura_completa === true (Regla 0)
-  assert.equal(NotasEditorGeneracionSchema.safeParse({ ...notaBreveSinPrimaria, lectura_completa: false }).success, false);
+  assert.equal(NotasEditorGeneracionSchema.safeParse({ ...notaBreveConPrimaria, lectura_completa: false }).success, false);
   // Fails without genero (Paso 1)
-  assert.equal(NotasEditorGeneracionSchema.safeParse({ ...notaBreveSinPrimaria, genero: undefined }).success, false);
+  assert.equal(NotasEditorGeneracionSchema.safeParse({ ...notaBreveConPrimaria, genero: undefined }).success, false);
 
   // URL + headline classifier heuristics
   assert.equal(sugerirGeneroPorTitular('Titular general', 'https://medio.example/opinion/columna-fiscal'), 'opinion');

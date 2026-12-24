@@ -275,13 +275,23 @@ export function buildDigestEmail(
     ?? new Intl.DateTimeFormat('es-AR', { dateStyle: 'long' }).format(new Date());
   const subject = selected.length === 1
     ? `El Irónico · ${selected[0]!.title}`
-    : `El Irónico · ${selected.length} nuevos informes verificados (${dateLabel})`;
+    : `El Irónico · ${selected.length} nuevos informes (${dateLabel})`;
+
+  const allHumanReviewed = selected.every((report) =>
+    report.sources.some(
+      (s) =>
+        s.clase === 'fuente_primaria'
+        && typeof s.revisadaPor === 'string'
+        && s.revisadaPor.trim().length >= 4
+        && !/redacci[oó]n|el ir[oó]nico/i.test(s.revisadaPor),
+    ),
+  );
 
   const cardsHtml = selected.map((report) => {
     const url = `${baseUrl}/informes/${encodeURIComponent(report.slug)}`;
     const date = formatReportDate(report.publishedAt);
-    const sourceCount = report.sources.length;
-    const sourceLabel = sourceCount === 1 ? '1 fuente' : `${sourceCount} fuentes`;
+    const primaryCount = report.sources.filter((s) => s.clase === 'fuente_primaria').length;
+    const sourceLabel = primaryCount === 1 ? '1 fuente primaria' : `${primaryCount} fuentes primarias`;
     const formatLabel = report.formato === 'nota_breve' ? 'Nota breve' : 'Informe';
     const excerpt = escapeHtml(report.bajada || reportExcerpt(report.reportText, 240));
     const title = escapeHtml(report.title);
@@ -313,9 +323,9 @@ export function buildDigestEmail(
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width: 620px; background-color: #fffdf9; border: 1px solid #dbd5c8; border-top: 4px solid #e0482b; border-radius: 12px; padding: 28px 26px;">
             <tr>
               <td style="padding-bottom: 18px; border-bottom: 1px solid #dbd5c8;">
-                <p style="margin: 0 0 4px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: #e0482b;">EL IRÓNICO · BOLETÍN VERIFICADO</p>
-                <h1 style="margin: 0; font-family: Georgia, 'Times New Roman', serif; font-size: 26px; line-height: 1.15; color: #141413;">Informes recientes con fuentes primarias</h1>
-                <p style="margin: 8px 0 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; font-size: 14px; line-height: 1.55; color: #4f4c46;">${escapeHtml(dateLabel)} · Cada análisis pasó por revisión humana antes de publicarse.</p>
+                <p style="margin: 0 0 4px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: #e0482b;">EL IRÓNICO · BOLETÍN EDITORIAL</p>
+                <h1 style="margin: 0; font-family: Georgia, 'Times New Roman', serif; font-size: 26px; line-height: 1.15; color: #141413;">Informes recientes con documentación enlazada</h1>
+                <p style="margin: 8px 0 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; font-size: 14px; line-height: 1.55; color: #4f4c46;">${escapeHtml(dateLabel)}${allHumanReviewed ? ' · Fuentes primarias revisadas por firma humana.' : ''}</p>
               </td>
             </tr>
             ${cardsHtml}

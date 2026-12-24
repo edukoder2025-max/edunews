@@ -182,6 +182,7 @@ function buildAnalisisPayload(borrador: BorradorGenerado, notas: NotasEditor): s
     {
       formato: borrador.formato,
       ...(genero ? { genero } : {}),
+      genero_pieza: notas.genero_pieza,
       titulo: borrador.titulo,
       bajada: borrador.bajada,
       parrafos: borrador.parrafos,
@@ -203,12 +204,15 @@ function buildAnalisisPayload(borrador: BorradorGenerado, notas: NotasEditor): s
       editor: notas.editor,
       notas_editor: {
         ...(genero ? { genero } : {}),
+        genero_pieza: notas.genero_pieza,
         lectura_completa: notas.lectura_completa ?? true,
         ...(notas.titular_analizado ? { titular_analizado: notas.titular_analizado } : {}),
         ...(notas.actores_clave && notas.actores_clave.length > 0 ? { actores_clave: notas.actores_clave } : {}),
+        personas_verificadas: notas.personas_verificadas ?? [],
         observaciones: notas.observaciones,
         que_falta: notas.que_falta,
       },
+      criticas: notas.criticas,
       fuentes: notas.fuentes,
       citas: notas.citas,
       cifras: notas.cifras,

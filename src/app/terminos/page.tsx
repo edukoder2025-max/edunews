@@ -4,14 +4,14 @@ import { PageIntro } from '@/components/SiteChrome';
 
 export const metadata: Metadata = {
   title: 'Términos de uso',
-  description: 'Condiciones de uso, propiedad intelectual y alcance de los informes de El Irónico.',
+  description: 'Leé las condiciones de uso, atribución de fuentes y alcance editorial de los contenidos de El Irónico.',
 };
 
 export default function TermsPage() {
   return <>
     <BreadcrumbJsonLd items={[{ name: 'Inicio', path: '/' }, { name: 'Términos', path: '/terminos' }]} />
     <div className="page-wrap">
-      <PageIntro eyebrow="Términos de uso" title="Alcance del contenido editorial." lead="Los informes publicados en El Irónico ofrecen análisis crítico y periodístico sobre asuntos de interés público, basado en fuentes primarias documentadas." />
+      <PageIntro eyebrow="Términos de uso" title="Alcance del contenido editorial." lead="Los informes publicados en El Irónico ofrecen análisis crítico y periodístico sobre asuntos de interés público a partir de fuentes documentadas." />
       <div className="prose">
         <h2>Carácter informativo</h2>
         <p>Los textos publicados tienen fines exclusivamente informativos y de crítica periodística. No constituyen asesoramiento legal, financiero ni profesional de ninguna índole.</p>
