@@ -161,6 +161,36 @@ function extractPublishedDateFromHtml(html: string, lastModifiedHeader: string |
   return Number.isNaN(ms) ? null : new Date(ms).toISOString();
 }
 
+/** Lee en memoria (sin persistir) el texto limpio de una fuente HTTPS pública. */
+export async function fetchSourceSnapshotTransient(
+  url: string,
+  options?: Pick<ControlesOptions, 'fetcher' | 'lookupHost' | 'skipDnsLookup' | 'timeoutMs'>,
+): Promise<FetchedSourceSnapshot> {
+  const fetcher = options?.fetcher ?? fetch;
+  const timeoutMs = options?.timeoutMs ?? 6_000;
+  try {
+    await assertSafePublicHttpsUrl(url, {
+      lookupHost: options?.lookupHost,
+      skipDnsLookup: options?.skipDnsLookup,
+    });
+    const res = await fetcher(url, {
+      method: 'GET',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: { 'User-Agent': 'ElIronicoAuditor/1.0 (+https://elironico.com/metodologia)' },
+    });
+    const raw = res.ok ? await res.text() : '';
+    return {
+      ok: res.status === 200,
+      status: res.status,
+      text: raw ? stripTransientText(raw) : '',
+      publishedHeader: res.ok ? extractPublishedDateFromHtml(raw, res.headers.get('last-modified')) : null,
+    };
+  } catch {
+    return { ok: false, status: 0, text: '', publishedHeader: null };
+  }
+}
+
 /**
  * Controles deterministas obligatorios entre Etapa 2 (Verificador) y Etapa 3 (Redactor):
  * 1. HTTP 200 + dominio plausible.
@@ -174,9 +204,7 @@ export async function ejecutarControlesPostVerificacion(
   verificacion: VerificadorOutput,
   options: ControlesOptions,
 ): Promise<ControlesResult> {
-  const fetcher = options.fetcher ?? fetch;
   const vistoPorSistema = options.vistoPorSistema ?? new Date().toISOString();
-  const timeoutMs = options.timeoutMs ?? 6_000;
   const erroresControl: string[] = [];
 
   // Cache transitorio en RAM durante esta función (nunca se persiste el cuerpo).
@@ -191,27 +219,7 @@ export async function ejecutarControlesPostVerificacion(
   );
 
   for (const url of uniqueUrls) {
-    try {
-      await assertSafePublicHttpsUrl(url, {
-        lookupHost: options.lookupHost,
-        skipDnsLookup: options.skipDnsLookup,
-      });
-      const res = await fetcher(url, {
-        method: 'GET',
-        cache: 'no-store',
-        signal: AbortSignal.timeout(timeoutMs),
-        headers: { 'User-Agent': 'ElIronicoAuditor/1.0 (+https://elironico.com/metodologia)' },
-      });
-      const raw = res.ok ? await res.text() : '';
-      sourceCache.set(url, {
-        ok: res.status === 200,
-        status: res.status,
-        text: raw ? stripTransientText(raw) : '',
-        publishedHeader: res.ok ? extractPublishedDateFromHtml(raw, res.headers.get('last-modified')) : null,
-      });
-    } catch {
-      sourceCache.set(url, { ok: false, status: 0, text: '', publishedHeader: null });
-    }
+    sourceCache.set(url, await fetchSourceSnapshotTransient(url, options));
   }
 
   // Control 1, 4 y 5 sobre fuentes.

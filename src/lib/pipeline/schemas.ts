@@ -179,10 +179,10 @@ export const VerificadorHallazgoSchema = z.object({
 });
 
 export const VerificadorOutputSchema = z.object({
-  libro: z.array(LibroEntradaSchema).max(25),
-  cifras: z.array(VerificadorCifraSchema).max(20),
-  fuentes: z.array(VerificadorFuenteSchema).max(15),
-  hallazgos: z.array(VerificadorHallazgoSchema).max(20),
+  libro: z.array(LibroEntradaSchema).max(25).optional().default([]),
+  cifras: z.array(VerificadorCifraSchema).max(20).optional().default([]),
+  fuentes: z.array(VerificadorFuenteSchema).max(15).optional().default([]),
+  hallazgos: z.array(VerificadorHallazgoSchema).max(20).optional().default([]),
   veredicto: z.enum(['con_hallazgos', 'sin_hallazgos', 'sin_base']),
 });
 

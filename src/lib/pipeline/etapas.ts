@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import { REGLAS, validarBorrador, type Formato } from '../editorial-validator';
-import type { ControlesResult, ValidatedCifraEntry, ValidatedFuenteEntry, ValidatedHallazgoEntry, ValidatedLibroEntry } from './controles';
+import {
+  fetchSourceSnapshotTransient,
+  isMediaOutletSource,
+  type ControlesResult,
+  type ValidatedHallazgoEntry,
+  type ValidatedLibroEntry,
+} from './controles';
+import { canonicalizePipelineUrl } from './preflight';
 import {
   callPipelineRoleGemini,
   PipelineProviderFormatError,
@@ -51,6 +58,7 @@ export interface StageContextDeps {
   ejecucionId: string;
   env?: Record<string, string | undefined>;
   fetcher?: typeof fetch;
+  skipDnsLookup?: boolean;
   sleeper?: (ms: number) => Promise<void>;
   ledger?: PipelineQuotaLedger;
   onQuotaWarning?: (warning: PipelineQuotaWarning) => void;
@@ -230,6 +238,44 @@ export async function runEtapa2Verificador(
   tokensTotal: number;
   sinBase: boolean;
 }> {
+  // Lectura transitoria en memoria de fuentes primarias cargadas/candidatas (se descarta al finalizar).
+  const candidateUrls = Array.from(
+    new Set(
+      [
+        ...params.input.fuentes_editor.filter((f) => f.clase === 'fuente_primaria').map((f) => f.url),
+        ...params.analista.fuentes_primarias_candidatas
+          .map((f) => f.url)
+          .filter((u): u is string => typeof u === 'string' && u.length > 0),
+      ]
+        .map((raw) => {
+          try {
+            return canonicalizePipelineUrl(raw);
+          } catch {
+            return '';
+          }
+        })
+        .filter((u) => u.startsWith('https://') && !isMediaOutletSource(u, '')),
+    ),
+  ).slice(0, 3);
+
+  const transientSourceBlocks: string[] = [];
+  for (const sourceUrl of candidateUrls) {
+    const snap = await fetchSourceSnapshotTransient(sourceUrl, {
+      fetcher: deps.fetcher,
+      skipDnsLookup: deps.skipDnsLookup,
+      timeoutMs: 5_000,
+    });
+    if (snap.ok && snap.text) {
+      transientSourceBlocks.push(
+        wrapExternalDataForModel(`Contenido transitorio en memoria de fuente primaria (${sourceUrl})`, snap.text, 4_200),
+      );
+    } else {
+      transientSourceBlocks.push(
+        `Fuente consultada (${sourceUrl}): HTTP ${snap.status} (sin contenido utilizable).`,
+      );
+    }
+  }
+
   const userPrompt = [
     `Género clasificado: ${params.analista.genero}`,
     wrapExternalDataForModel('Titular de la pieza analizada', params.analista.titular_pieza, 350),
@@ -237,8 +283,11 @@ export async function runEtapa2Verificador(
     `Fuentes primarias candidatas del Analista:\n${JSON.stringify(params.analista.fuentes_primarias_candidatas)}`,
     `Fuentes cargadas por el editor:\n${JSON.stringify(params.input.fuentes_editor)}`,
     `Observaciones del editor:\n${JSON.stringify(params.input.observaciones)}`,
+    transientSourceBlocks.length > 0
+      ? `DOCUMENTOS PRIMARIOS LEÍDOS TRANSITORIAMENTE EN MEMORIA:\n${transientSourceBlocks.join('\n\n')}`
+      : 'No se pudo obtener texto transitorio de ninguna URL de fuente primaria externa.',
     `URL de la cobertura analizada (solo para referencia como clase cobertura_analizada, NUNCA como fuente_primaria): ${params.canonicalUrl} (${params.input.medio}, fecha ${params.input.publicado_segun_medio})`,
-    `Reglas estrictas:\n1. Una nota de un medio NUNCA es fuente_primaria.\n2. Si no existe fuente primaria externa comprobable, devuelve veredicto="sin_base".\n3. Toda cita_corta debe tener <= 15 palabras y existir textualmente en fuente_url.\n4. Responde SOLO JSON válido con:\n{"libro":[{"afirmacion_id":"A1","evidencia":{"fuente_url":"https://...","ubicacion":"","cita_corta":"<=15 palabras o null","dato":""},"estado":"documentado|atribuido|inferido|no_verificado|contradice","nota":""}],"cifras":[{"valor":"","unidad":"","periodo":"","base_comparativa":"","fuente_url":"https://..."}],"fuentes":[{"url":"https://...","clase":"fuente_primaria|cobertura_analizada|contexto","organismo":"","fecha_documento":"YYYY-MM-DD"}],"hallazgos":[{"tipo":"error_factual|omision_relevante|encuadre_discutible|consistente","afirmacion_id":"A1","dato_correcto":"","fuente_url":"https://...","gravedad":"alta|media|baja"}],"veredicto":"con_hallazgos|sin_hallazgos|sin_base"}`,
+    `Reglas estrictas:\n1. Una nota de un medio NUNCA es fuente_primaria.\n2. Si no existe fuente primaria externa comprobable o su texto no respalda el contraste, devuelve veredicto="sin_base".\n3. Toda cita_corta debe tener <= 15 palabras y existir textualmente en el contenido de fuente_url.\n4. Responde SOLO JSON válido con:\n{"libro":[{"afirmacion_id":"A1","evidencia":{"fuente_url":"https://...","ubicacion":"","cita_corta":"<=15 palabras o null","dato":""},"estado":"documentado|atribuido|inferido|no_verificado|contradice","nota":""}],"cifras":[{"valor":"","unidad":"","periodo":"","base_comparativa":"","fuente_url":"https://..."}],"fuentes":[{"url":"https://...","clase":"fuente_primaria|cobertura_analizada|contexto","organismo":"","fecha_documento":"YYYY-MM-DD"}],"hallazgos":[{"tipo":"error_factual|omision_relevante|encuadre_discutible|consistente","afirmacion_id":"A1","dato_correcto":"","fuente_url":"https://...","gravedad":"alta|media|baja"}],"veredicto":"con_hallazgos|sin_hallazgos|sin_base"}`,
   ].join('\n\n');
 
   const res = await callWithZodRetry(

@@ -266,6 +266,8 @@ describe('Pipeline de 4 etapas (100% mockeado, sin red real)', () => {
         };
       }
       if (rol === 'VERIFICADOR') {
+        assert.match(opts.userPrompt, /DOCUMENTOS PRIMARIOS LEÍDOS TRANSITORIAMENTE EN MEMORIA/);
+        assert.match(opts.userPrompt, /presupuesto anual prorrogado sin ampliación extraordinaria adicional/);
         return {
           rawText: JSON.stringify({
             libro: [
@@ -572,6 +574,8 @@ describe('Pipeline de 4 etapas (100% mockeado, sin red real)', () => {
         };
       }
       if (rol === 'VERIFICADOR') {
+        assert.match(opts.userPrompt, /DOCUMENTOS PRIMARIOS LEÍDOS TRANSITORIAMENTE EN MEMORIA/);
+        assert.match(opts.userPrompt, /presupuesto anual prorrogado sin ampliación extraordinaria adicional/);
         return {
           rawText: JSON.stringify({
             libro: [{ afirmacion_id: 'A1', evidencia: { fuente_url: VALID_PRIMARY_URL, ubicacion: 'Art. 4', cita_corta: 'presupuesto anual prorrogado sin ampliación extraordinaria adicional', dato: '1200 millones anuales' }, estado: 'documentado', nota: '' }],
@@ -684,6 +688,8 @@ describe('Pipeline de 4 etapas (100% mockeado, sin red real)', () => {
         };
       }
       if (rol === 'VERIFICADOR') {
+        assert.match(opts.userPrompt, /DOCUMENTOS PRIMARIOS LEÍDOS TRANSITORIAMENTE EN MEMORIA/);
+        assert.match(opts.userPrompt, /presupuesto anual prorrogado sin ampliación extraordinaria adicional/);
         return {
           rawText: JSON.stringify({
             libro: [{ afirmacion_id: 'A1', evidencia: { fuente_url: VALID_PRIMARY_URL, ubicacion: 'Art. 1', cita_corta: null, dato: 'Dato único' }, estado: 'documentado', nota: '' }],
@@ -926,6 +932,8 @@ describe('Pipeline de 4 etapas (100% mockeado, sin red real)', () => {
         };
       }
       if (rol === 'VERIFICADOR') {
+        assert.match(opts.userPrompt, /DOCUMENTOS PRIMARIOS LEÍDOS TRANSITORIAMENTE EN MEMORIA/);
+        assert.match(opts.userPrompt, /presupuesto anual prorrogado sin ampliación extraordinaria adicional/);
         return {
           rawText: JSON.stringify({
             libro: [{ afirmacion_id: 'A1', evidencia: { fuente_url: VALID_PRIMARY_URL, ubicacion: 'Art. 4', cita_corta: 'presupuesto anual prorrogado sin ampliación extraordinaria adicional', dato: 'Prórroga anual 1200' }, estado: 'contradice', nota: '' }],
@@ -1070,6 +1078,8 @@ describe('Pipeline de 4 etapas (100% mockeado, sin red real)', () => {
     // 3. Al reanudar Etapa 2 y luego Etapa 3↔4, avanza hasta 'pendiente_humano' sin re-ejecutar Analista.
     const invokeResume: RoleInvoker = async (rol, opts) => {
       if (rol === 'VERIFICADOR') {
+        assert.match(opts.userPrompt, /DOCUMENTOS PRIMARIOS LEÍDOS TRANSITORIAMENTE EN MEMORIA/);
+        assert.match(opts.userPrompt, /presupuesto anual prorrogado sin ampliación extraordinaria adicional/);
         return {
           rawText: JSON.stringify({
             libro: [{ afirmacion_id: 'A1', evidencia: { fuente_url: VALID_PRIMARY_URL, ubicacion: 'Art. 4', cita_corta: 'presupuesto anual prorrogado sin ampliación extraordinaria adicional', dato: '1200 millones anuales' }, estado: 'contradice', nota: '' }],

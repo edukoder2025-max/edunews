@@ -302,18 +302,45 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
         .map((line) => line.trim())
         .filter((line) => line.length >= 5);
 
+      const cleanUrl = (raw: string) => {
+        const trimmed = raw.trim();
+        if (!trimmed) return '';
+        try {
+          const u = new URL(trimmed);
+          for (const k of [...u.searchParams.keys()]) {
+            if (k.toLowerCase().startsWith('utm_') || k.toLowerCase() === 'amp') u.searchParams.delete(k);
+          }
+          return u.toString();
+        } catch {
+          return trimmed;
+        }
+      };
+
+      const cleanedPieceUrl = cleanUrl(urlPieza);
+      const cleanedCitaUrl = cleanUrl(citaUrl) || cleanedPieceUrl;
+      const cleanedFuenteUrl = cleanUrl(fuenteUrl);
+      const derivedOrganism = (() => {
+        if (fuenteOrganismo.trim().length >= 2) return fuenteOrganismo.trim();
+        if (!cleanedFuenteUrl) return '';
+        try {
+          return new URL(cleanedFuenteUrl).hostname.replace(/^www\./, '');
+        } catch {
+          return 'Organismo oficial';
+        }
+      })();
+
       const citas_cortas =
-        citaTexto.trim() && (citaUrl.trim() || urlPieza.trim())
-          ? [{ texto: citaTexto.trim(), url: (citaUrl.trim() || urlPieza.trim()) }]
+        citaTexto.trim() && cleanedCitaUrl
+          ? [{ texto: citaTexto.trim(), url: cleanedCitaUrl }]
           : [];
 
       const fuentes_editor =
-        fuenteUrl.trim() && fuenteOrganismo.trim()
+        cleanedFuenteUrl
           ? [
               {
-                url: fuenteUrl.trim(),
+                url: cleanedFuenteUrl,
                 clase: 'fuente_primaria' as const,
-                organismo: fuenteOrganismo.trim(),
+                organismo: derivedOrganism,
                 ...(fuenteFecha.trim() ? { fecha_documento: fuenteFecha.trim() } : {}),
                 ...(fuenteRevisor.trim() ? { revisada_por: fuenteRevisor.trim() } : {}),
               },
@@ -325,7 +352,7 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           stepByStep: true,
-          url: urlPieza.trim(),
+          url: cleanedPieceUrl,
           medio,
           publicado_segun_medio: publicadoSegunMedio,
           ...(titularOrientativo.trim() ? { titular_orientativo: titularOrientativo.trim() } : {}),
@@ -617,35 +644,15 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
           />
         </div>
 
-        <details className="pipeline-details">
-          <summary>Agregar cita breve (&le;15 palabras) o fuente primaria verificada (opcional)</summary>
+        <details className="pipeline-details" open>
+          <summary>Fuente primaria oficial y cita breve (pegá el enlace directo al documento oficial para generar informe)</summary>
           <div className="pipeline-form-grid">
             <div className="pipeline-field">
-              <label htmlFor="pipeline-cita-txt">Cita textual corta (&le;15 palabras)</label>
-              <input
-                id="pipeline-cita-txt"
-                type="text"
-                placeholder="frase literal breve"
-                value={citaTexto}
-                onChange={(e) => setCitaTexto(e.target.value)}
-              />
-            </div>
-            <div className="pipeline-field">
-              <label htmlFor="pipeline-cita-url">URL de la cita</label>
-              <input
-                id="pipeline-cita-url"
-                type="url"
-                placeholder="Si queda vacío usa la URL de la pieza"
-                value={citaUrl}
-                onChange={(e) => setCitaUrl(e.target.value)}
-              />
-            </div>
-            <div className="pipeline-field">
-              <label htmlFor="pipeline-fuente-url">URL fuente primaria externa (HTTPS)</label>
+              <label htmlFor="pipeline-fuente-url">URL exacta de la fuente primaria externa (HTTPS)</label>
               <input
                 id="pipeline-fuente-url"
                 type="url"
-                placeholder="https://www.boletinoficial.gob.ar/..."
+                placeholder="https://www.boletinoficial.gob.ar/detalleAviso/... (enlace al documento, no solo portada)"
                 value={fuenteUrl}
                 onChange={(e) => setFuenteUrl(e.target.value)}
               />
@@ -655,7 +662,7 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
               <input
                 id="pipeline-fuente-org"
                 type="text"
-                placeholder="Boletín Oficial / INDEC"
+                placeholder="Boletín Oficial / Ministerio de Salud / INDEC"
                 value={fuenteOrganismo}
                 onChange={(e) => setFuenteOrganismo(e.target.value)}
               />
@@ -677,6 +684,26 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
                 placeholder="Lucas Sarmiento"
                 value={fuenteRevisor}
                 onChange={(e) => setFuenteRevisor(e.target.value)}
+              />
+            </div>
+            <div className="pipeline-field">
+              <label htmlFor="pipeline-cita-txt">Cita textual corta (&le;15 palabras)</label>
+              <input
+                id="pipeline-cita-txt"
+                type="text"
+                placeholder="frase literal breve"
+                value={citaTexto}
+                onChange={(e) => setCitaTexto(e.target.value)}
+              />
+            </div>
+            <div className="pipeline-field">
+              <label htmlFor="pipeline-cita-url">URL de la cita</label>
+              <input
+                id="pipeline-cita-url"
+                type="url"
+                placeholder="Si queda vacío usa la URL de la pieza"
+                value={citaUrl}
+                onChange={(e) => setCitaUrl(e.target.value)}
               />
             </div>
           </div>
