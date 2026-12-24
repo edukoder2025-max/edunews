@@ -541,7 +541,20 @@ export function AdminWorkspace({ view, itemId }: Props) {
 
   return <main id="contenido" className="admin-shell">
     <AdminPwa />
-    <div className="admin-top"><div><p className="eyebrow">Área privada · Modo Híbrido Profesional</p><h1>Control editorial</h1><p className="lead">Cargá encargos en cola para Antigravity Mobile o PC, auditá cada prueba documental y decidí con tu firma qué se publica.</p></div><nav aria-label="Navegación de administración" className="admin-nav"><Link href="/admin" aria-current={view === 'dashboard' ? 'page' : undefined}>Bandeja</Link><Link href="/admin/settings" aria-current={view === 'settings' ? 'page' : undefined}>Ajustes</Link></nav></div>
+    <header className="admin-top">
+      <div className="admin-top-brand">
+        <div className="admin-desk-tag">
+          <span className="admin-desk-mark" aria-hidden="true">EI</span>
+          <p className="eyebrow">Mesa de Redacción · Modo Híbrido Profesional</p>
+        </div>
+        <h1>Control editorial</h1>
+        <p className="lead">Cargá encargos en cola para Antigravity Mobile o PC, auditá cada prueba documental y decidí con tu firma qué se publica.</p>
+      </div>
+      <nav aria-label="Navegación de administración" className="admin-nav">
+        <Link href="/admin" aria-current={view === 'dashboard' ? 'page' : undefined}>Bandeja</Link>
+        <Link href="/admin/settings" aria-current={view === 'settings' ? 'page' : undefined}>Ajustes</Link>
+      </nav>
+    </header>
     <p className="admin-status" role="status">{message}</p>
     {error && <p className="admin-error" role="alert">{error}</p>}
     {publishErrors.length > 0 && (

@@ -92,6 +92,11 @@ export default async function ReportPage({ params }: Props) {
           </div>
           <h1>{published.title}</h1>
           {published.bajada && <p className="article-bajada">{published.bajada}</p>}
+          <div className="article-dateline-strip">
+            <span>{esNombreRevisorHumano(published.editor) ? `Por ${published.editor}` : 'Redacción verificada'}</span>
+            <span>{formatReportDate(published.publishedAt)}</span>
+            <span>{sourceCountLabel}</span>
+          </div>
           {published.titularAnalizado && (
             <p className="article-analyzed-title">
               Pieza auditada ({generoLabel ?? 'cobertura'}): <span>{published.titularAnalizado}</span>

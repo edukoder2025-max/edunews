@@ -35,6 +35,7 @@ export default async function HomePage() {
   const reports = await listPublishedInformes(6);
   const lead = reports[0] ?? null;
   const archive = reports.slice(1);
+  const frontIndexItems = reports.slice(1, 4);
   const leadPartition = lead ? partitionReportSources(lead.sources) : null;
   const leadVerified = lead ? hasVerifiedPrimarySources(lead) && hasVerifiedHumanReview(lead) : false;
   const leadPrimary = leadPartition?.primarySources ?? [];
@@ -44,20 +45,40 @@ export default async function HomePage() {
   return <>
     <BreadcrumbJsonLd items={[{ name: 'Inicio', path: '/' }]} />
     <div className="edition-bar">
-      <span>{lead ? (leadVerified ? 'EDICIÓN DIGITAL · FUENTES PRIMARIAS VERIFICADAS' : 'EDICIÓN DIGITAL · INFORMES PUBLICADOS') : 'EDICIÓN EN PREPARACIÓN · SIN INFORMES PUBLICADOS'}</span>
-      <span>CRÍTICA PERIODÍSTICA · TRAZABILIDAD DE FUENTES</span>
+      <span>{lead ? (leadVerified ? 'PRIMERA PLANA · FUENTES PRIMARIAS VERIFICADAS' : 'EDICIÓN DIGITAL · INFORMES PUBLICADOS') : 'EDICIÓN EN PREPARACIÓN · SIN INFORMES PUBLICADOS'}</span>
+      <span>{reports.length > 0 ? `${reports.length} ${reports.length === 1 ? 'INFORME EN PORTADA' : 'INFORMES EN PORTADA'}` : 'ARCHIVO EDITORIAL'}</span>
     </div>
 
     {/* 1. Hero */}
     <section className="home-hero" aria-labelledby="home-title">
       <div className="hero-copy">
-        <p className="eyebrow">Periodismo crítico y trazabilidad pública</p>
+        <p className="eyebrow">Primera plana · Periodismo de contraste</p>
         <h1 id="home-title">Mirar cómo se <em>cuenta</em> la noticia.</h1>
         <p className="hero-lead">No alcanza con preguntar qué ocurrió. Examinamos qué documentos sostienen cada afirmación, qué encuadres eligen los medios y qué información clave quedó fuera de cuadro.</p>
         <div className="hero-actions">
           <Link className="button button-dark" href="/informes">Explorar informes <span aria-hidden="true">→</span></Link>
           <Link className="button button-outline" href="/metodologia">Cómo verificamos</Link>
         </div>
+
+        {frontIndexItems.length > 0 && (
+          <div className="front-briefs" aria-label="Índice rápido de esta edición">
+            <p className="front-briefs-heading">En esta edición</p>
+            <ul className="front-briefs-list">
+              {frontIndexItems.map((brief) => {
+                const briefParts = partitionReportSources(brief.sources);
+                const outletName = briefParts.coverageSources[0]?.outlet || 'Cobertura auditada';
+                return (
+                  <li key={brief.id}>
+                    <span className="front-brief-kicker">
+                      {brief.formato === 'nota_breve' ? 'Nota breve' : 'Informe'} · {outletName}
+                    </span>
+                    <Link href={`/informes/${brief.slug}`}>{brief.title}</Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
       </div>
 
       {lead ? (
@@ -67,19 +88,21 @@ export default async function HomePage() {
             <span>{formatReportDate(lead.publishedAt)} · {readingMinutes(lead.wordCount)} min</span>
           </div>
           <h2><Link href={`/informes/${lead.slug}`}>{lead.title}</Link></h2>
-          <p>{lead.bajada || reportExcerpt(lead.reportText, 250)}</p>
-          {leadPrimary.length > 0 && (
-            <div className="lead-sources">
-              <span>{leadPrimary.length} {leadPrimary.length === 1 ? 'fuente primaria verificada' : 'fuentes primarias verificadas'}:</span>
-              <small>{leadPrimary.map((source) => source.outlet).join(' · ')}</small>
-            </div>
-          )}
-          {leadCoverage.length > 0 && (
-            <div className="lead-sources">
-              <span>Cobertura analizada:</span>
-              <small>{leadCoverage.map((source) => source.outlet).join(' · ')}</small>
-            </div>
-          )}
+          <p className="lead-story-standfirst">{lead.bajada || reportExcerpt(lead.reportText, 250)}</p>
+          <div className="lead-sources-ledger">
+            {leadPrimary.length > 0 && (
+              <div className="lead-sources">
+                <span>{leadPrimary.length} {leadPrimary.length === 1 ? 'fuente primaria verificada' : 'fuentes primarias verificadas'}:</span>
+                <small>{leadPrimary.map((source) => source.outlet).join(' · ')}</small>
+              </div>
+            )}
+            {leadCoverage.length > 0 && (
+              <div className="lead-sources">
+                <span>Cobertura analizada:</span>
+                <small>{leadCoverage.map((source) => source.outlet).join(' · ')}</small>
+              </div>
+            )}
+          </div>
           <Link className="text-link" href={`/informes/${lead.slug}`}>Leer análisis completo <span aria-hidden="true">→</span></Link>
         </article>
       ) : (
@@ -89,7 +112,7 @@ export default async function HomePage() {
             <span>Control editorial previo</span>
           </div>
           <h2>Primero, evidencia verificable. Después, portada.</h2>
-          <p>Aún no hay informes publicados en esta edición. Cada pieza pasa por verificación documental y control editorial previo antes de mostrarse al público.</p>
+          <p className="lead-story-standfirst">Aún no hay informes publicados en esta edición. Cada pieza pasa por verificación documental y control editorial previo antes de mostrarse al público.</p>
           <Link className="text-link" href="/metodologia">Leer criterios editoriales <span aria-hidden="true">→</span></Link>
         </aside>
       )}
@@ -106,7 +129,7 @@ export default async function HomePage() {
     <section className="content-section reports-section" aria-labelledby="report-title">
       <div className="section-heading">
         <div>
-          <p className="eyebrow">{reports.length > 0 ? 'Publicaciones recientes' : 'Archivo de informes'}</p>
+          <p className="eyebrow">{reports.length > 0 ? 'Edición impresa y archivo reciente' : 'Archivo de informes'}</p>
           <h2 id="report-title">Informes publicados</h2>
         </div>
         <Link className="section-link" href="/informes">Ver archivo completo →</Link>
@@ -122,10 +145,13 @@ export default async function HomePage() {
             ].filter(Boolean).join(' · ') || 'Sin fuentes adjuntas';
             return (
               <article className="report-list-card" key={item.id}>
-                <p className="eyebrow">{item.formato === 'nota_breve' ? 'Nota breve' : 'Informe'} · {formatReportDate(item.publishedAt)} · {readingMinutes(item.wordCount)} min · {partsLabel}</p>
+                <p className="eyebrow">{item.formato === 'nota_breve' ? 'Nota breve' : 'Informe'} · {formatReportDate(item.publishedAt)} · {readingMinutes(item.wordCount)} min</p>
                 <h3><Link href={`/informes/${item.slug}`}>{item.title}</Link></h3>
                 <p>{item.bajada || reportExcerpt(item.reportText, 190)}</p>
-                <Link className="text-link" href={`/informes/${item.slug}`}>Leer informe <span aria-hidden="true">→</span></Link>
+                <div className="report-card-foot">
+                  <span className="report-card-sources">{partsLabel}</span>
+                  <Link className="text-link" href={`/informes/${item.slug}`}>Leer informe <span aria-hidden="true">→</span></Link>
+                </div>
               </article>
             );
           })}

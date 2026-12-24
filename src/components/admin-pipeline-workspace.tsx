@@ -935,7 +935,7 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
       <div className="panel hybrid-hero">
         <div className="pipeline-banner-top">
           <div>
-            <p className="eyebrow">Modo Híbrido Profesional · Antigravity + Control Humano</p>
+            <p className="eyebrow">Consola Operativa · Antigravity + Control Humano</p>
             <h2>Sala de encargos, verificación y publicación</h2>
             <p className="source-meta">
               Cargá la noticia acá en 15 segundos sin sufrir timeouts. Procesala con tu suscripción de{' '}
@@ -943,11 +943,11 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
             </p>
           </div>
           <div className="pipeline-flags">
-            <span className="admin-pill published">Radar + Redacción Automática</span>
+            <span className="admin-pill published"><span className="pill-dot" aria-hidden="true" />Radar + Redacción Automática</span>
             <span className="admin-pill">Crons Vercel: {data?.jobsEnabled ? 'ON' : 'OFF'}</span>
             <button
               type="button"
-              className="secondary"
+              className="secondary refresh-btn"
               disabled={loading || busy}
               onClick={() => void loadPipeline()}
             >
@@ -958,14 +958,20 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
 
         <div className="hybrid-cycle-card">
           <div className="hybrid-cycle-step">
-            <span className="admin-pill published">Tarea 1 · Radar (0–5 candidatas)</span>
+            <div className="hybrid-step-head">
+              <span className="step-index">01</span>
+              <span className="admin-pill published">Tarea 1 · Radar (0–5 candidatas)</span>
+            </div>
             <p>
               Releva medios curados con documento primario localizado y puntaje 0–100 sin forzar cantidad ({radarInQueue} activas).{' '}
               <strong>Espera tu selección humana</strong> en Candidatas antes de verificar o redactar.
             </p>
           </div>
           <div className="hybrid-cycle-step">
-            <span className="admin-pill approved">Tarea 2 · Verificación y Borrador (a demanda)</span>
+            <div className="hybrid-step-head">
+              <span className="step-index">02</span>
+              <span className="admin-pill approved">Tarea 2 · Verificación y Borrador (a demanda)</span>
+            </div>
             <p>
               Solo procesa piezas en <strong>aprobada_por_humano</strong> o encargos tuyos y deja borradores en{' '}
               <strong>Listos para aprobar</strong> ({radarReady} de radar). Ritmo recomendado: 2–3 publicados por semana.
@@ -974,19 +980,39 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
         </div>
 
         <div className="hybrid-kpi-grid">
-          <button type="button" className="hybrid-kpi" onClick={() => setActiveTab('candidatas')}>
+          <button
+            type="button"
+            className={`hybrid-kpi ${activeTab === 'candidatas' ? 'is-active' : ''}`}
+            onClick={() => setActiveTab('candidatas')}
+          >
+            <span className="kpi-kicker">Bandeja 01</span>
             <strong>{candidateItems.length}</strong>
             <span>Candidatas / Faltantes</span>
           </button>
-          <button type="button" className="hybrid-kpi" onClick={() => setActiveTab('cola')}>
+          <button
+            type="button"
+            className={`hybrid-kpi ${activeTab === 'cola' ? 'is-active' : ''}`}
+            onClick={() => setActiveTab('cola')}
+          >
+            <span className="kpi-kicker">Bandeja 02</span>
             <strong>{queueItems.length}</strong>
             <span>En cola (aprobadas)</span>
           </button>
-          <button type="button" className="hybrid-kpi" onClick={() => setActiveTab('revision')}>
+          <button
+            type="button"
+            className={`hybrid-kpi kpi-ready ${activeTab === 'revision' ? 'is-active' : ''}`}
+            onClick={() => setActiveTab('revision')}
+          >
+            <span className="kpi-kicker">Bandeja 03</span>
             <strong>{readyItems.length}</strong>
             <span>Listos para aprobar</span>
           </button>
-          <button type="button" className="hybrid-kpi" onClick={() => setActiveTab('operaciones')}>
+          <button
+            type="button"
+            className={`hybrid-kpi ${activeTab === 'operaciones' ? 'is-active' : ''}`}
+            onClick={() => setActiveTab('operaciones')}
+          >
+            <span className="kpi-kicker">Auditoría</span>
             <strong>{operations.length}</strong>
             <span>Operaciones T3–T6</span>
           </button>
@@ -1002,22 +1028,31 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
         {concentration && (
           <div className="hybrid-concentration-bar">
             <div className="hybrid-conc-head">
-              <strong>Cupo 30 días por medio (límite {Math.round(concentration.limit * 100)} %)</strong>
+              <strong>Cupo 30 días por medio · límite {Math.round(concentration.limit * 100)} %</strong>
               <span>{concentration.totalPublished} publicados en ventana</span>
             </div>
             {concentration.warnings.length > 0 && (
               <p className="pipeline-quota-alert">{concentration.warnings.join(' · ')}</p>
             )}
-            <div className="hybrid-chip-row">
+            <div className="concentration-meter-grid">
               {concentration.outlets.length > 0 ? (
-                concentration.outlets.map((o) => (
-                  <span
-                    key={o.clave}
-                    className={`admin-pill ${o.exceedsCap ? 'rejected' : o.wouldExceedIfAdded ? 'pending' : ''}`}
-                  >
-                    {o.medio}: {o.count}/{concentration.totalPublished} ({o.percentage} %)
-                  </span>
-                ))
+                concentration.outlets.map((o) => {
+                  const fillWidth = Math.min(100, Math.round((o.percentage / 40) * 100));
+                  return (
+                    <div
+                      key={o.clave}
+                      className={`concentration-meter-item ${o.exceedsCap ? 'is-danger' : o.wouldExceedIfAdded ? 'is-warn' : ''}`}
+                    >
+                      <div className="concentration-meter-top">
+                        <strong>{o.medio}</strong>
+                        <span>{o.count}/{concentration.totalPublished} ({o.percentage} %)</span>
+                      </div>
+                      <div className="concentration-meter-track" aria-hidden="true">
+                        <div className="concentration-meter-fill" style={{ width: `${fillWidth}%` }} />
+                      </div>
+                    </div>
+                  );
+                })
               ) : (
                 <span className="source-meta">Sin publicaciones en los últimos {concentration.windowDays} días.</span>
               )}
@@ -1361,9 +1396,28 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
                   )}
 
                   {radarScore && (
-                    <p className="source-meta">
-                      Desglose: verificabilidad {radarScore.verificabilidad}/30 · relevancia {radarScore.relevancia_publica}/25 · contraste {radarScore.riqueza_contraste}/20 · novedad {radarScore.novedad}/15 · equilibrio {radarScore.equilibrio}/10
-                    </p>
+                    <div className="radar-score-strip" aria-label="Desglose de puntaje radar">
+                      <div className="radar-score-cell">
+                        <span>Verificabilidad</span>
+                        <strong>{radarScore.verificabilidad}/30</strong>
+                      </div>
+                      <div className="radar-score-cell">
+                        <span>Relevancia</span>
+                        <strong>{radarScore.relevancia_publica}/25</strong>
+                      </div>
+                      <div className="radar-score-cell">
+                        <span>Contraste</span>
+                        <strong>{radarScore.riqueza_contraste}/20</strong>
+                      </div>
+                      <div className="radar-score-cell">
+                        <span>Novedad</span>
+                        <strong>{radarScore.novedad}/15</strong>
+                      </div>
+                      <div className="radar-score-cell">
+                        <span>Equilibrio</span>
+                        <strong>{radarScore.equilibrio}/10</strong>
+                      </div>
+                    </div>
                   )}
 
                   {snap.afirmaciones.length > 0 && (
@@ -1684,13 +1738,23 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
 
                   {latestAudit && (
                     <div className="pipeline-audit-box">
-                      <strong>Auditoría editorial · {latestAudit.veredicto}</strong>
+                      <div className="pipeline-audit-head">
+                        <strong>Auditoría editorial · {latestAudit.veredicto}</strong>
+                        <span className={`admin-pill ${auditOk ? 'approved' : 'rejected'}`}>
+                          Umbral mínimo: 8/10
+                        </span>
+                      </div>
                       <p>{latestAudit.resumen_para_dueno}</p>
                       <div className="pipeline-scores-grid">
                         {Object.entries(latestAudit.puntajes).map(([k, v]) => (
-                          <div key={k} className={`pipeline-score ${v < 8 ? 'low' : ''}`}>
-                            <span>{k}</span>
-                            <strong>{v}/10</strong>
+                          <div key={k} className={`pipeline-score ${v < 8 ? 'low' : 'pass'}`}>
+                            <div className="pipeline-score-top">
+                              <span>{k}</span>
+                              <strong>{v}/10</strong>
+                            </div>
+                            <div className="pipeline-score-bar" aria-hidden="true">
+                              <span style={{ width: `${Math.min(100, Math.max(0, v * 10))}%` }} />
+                            </div>
                           </div>
                         ))}
                       </div>

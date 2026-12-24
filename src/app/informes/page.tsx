@@ -26,7 +26,7 @@ export default async function ReportsPage() {
   return <>
     <BreadcrumbJsonLd items={[{ name: 'Inicio', path: '/' }, { name: 'Informes', path: '/informes' }]} />
     <div className="page-wrap">
-      <PageIntro eyebrow="Archivo editorial" title="Archivo de informes." lead="Cada informe y nota breve contrasta afirmaciones publicadas frente a documentación oficial, citas breves y fuentes enlazadas." />
+      <PageIntro eyebrow="Hemeroteca · Archivo editorial" title="Archivo de informes." lead="Cada informe y nota breve contrasta afirmaciones publicadas frente a documentación oficial, citas breves y fuentes enlazadas." />
       {featured ? (() => {
         const featuredParts = partitionReportSources(featured.sources);
         const featuredVerified = hasVerifiedPrimarySources(featured) && hasVerifiedHumanReview(featured);
@@ -57,11 +57,14 @@ export default async function ReportsPage() {
                 return (
                 <article className="report-list-card" key={report.id}>
                   <p className="eyebrow">
-                    {report.formato === 'nota_breve' ? 'Nota breve' : 'Informe'} · {formatReportDate(report.publishedAt)} · {readingMinutes(report.wordCount)} min · {label}
+                    {report.formato === 'nota_breve' ? 'Nota breve' : 'Informe'} · {formatReportDate(report.publishedAt)} · {readingMinutes(report.wordCount)} min
                   </p>
                   <h3><Link href={`/informes/${report.slug}`}>{report.title}</Link></h3>
                   <p>{report.bajada || reportExcerpt(report.reportText)}</p>
-                  <Link className="text-link" href={`/informes/${report.slug}`}>Leer {report.formato === 'nota_breve' ? 'nota breve' : 'informe completo'} <span aria-hidden="true">→</span></Link>
+                  <div className="report-card-foot">
+                    <span className="report-card-sources">{label}</span>
+                    <Link className="text-link" href={`/informes/${report.slug}`}>Leer {report.formato === 'nota_breve' ? 'nota breve' : 'informe completo'} <span aria-hidden="true">→</span></Link>
+                  </div>
                 </article>
                 );
               })}
