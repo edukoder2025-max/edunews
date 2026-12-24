@@ -1,0 +1,380 @@
+import { assertSafePublicHttpsUrl } from '../editorial-preanalysis';
+import { CURATED_OUTLETS } from './preflight';
+import type {
+  VerificadorCifra,
+  VerificadorFuente,
+  VerificadorHallazgo,
+  VerificadorOutput,
+  LibroEntrada,
+} from './schemas';
+
+const KNOWN_MEDIA_DOMAINS = new Set([
+  ...CURATED_OUTLETS.map((o) => o.host),
+  'reuters.com',
+  'apnews.com',
+  'afp.com',
+  'efe.com',
+  'telam.com.ar',
+  'cnnespanol.cnn.com',
+  'cnn.com',
+  'nytimes.com',
+  'washingtonpost.com',
+  'elmundo.es',
+  'eldiario.es',
+  'lavanguardia.com',
+  'latercera.com',
+  'emol.com',
+  'biobiochile.cl',
+  'cooperativa.cl',
+  'ciperchile.cl',
+  'tn.com.ar',
+  'c5n.com',
+  'cronista.com',
+]);
+
+const KNOWN_MEDIA_NAME_RE =
+  /\b(la\s+naci[oó]n|clar[ií]n|p[aá]gina\s*\/?\s*12|infobae|perfil|[aá]mbito|bbc|deutsche\s+welle|el\s+pa[ií]s|cinco\s+d[ií]as|reuters|associated\s+press|afp|efe|cnn|tn|c5n|cronista|ciper)\b/i;
+
+const UNTRUSTED_HOST_RE = /(blogspot\.com|wordpress\.com|medium\.com|t\.co|bit\.ly|tinyurl\.com|facebook\.com|instagram\.com|x\.com|twitter\.com|tiktok\.com|youtube\.com)$/i;
+
+export function normalizeMatchText(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[«»“”"'’`]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeNumberVariants(rawValor: string): string[] {
+  const compact = rawValor.trim().toLowerCase().replace(/\s+/g, '');
+  if (!compact) return [];
+  const digitsOnly = compact.replace(/[^\d.,]/g, '');
+  const variants = new Set<string>([compact, digitsOnly]);
+  if (digitsOnly) {
+    variants.add(digitsOnly.replace(/\./g, ''));
+    variants.add(digitsOnly.replace(/,/g, '.'));
+    variants.add(digitsOnly.replace(/\./g, '').replace(',', '.'));
+  }
+  return Array.from(variants).filter(Boolean);
+}
+
+/** 4. Verifica que toda fuente clase fuente_primaria no pertenezca a un medio de comunicación. */
+export function isMediaOutletSource(url: string, organismo: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase().replace(/^www\./, '');
+    for (const mediaHost of KNOWN_MEDIA_DOMAINS) {
+      if (host === mediaHost || host.endsWith(`.${mediaHost}`)) return true;
+    }
+  } catch {
+    return true;
+  }
+  return KNOWN_MEDIA_NAME_RE.test(organismo);
+}
+
+/** 1. Comprueba plausibilidad básica de dominio oficial/técnico respecto del organismo declarado. */
+export function isPlausibleDomainForOrganism(url: string, organismo: string): boolean {
+  let host = '';
+  try {
+    host = new URL(url).hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return false;
+  }
+  if (!host || UNTRUSTED_HOST_RE.test(host)) return false;
+
+  // Dominios gubernamentales, académicos, multilaterales o .org tienen alta plausibilidad estructural.
+  if (/\.(gob|gov|edu|int|mil)(\.[a-z]{2})?$/i.test(host) || /\.org(\.[a-z]{2})?$/i.test(host)) {
+    return true;
+  }
+
+  // O si alguna palabra clave del organismo (>3 letras) figura en el host.
+  const tokens = normalizeMatchText(organismo)
+    .split(/\s+/)
+    .filter((t) => t.length >= 4 && !['instituto', 'ministerio', 'nacional', 'direccion', 'publico', 'oficial'].includes(t));
+  return tokens.some((tok) => host.includes(tok));
+}
+
+export interface FetchedSourceSnapshot {
+  ok: boolean;
+  status: number;
+  text: string;
+  publishedHeader: string | null;
+}
+
+export interface ValidatedLibroEntry extends LibroEntrada {
+  validado_en_codigo: boolean;
+  motivo_invalidacion: string | null;
+}
+
+export interface ValidatedHallazgoEntry extends VerificadorHallazgo {
+  validado_en_codigo: boolean;
+  motivo_invalidacion: string | null;
+}
+
+export interface ValidatedCifraEntry extends VerificadorCifra {
+  validado_en_codigo: boolean;
+  motivo_invalidacion: string | null;
+}
+
+export interface ValidatedFuenteEntry extends VerificadorFuente {
+  http_status: number | null;
+  dominio_plausible: boolean;
+  visto_por_sistema: string;
+  publicado_segun_medio: string;
+  publicado_verificado: string | null;
+}
+
+export interface ControlesResult {
+  libro: ValidatedLibroEntry[];
+  cifras: ValidatedCifraEntry[];
+  fuentes: ValidatedFuenteEntry[];
+  hallazgos: ValidatedHallazgoEntry[];
+  sinHallazgos: boolean;
+  motivoSinHallazgos: string | null;
+  erroresControl: string[];
+}
+
+export interface ControlesOptions {
+  publicadoSegunMedio: string;
+  vistoPorSistema?: string;
+  fetcher?: typeof fetch;
+  lookupHost?: Parameters<typeof assertSafePublicHttpsUrl>[1] extends infer T ? T extends { lookupHost?: infer L } ? L : never : never;
+  skipDnsLookup?: boolean;
+  timeoutMs?: number;
+}
+
+function stripTransientText(rawBody: string): string {
+  return rawBody
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractPublishedDateFromHtml(html: string, lastModifiedHeader: string | null): string | null {
+  const metaMatch = /<meta[^>]+(?:article:published_time|datePublished|date)[^>]+content=["']([^"']{8,40})["']/i.exec(html);
+  const raw = metaMatch?.[1] ?? lastModifiedHeader;
+  if (!raw) return null;
+  const ms = Date.parse(raw);
+  return Number.isNaN(ms) ? null : new Date(ms).toISOString();
+}
+
+/**
+ * Controles deterministas obligatorios entre Etapa 2 (Verificador) y Etapa 3 (Redactor):
+ * 1. HTTP 200 + dominio plausible.
+ * 2. Toda cita_corta de evidencia debe existir (normalizada) en la fuente transitoria.
+ * 3. Todo valor de cifra debe existir en su fuente.
+ * 4. Toda fuente_primaria no puede ser un medio de comunicación.
+ * 5. Fechas separadas: visto_por_sistema, publicado_segun_medio, publicado_verificado.
+ * 6. Lo que falla se invalida o baja a "inferido"; si no quedan hallazgos válidos media/alta ni consistente interesante -> sin_hallazgos.
+ */
+export async function ejecutarControlesPostVerificacion(
+  verificacion: VerificadorOutput,
+  options: ControlesOptions,
+): Promise<ControlesResult> {
+  const fetcher = options.fetcher ?? fetch;
+  const vistoPorSistema = options.vistoPorSistema ?? new Date().toISOString();
+  const timeoutMs = options.timeoutMs ?? 6_000;
+  const erroresControl: string[] = [];
+
+  // Cache transitorio en RAM durante esta función (nunca se persiste el cuerpo).
+  const sourceCache = new Map<string, FetchedSourceSnapshot>();
+
+  const uniqueUrls = Array.from(
+    new Set([
+      ...verificacion.fuentes.map((f) => f.url),
+      ...verificacion.libro.map((l) => l.evidencia.fuente_url),
+      ...verificacion.cifras.map((c) => c.fuente_url),
+    ]),
+  );
+
+  for (const url of uniqueUrls) {
+    try {
+      await assertSafePublicHttpsUrl(url, {
+        lookupHost: options.lookupHost,
+        skipDnsLookup: options.skipDnsLookup,
+      });
+      const res = await fetcher(url, {
+        method: 'GET',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: { 'User-Agent': 'ElIronicoAuditor/1.0 (+https://elironico.com/metodologia)' },
+      });
+      const raw = res.ok ? await res.text() : '';
+      sourceCache.set(url, {
+        ok: res.status === 200,
+        status: res.status,
+        text: raw ? stripTransientText(raw) : '',
+        publishedHeader: res.ok ? extractPublishedDateFromHtml(raw, res.headers.get('last-modified')) : null,
+      });
+    } catch {
+      sourceCache.set(url, { ok: false, status: 0, text: '', publishedHeader: null });
+    }
+  }
+
+  // Control 1, 4 y 5 sobre fuentes.
+  const fuentes: ValidatedFuenteEntry[] = verificacion.fuentes.map((f) => {
+    const snap = sourceCache.get(f.url);
+    const isMedia = f.clase === 'fuente_primaria' && isMediaOutletSource(f.url, f.organismo);
+    const plausible = !isMedia && (f.clase !== 'fuente_primaria' || isPlausibleDomainForOrganism(f.url, f.organismo));
+    if (isMedia) {
+      erroresControl.push(`Fuente primaria rechazada por ser medio de comunicación: ${f.organismo} (${f.url}).`);
+    } else if (!snap?.ok) {
+      erroresControl.push(`La fuente ${f.url} no respondió HTTP 200 (status ${snap?.status ?? 0}).`);
+    } else if (!plausible) {
+      erroresControl.push(`Dominio no plausible para el organismo "${f.organismo}": ${f.url}.`);
+    }
+    return {
+      ...f,
+      clase: isMedia ? 'cobertura_analizada' : f.clase,
+      http_status: snap?.status ?? null,
+      dominio_plausible: plausible,
+      visto_por_sistema: vistoPorSistema,
+      publicado_segun_medio: options.publicadoSegunMedio,
+      publicado_verificado: snap?.publishedHeader ?? null,
+    };
+  });
+
+  const validPrimaryUrls = new Set(
+    fuentes
+      .filter((f) => f.clase === 'fuente_primaria' && f.http_status === 200 && f.dominio_plausible)
+      .map((f) => f.url),
+  );
+
+  // Control 2 y 6 sobre el libro de evidencias.
+  const libro: ValidatedLibroEntry[] = verificacion.libro.map((entry) => {
+    const snap = sourceCache.get(entry.evidencia.fuente_url);
+    const fuenteDeclarada = fuentes.find((f) => f.url === entry.evidencia.fuente_url);
+    const organismo = fuenteDeclarada?.organismo ?? '';
+
+    if (!snap?.ok) {
+      return {
+        ...entry,
+        estado: 'inferido',
+        validado_en_codigo: false,
+        motivo_invalidacion: `Fuente inaccesible (HTTP ${snap?.status ?? 0}).`,
+      };
+    }
+    if (isMediaOutletSource(entry.evidencia.fuente_url, organismo)) {
+      return {
+        ...entry,
+        estado: 'inferido',
+        validado_en_codigo: false,
+        motivo_invalidacion: 'La fuente indicada es un medio de comunicación, no una fuente primaria.',
+      };
+    }
+    if (fuenteDeclarada && !fuenteDeclarada.dominio_plausible) {
+      return {
+        ...entry,
+        estado: 'inferido',
+        validado_en_codigo: false,
+        motivo_invalidacion: 'El dominio no resulta plausible para el organismo declarado.',
+      };
+    }
+    if (entry.evidencia.cita_corta) {
+      const hay = normalizeMatchText(snap.text);
+      const needle = normalizeMatchText(entry.evidencia.cita_corta);
+      if (!hay || !needle || !hay.includes(needle)) {
+        erroresControl.push(`Cita inventada o ausente en fuente ${entry.evidencia.fuente_url}: "${entry.evidencia.cita_corta}".`);
+        return {
+          ...entry,
+          estado: 'inferido',
+          validado_en_codigo: false,
+          motivo_invalidacion: 'La cita_corta no aparece en el texto transitorio de la fuente.',
+        };
+      }
+    }
+    if (entry.estado === 'no_verificado' || entry.estado === 'inferido') {
+      return {
+        ...entry,
+        validado_en_codigo: false,
+        motivo_invalidacion: 'Sin respaldo documental concluyente.',
+      };
+    }
+    return {
+      ...entry,
+      validado_en_codigo: true,
+      motivo_invalidacion: null,
+    };
+  });
+
+  // Control 3 sobre cifras.
+  const cifras: ValidatedCifraEntry[] = verificacion.cifras.map((cifra) => {
+    const snap = sourceCache.get(cifra.fuente_url);
+    if (!snap?.ok) {
+      return {
+        ...cifra,
+        validado_en_codigo: false,
+        motivo_invalidacion: `Fuente de cifra sin HTTP 200 (status ${snap?.status ?? 0}).`,
+      };
+    }
+    const hay = normalizeMatchText(snap.text);
+    const variants = normalizeNumberVariants(cifra.valor);
+    const found = variants.some((v) => hay.includes(v));
+    if (!found) {
+      erroresControl.push(`Cifra no hallada en fuente ${cifra.fuente_url}: ${cifra.valor}.`);
+      return {
+        ...cifra,
+        validado_en_codigo: false,
+        motivo_invalidacion: 'El valor numérico no aparece en el texto transitorio de la fuente.',
+      };
+    }
+    return {
+      ...cifra,
+      validado_en_codigo: true,
+      motivo_invalidacion: null,
+    };
+  });
+
+  const validLibroIds = new Set(libro.filter((l) => l.validado_en_codigo).map((l) => `${l.afirmacion_id}::${l.evidencia.fuente_url}`));
+
+  // Control 6 sobre hallazgos.
+  const hallazgos: ValidatedHallazgoEntry[] = verificacion.hallazgos.map((h) => {
+    const snap = sourceCache.get(h.fuente_url);
+    const isMedia = isMediaOutletSource(h.fuente_url, '');
+    if (!snap?.ok || isMedia || (!validPrimaryUrls.has(h.fuente_url) && validPrimaryUrls.size > 0)) {
+      return {
+        ...h,
+        validado_en_codigo: false,
+        motivo_invalidacion: isMedia
+          ? 'El hallazgo apunta a un medio y no a una fuente primaria.'
+          : 'La fuente del hallazgo no superó el control HTTP 200 / dominio.',
+      };
+    }
+    const matchesLibro = validLibroIds.has(`${h.afirmacion_id}::${h.fuente_url}`)
+      || libro.some((l) => l.afirmacion_id === h.afirmacion_id && l.validado_en_codigo);
+    if (!matchesLibro) {
+      return {
+        ...h,
+        validado_en_codigo: false,
+        motivo_invalidacion: 'El hallazgo carece de respaldo válido en el libro de evidencias tras controles.',
+      };
+    }
+    return {
+      ...h,
+      validado_en_codigo: true,
+      motivo_invalidacion: null,
+    };
+  });
+
+  const validos = hallazgos.filter((h) => h.validado_en_codigo);
+  const tieneMediaOAlta = validos.some((h) => h.gravedad === 'alta' || h.gravedad === 'media');
+  const tieneConsistenteInteresante = validos.some((h) => h.tipo === 'consistente');
+
+  const sinHallazgos = !tieneMediaOAlta && !tieneConsistenteInteresante;
+  const motivoSinHallazgos = sinHallazgos
+    ? 'Tras los controles de citas, cifras y fuentes primarias no quedó ningún hallazgo válido de gravedad media/alta ni contraste consistente relevante.'
+    : null;
+
+  return {
+    libro,
+    cifras,
+    fuentes,
+    hallazgos,
+    sinHallazgos,
+    motivoSinHallazgos,
+    erroresControl,
+  };
+}

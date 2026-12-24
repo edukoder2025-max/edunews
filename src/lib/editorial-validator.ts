@@ -147,6 +147,7 @@ export const FRASES_RELLENO_EVALUATIVO: readonly string[] = [
   'con precision',
   'rigor informativo adecuado',
   'tono respetuoso y ordenado',
+  'tono respetuoso',
   'analisis riguroso',
   'cumple correctamente',
 ];
