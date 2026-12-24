@@ -31,6 +31,7 @@ import type {
   EstadoPipeline,
   PipelineGenero,
   PipelineRol,
+  RadarPuntaje,
   RedactorDraft,
   VerificadorOutput,
 } from './schemas';
@@ -54,7 +55,7 @@ export interface StoredExecutionRecord {
   citas_editor: Array<{ texto: string; url: string }>;
   fuentes_editor: Array<{
     url: string;
-    clase: 'fuente_primaria' | 'cobertura_analizada' | 'contexto';
+    clase: 'fuente_primaria' | 'fuente_declarativa' | 'cobertura_analizada' | 'contexto';
     organismo: string;
     fecha_documento?: string;
     revisada_por?: string | null;
@@ -72,6 +73,13 @@ export interface StoredExecutionRecord {
   informe_id: string | null;
   aprobado_por: string | null;
   aprobado_en: string | null;
+  version_vista?: string | null;
+  puntaje_radar?: RadarPuntaje | null;
+  hipotesis_neutral?: string | null;
+  riesgos?: string[];
+  lote_descartadas?: Array<{ url?: string; medio: string; titular?: string; motivo: string }>;
+  derecho_a_replica?: string | null;
+  meta_descripcion?: string | null;
   creado_en: string;
   actualizado_en: string;
 }
@@ -235,6 +243,9 @@ function reconstructInputFromExecution(execution: StoredExecutionRecord) {
     origen,
     ...(typeof rawEnc.motivo_seleccion === 'string' ? { motivo_seleccion: rawEnc.motivo_seleccion } : {}),
     ...(typeof rawEnc.lote_fecha === 'string' ? { lote_fecha: rawEnc.lote_fecha } : {}),
+    afirmaciones_iniciales: [],
+    riesgos: execution.riesgos ?? [],
+    descartadas_lote: execution.lote_descartadas ?? [],
   };
 }
 
@@ -1009,7 +1020,11 @@ export async function advancePipelineOneStage(
   };
 
   try {
-    if (execution.estado === 'tema_cargado' || execution.estado === 'preflight_ok') {
+    if (
+      execution.estado === 'tema_cargado'
+      || execution.estado === 'preflight_ok'
+      || execution.estado === 'aprobada_por_humano'
+    ) {
       const input = reconstructInputFromExecution(execution);
       const e1 = await runEtapa1Analista(
         {
@@ -1246,6 +1261,9 @@ export async function enqueuePipelineTopic(
     };
   }
 
+  const initialState: EstadoPipeline =
+    input.estado_inicial ?? (input.origen === 'radar_diario' ? 'candidata' : 'tema_cargado');
+
   const hybridEncuadre: Record<string, unknown> = {
     modo: 'antigravity_hibrido',
     origen: input.origen ?? 'manual',
@@ -1255,12 +1273,14 @@ export async function enqueuePipelineTopic(
       ? { lote_fecha: input.lote_fecha ?? preflight.vistoPorSistema.slice(0, 10) }
       : {}),
     ...(input.motivo_seleccion ? { motivo_seleccion: input.motivo_seleccion } : {}),
+    ...(input.fuente_primaria_ubicacion ? { fuente_primaria_ubicacion: input.fuente_primaria_ubicacion } : {}),
+    ...(input.afirmaciones_iniciales.length > 0 ? { afirmaciones_iniciales: input.afirmaciones_iniciales } : {}),
   };
 
   if (preflight.cachedExecution) {
     const existing = await deps.repo.getExecutionFull(preflight.cachedExecution.ejecucionId);
     if (existing) {
-      const canRequeueArchived = ['sin_base', 'sin_hallazgos', 'descartado', 'descartado_por_genero'].includes(
+      const canRequeueArchived = ['sin_base', 'sin_hallazgos', 'descartado', 'descartado_por_genero', 'fuente_no_localizada'].includes(
         existing.execution.estado,
       );
       if (!canRequeueArchived) {
@@ -1281,17 +1301,29 @@ export async function enqueuePipelineTopic(
         new Set([...existing.execution.observaciones_editor, ...input.observaciones]),
       ).slice(0, 12);
       const updated = await deps.repo.updateExecution(existing.execution.id, {
-        estado: 'tema_cargado',
+        estado: initialState,
         etapa: 0,
         observaciones_editor: mergedObs,
         citas_editor: input.citas_cortas.length > 0 ? input.citas_cortas : existing.execution.citas_editor,
         fuentes_editor: input.fuentes_editor.length > 0 ? input.fuentes_editor : existing.execution.fuentes_editor,
+        genero: input.genero_sugerido ?? existing.execution.genero,
         titular_pieza: input.titular_orientativo ?? existing.execution.titular_pieza,
         encuadre: { ...existing.execution.encuadre, ...hybridEncuadre },
+        version_vista: input.version_vista ?? preflight.vistoPorSistema,
+        puntaje_radar: input.puntaje_radar ?? existing.execution.puntaje_radar ?? null,
+        hipotesis_neutral: input.hipotesis_neutral ?? existing.execution.hipotesis_neutral ?? null,
+        riesgos: input.riesgos.length > 0 ? input.riesgos : (existing.execution.riesgos ?? []),
+        lote_descartadas: input.descartadas_lote.length > 0 ? input.descartadas_lote : (existing.execution.lote_descartadas ?? []),
         motivo_cierre: null,
         pausa_clave_rol: null,
         pausa_motivo: null,
       });
+      if (input.afirmaciones_iniciales.length > 0) {
+        await deps.repo.saveAfirmaciones(updated.id, input.afirmaciones_iniciales, {
+          modelo: 'radar-tarea-1',
+          promptVersion: 'radar-v2',
+        });
+      }
       return {
         ok: true,
         execution: updated,
@@ -1304,7 +1336,7 @@ export async function enqueuePipelineTopic(
 
   const execution = await deps.repo.createExecution({
     slug_informe: `informe-${randomUUID()}`,
-    estado: 'tema_cargado',
+    estado: initialState,
     etapa: 0,
     ciclos: 0,
     url_pieza: input.url,
@@ -1317,7 +1349,7 @@ export async function enqueuePipelineTopic(
     observaciones_editor: input.observaciones,
     citas_editor: input.citas_cortas,
     fuentes_editor: input.fuentes_editor,
-    genero: null,
+    genero: input.genero_sugerido ?? null,
     titular_pieza: input.titular_orientativo ?? null,
     encuadre: hybridEncuadre,
     lectura_automatica: preflight.lecturaAutomatica,
@@ -1330,7 +1362,21 @@ export async function enqueuePipelineTopic(
     informe_id: null,
     aprobado_por: null,
     aprobado_en: null,
+    version_vista: input.version_vista ?? preflight.vistoPorSistema,
+    puntaje_radar: input.puntaje_radar ?? null,
+    hipotesis_neutral: input.hipotesis_neutral ?? null,
+    riesgos: input.riesgos,
+    lote_descartadas: input.descartadas_lote,
+    derecho_a_replica: null,
+    meta_descripcion: null,
   });
+
+  if (input.afirmaciones_iniciales.length > 0) {
+    await deps.repo.saveAfirmaciones(execution.id, input.afirmaciones_iniciales, {
+      modelo: 'radar-tarea-1',
+      promptVersion: 'radar-v2',
+    });
+  }
 
   return {
     ok: true,
@@ -1364,6 +1410,93 @@ export async function appendObservationToExecution(
   const updatedObs = Array.from(new Set([...snapshot.execution.observaciones_editor, cleanObs])).slice(0, 12);
   const updated = await deps.repo.updateExecution(params.ejecucionId, {
     observaciones_editor: updatedObs,
+  });
+  return { ok: true, execution: updated };
+}
+
+/** Habilita una candidata del Radar (o recuperación) para verificación/redacción en Tarea 2 (nunca publica). */
+export async function approveCandidateExecution(
+  params: { ejecucionId: string; aprobadorNombre: string; nota?: string | null },
+  deps: PipelineRunDeps,
+): Promise<{ ok: boolean; execution: StoredExecutionRecord | null; error?: string }> {
+  if (!esNombreRevisorHumano(params.aprobadorNombre)) {
+    return {
+      ok: false,
+      execution: null,
+      error: 'Ingresá nombre y apellido humano válido para aprobar la candidata.',
+    };
+  }
+  const snapshot = await deps.repo.getExecutionFull(params.ejecucionId);
+  if (!snapshot) return { ok: false, execution: null, error: 'Ejecución no encontrada.' };
+  if (snapshot.execution.estado === 'publicado') {
+    return { ok: false, execution: snapshot.execution, error: 'La pieza ya está publicada.' };
+  }
+
+  await deps.repo.addHumanNote(params.ejecucionId, {
+    autor: params.aprobadorNombre.trim(),
+    decision: 'aprobar',
+    nota: params.nota?.trim() || 'Candidata aprobada para verificación documental y borrador (Tarea 2).',
+  });
+
+  const updated = await deps.repo.updateExecution(params.ejecucionId, {
+    estado: 'aprobada_por_humano',
+    etapa: 0,
+    motivo_cierre: null,
+    pausa_clave_rol: null,
+    pausa_motivo: null,
+  });
+  return { ok: true, execution: updated };
+}
+
+/** Adjunta una URL de fuente primaria aportada por el editor cuando Tarea 2 marcó fuente_no_localizada. */
+export async function provideMissingSourceUrl(
+  params: {
+    ejecucionId: string;
+    fuenteUrl: string;
+    organismo: string;
+    fechaDocumento?: string;
+    autor: string;
+  },
+  deps: PipelineRunDeps,
+): Promise<{ ok: boolean; execution: StoredExecutionRecord | null; error?: string }> {
+  if (!esNombreRevisorHumano(params.autor)) {
+    return { ok: false, execution: null, error: 'Se requiere nombre humano válido para registrar la fuente.' };
+  }
+  if (!/^https:\/\//i.test(params.fuenteUrl.trim())) {
+    return { ok: false, execution: null, error: 'La URL de la fuente primaria debe usar HTTPS.' };
+  }
+  const snapshot = await deps.repo.getExecutionFull(params.ejecucionId);
+  if (!snapshot) return { ok: false, execution: null, error: 'Ejecución no encontrada.' };
+  if (snapshot.execution.estado === 'publicado') {
+    return { ok: false, execution: snapshot.execution, error: 'No se puede modificar un informe ya publicado.' };
+  }
+
+  const nextSources = [
+    ...snapshot.execution.fuentes_editor.filter((f) => f.url !== params.fuenteUrl.trim()),
+    {
+      url: params.fuenteUrl.trim(),
+      clase: 'fuente_primaria' as const,
+      organismo: params.organismo.trim() || 'Organismo oficial',
+      ...(params.fechaDocumento && /^\d{4}-\d{2}-\d{2}$/.test(params.fechaDocumento)
+        ? { fecha_documento: params.fechaDocumento }
+        : {}),
+      revisada_por: params.autor.trim(),
+    },
+  ].slice(0, 6);
+
+  await deps.repo.addHumanNote(params.ejecucionId, {
+    autor: params.autor.trim(),
+    decision: 'nota',
+    nota: `URL primaria aportada por editor: ${params.fuenteUrl.trim()} (${params.organismo.trim() || 'Organismo oficial'}).`,
+  });
+
+  const updated = await deps.repo.updateExecution(params.ejecucionId, {
+    estado: 'aprobada_por_humano',
+    etapa: 0,
+    fuentes_editor: nextSources,
+    motivo_cierre: null,
+    pausa_clave_rol: null,
+    pausa_motivo: null,
   });
   return { ok: true, execution: updated };
 }

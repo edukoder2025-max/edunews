@@ -99,6 +99,18 @@ export async function validateAndApplyWorkerResult(
       warnings: [],
     };
   }
+  if (ex.estado === 'candidata' && !dryRun) {
+    return {
+      ok: false,
+      dryRun: false,
+      outcomeState: 'candidata',
+      execution: ex,
+      errors: [
+        'La pieza sigue en estado "candidata" pendiente de aprobación humana en /admin. Aprobala a "aprobada_por_humano" antes de pasar a borrador.',
+      ],
+      warnings: [],
+    };
+  }
 
   const mergedEncuadre: Record<string, unknown> = {
     ...ex.encuadre,
@@ -142,9 +154,35 @@ export async function validateAndApplyWorkerResult(
     return { ok: true, dryRun: false, outcomeState: 'descartado_por_genero', execution: updated, errors: [], warnings: [motivo] };
   }
 
+  if (payload.verificacion.veredicto === 'fuente_no_localizada') {
+    const motivo =
+      'Fuente primaria original no localizada automáticamente. Requiere que el editor aporte la URL en /admin (estado fuente_no_localizada; NO archivada).';
+    if (dryRun) {
+      return { ok: true, dryRun: true, outcomeState: 'fuente_no_localizada', execution: ex, errors: [], warnings: [motivo] };
+    }
+    await deps.repo.saveAfirmaciones(ex.id, payload.afirmaciones, {
+      modelo: payload.modelo_worker,
+      promptVersion: payload.prompt_version,
+    });
+    const updated = await deps.repo.updateExecution(ex.id, {
+      estado: 'fuente_no_localizada',
+      etapa: 2,
+      genero: payload.genero,
+      titular_pieza: payload.titular_pieza,
+      encuadre: mergedEncuadre,
+      motivo_cierre: motivo,
+      pausa_clave_rol: null,
+      pausa_motivo: null,
+    });
+    return { ok: true, dryRun: false, outcomeState: 'fuente_no_localizada', execution: updated, errors: [], warnings: [motivo] };
+  }
+
   const hasPrimariaDeclarada = payload.verificacion.fuentes.some((f) => f.clase === 'fuente_primaria');
   if (payload.verificacion.veredicto === 'sin_base' || !hasPrimariaDeclarada) {
-    const motivo = 'Sin fuente primaria externa comprobable (veredicto sin_base). No se genera informe.';
+    const onlyDeclarative = payload.verificacion.fuentes.some((f) => f.clase === 'fuente_declarativa');
+    const motivo = onlyDeclarative
+      ? 'Sin fuente primaria original contrastable: solo constan comunicados o fuentes declarativas (veredicto sin_base).'
+      : 'Sin fuente primaria externa comprobable (veredicto sin_base). No se genera informe.';
     if (dryRun) {
       return { ok: true, dryRun: true, outcomeState: 'sin_base', execution: ex, errors: [], warnings: [motivo] };
     }
@@ -238,6 +276,7 @@ export async function validateAndApplyWorkerResult(
       formato: payload.borrador.formato,
       titulo: payload.borrador.titulo,
       bajada: payload.borrador.bajada,
+      meta_descripcion: payload.borrador.meta_descripcion,
       parrafos: payload.borrador.parrafos,
     },
     {
@@ -304,6 +343,13 @@ export async function validateAndApplyWorkerResult(
     promptVersion: `${payload.prompt_version}:${PROMPT_VERSIONS.AUDITOR}`,
   });
 
+  const highHallazgos = controles.hallazgos.filter((h) => h.validado_en_codigo && h.gravedad === 'alta');
+  const derechoAReplica =
+    payload.borrador.derecho_a_replica?.trim()
+    || (highHallazgos.length > 0
+      ? `Estimada redacción de ${ex.medio}: en relación con la pieza "${payload.titular_pieza}" (${ex.url_canonica}), detectamos diferencias entre lo publicado y el documento oficial (${highHallazgos.map((h) => h.dato_correcto).join(' · ')}). Antes de publicar nuestra revisión, invitamos a compartir aclaraciones o documentación respaldatoria para incorporar su descargo.`
+      : null);
+
   const updated = await deps.repo.updateExecution(ex.id, {
     estado: 'pendiente_humano',
     etapa: 5,
@@ -312,6 +358,8 @@ export async function validateAndApplyWorkerResult(
     titular_pieza: payload.titular_pieza,
     encuadre: mergedEncuadre,
     errores: controles.erroresControl,
+    derecho_a_replica: derechoAReplica,
+    meta_descripcion: payload.borrador.meta_descripcion?.trim() ?? null,
     motivo_cierre: null,
     pausa_clave_rol: null,
     pausa_motivo: null,

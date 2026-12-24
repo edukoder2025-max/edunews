@@ -113,10 +113,13 @@ export function createSupabasePipelineRepository(): PipelineRepository {
 
       const analisisJson = JSON.stringify(
         {
+          format_version: 'pipeline-4-etapas',
           formato: borrador.formato,
           genero_pieza: execution.genero ?? 'noticia_dura',
           titulo: borrador.titulo,
           bajada: borrador.bajada,
+          ...(execution.meta_descripcion ? { meta_descripcion: execution.meta_descripcion } : {}),
+          ...(execution.derecho_a_replica ? { derecho_a_replica: execution.derecho_a_replica } : {}),
           parrafos: borrador.parrafos,
           report_text: borrador.parrafos.join('\n\n'),
           comparison_text: '',
@@ -133,7 +136,12 @@ export function createSupabasePipelineRepository(): PipelineRepository {
             titulo_corto: `${f.organismo} (${f.fecha_documento})`,
             organismo_o_medio: f.organismo,
             fecha_documento: f.fecha_documento,
-            revisada_por: f.clase === 'fuente_primaria' ? aprobadorNombre : f.clase === 'cobertura_analizada' ? aprobadorNombre : null,
+            revisada_por:
+              f.clase === 'fuente_primaria' || f.clase === 'cobertura_analizada'
+                ? aprobadorNombre
+                : f.clase === 'fuente_declarativa'
+                  ? aprobadorNombre
+                  : null,
             revisada_en: now,
           })),
           citas: libro

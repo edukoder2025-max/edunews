@@ -13,7 +13,7 @@ import type { PreflightCachedMatch } from './preflight';
 import type { AnalistaOutput, AuditorOutput, EstadoPipeline, RedactorDraft } from './schemas';
 
 export const EXECUTION_SELECT_COLS =
-  'id,slug_informe,estado,etapa,ciclos,url_pieza,url_canonica,url_hash,medio,medio_slug,publicado_segun_medio,visto_por_sistema,observaciones_editor,citas_editor,fuentes_editor,genero,titular_pieza,encuadre,lectura_automatica,robots_permitido,tokens_por_clave,errores,motivo_cierre,pausa_clave_rol,pausa_motivo,informe_id,aprobado_por,aprobado_en,creado_en,actualizado_en';
+  'id,slug_informe,estado,etapa,ciclos,url_pieza,url_canonica,url_hash,medio,medio_slug,publicado_segun_medio,visto_por_sistema,observaciones_editor,citas_editor,fuentes_editor,genero,titular_pieza,encuadre,lectura_automatica,robots_permitido,tokens_por_clave,errores,motivo_cierre,pausa_clave_rol,pausa_motivo,informe_id,aprobado_por,aprobado_en,version_vista,puntaje_radar,hipotesis_neutral,riesgos,lote_descartadas,derecho_a_replica,meta_descripcion,creado_en,actualizado_en';
 
 export type PipelineSharedRepo = Pick<
   PipelineRepository,
@@ -67,15 +67,19 @@ export async function findCachedByUrlHashFromClient(
     .select('id,estado,actualizado_en')
     .eq('url_hash', urlHash)
     .in('estado', [
+      'candidata',
+      'aprobada_por_humano',
       'tema_cargado',
       'preflight_ok',
       'analizado',
       'verificado',
+      'borrador',
       'redactado',
       'auditado',
       'pendiente_humano',
       'publicado',
       'sin_base',
+      'fuente_no_localizada',
       'sin_hallazgos',
       'descartado_por_genero',
     ])
@@ -168,7 +172,7 @@ export function createPipelineSharedRepo(db: SupabaseClient): PipelineSharedRepo
       }));
       const fuentesRows = (fRes.data ?? []).map((r) => ({
         url: String(r.url),
-        clase: r.clase as 'fuente_primaria' | 'cobertura_analizada' | 'contexto',
+        clase: r.clase as 'fuente_primaria' | 'fuente_declarativa' | 'cobertura_analizada' | 'contexto',
         organismo: String(r.organismo),
         fecha_documento: String(r.fecha_documento ?? execution.publicado_segun_medio).slice(0, 10),
         http_status: typeof r.http_status === 'number' ? r.http_status : null,
