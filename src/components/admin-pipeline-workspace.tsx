@@ -51,7 +51,7 @@ interface HallazgoEntry {
 
 interface FuenteEntry {
   url: string;
-  clase: 'fuente_primaria' | 'cobertura_analizada' | 'contexto';
+  clase: 'fuente_primaria' | 'fuente_declarativa' | 'cobertura_analizada' | 'contexto';
   organismo: string;
   fecha_documento: string;
   http_status: number | null;
@@ -59,6 +59,27 @@ interface FuenteEntry {
   visto_por_sistema: string;
   publicado_segun_medio: string;
   publicado_verificado: string | null;
+}
+
+interface RadarPuntaje {
+  verificabilidad: number;
+  relevancia_publica: number;
+  riqueza_contraste: number;
+  novedad: number;
+  equilibrio: number;
+  total: number;
+}
+
+interface EditorialOperationRecord {
+  id: string;
+  tipo: 'radar_lote' | 'salud_sitio' | 'vigia_correcciones' | 'equilibrio_semanal' | 'resumen_semanal';
+  estado: 'pendiente_humano' | 'aprobado' | 'descartado';
+  titulo: string;
+  resumen: string;
+  payload: Record<string, unknown>;
+  creado_en: string;
+  revisado_por: string | null;
+  revisado_en: string | null;
 }
 
 interface BorradorRecord {
@@ -118,7 +139,7 @@ interface ExecutionSnapshot {
     citas_editor: Array<{ texto: string; url: string }>;
     fuentes_editor: Array<{
       url: string;
-      clase: 'fuente_primaria' | 'cobertura_analizada' | 'contexto';
+      clase: 'fuente_primaria' | 'fuente_declarativa' | 'cobertura_analizada' | 'contexto';
       organismo: string;
       fecha_documento?: string;
       revisada_por?: string | null;
@@ -133,10 +154,17 @@ interface ExecutionSnapshot {
     errores: string[];
     aprobado_por: string | null;
     aprobado_en: string | null;
+    version_vista?: string | null;
+    puntaje_radar?: RadarPuntaje | null;
+    hipotesis_neutral?: string | null;
+    riesgos?: string[];
+    lote_descartadas?: Array<{ url?: string; medio: string; titular?: string; motivo: string }>;
+    derecho_a_replica?: string | null;
+    meta_descripcion?: string | null;
     creado_en: string;
     actualizado_en: string;
   };
-  afirmaciones: Array<{ id: string; texto: string; tipo: string; cita_corta: string | null }>;
+  afirmaciones: Array<{ id: string; texto: string; tipo: string; cita_corta: string | null; verificable_con?: string }>;
   controles: {
     libro: LibroEntry[];
     hallazgos: HallazgoEntry[];
@@ -161,7 +189,9 @@ interface ExecutionSnapshot {
 interface PipelineDashboardPayload {
   schemaReady: boolean;
   migrationPending?: string;
+  defaultOwnerName?: string;
   executions: ExecutionSnapshot[];
+  operations?: EditorialOperationRecord[];
   concentration: OutletConcentrationSummary | null;
   quotas: QuotaStatus[];
   curatedOutlets: CuratedOutlet[];
@@ -179,21 +209,35 @@ const PROFESSIONAL_FOCUS_OPTIONS = [
   'Descontextualización temporal',
 ] as const;
 
-const QUEUE_STATES = new Set(['tema_cargado', 'preflight_ok', 'analizado', 'verificado', 'redactado', 'auditado']);
+const CANDIDATE_STATES = new Set(['candidata', 'fuente_no_localizada']);
+const QUEUE_STATES = new Set([
+  'aprobada_por_humano',
+  'tema_cargado',
+  'preflight_ok',
+  'analizado',
+  'verificado',
+  'borrador',
+  'redactado',
+  'auditado',
+]);
 const READY_STATES = new Set(['pendiente_humano', 'necesita_humano']);
 const ARCHIVED_STATES = new Set(['sin_base', 'sin_hallazgos', 'descartado_por_genero', 'descartado']);
 
 const STATE_LABELS: Record<string, string> = {
+  candidata: 'Candidata · Esperando tu selección',
+  aprobada_por_humano: 'Aprobada p/ verificar (Tarea 2)',
   tema_cargado: 'En cola · Antigravity',
   preflight_ok: 'Preflight OK',
   analizado: 'Etapa 1/4 · Analizado',
   verificado: 'Etapa 2/4 · Verificado',
+  borrador: 'Etapa 3/4 · Borrador',
   redactado: 'Etapa 3/4 · Redactado',
   auditado: 'Etapa 4/4 · Auditado',
   pendiente_humano: 'Listo para aprobar',
   necesita_humano: 'Requiere revisión humana',
   publicado: 'Publicado',
   sin_base: 'Archivado · Sin base primaria',
+  fuente_no_localizada: 'Fuente no localizada (pide URL)',
   sin_hallazgos: 'Archivado · Sin hallazgos',
   descartado_por_genero: 'Archivado · Género excluido',
   descartado: 'Archivado · Descartado',
@@ -271,11 +315,13 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
-  const [activeTab, setActiveTab] = useState<'cola' | 'revision' | 'archivados' | 'publicados'>('cola');
+  const [activeTab, setActiveTab] = useState<'candidatas' | 'cola' | 'revision' | 'archivados' | 'operaciones' | 'publicados'>('candidatas');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showPromptId, setShowPromptId] = useState<string | null>(null);
   const [originFilter, setOriginFilter] = useState<'all' | 'radar_diario' | 'manual'>('all');
   const [inlineObsById, setInlineObsById] = useState<Record<string, string>>({});
+  const [missingSourceUrlById, setMissingSourceUrlById] = useState<Record<string, string>>({});
+  const [missingSourceOrgById, setMissingSourceOrgById] = useState<Record<string, string>>({});
 
   // Encargo profesional (Etapa 0)
   const [urlPieza, setUrlPieza] = useState('');
@@ -287,6 +333,7 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
   const [observacionesRaw, setObservacionesRaw] = useState('');
   const [citaTexto, setCitaTexto] = useState('');
   const [citaUrl, setCitaUrl] = useState('');
+  const [fuenteClase, setFuenteClase] = useState<'fuente_primaria' | 'fuente_declarativa'>('fuente_primaria');
   const [fuenteUrl, setFuenteUrl] = useState('');
   const [fuenteOrganismo, setFuenteOrganismo] = useState('');
   const [fuenteFecha, setFuenteFecha] = useState('');
@@ -361,7 +408,7 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
         ? [
             {
               url: cleanedFuenteUrl,
-              clase: 'fuente_primaria' as const,
+              clase: fuenteClase,
               organismo: derivedOrganism,
               ...(fuenteFecha.trim() ? { fecha_documento: fuenteFecha.trim() } : {}),
               ...(fuenteRevisor.trim() ? { revisada_por: fuenteRevisor.trim() } : {}),
@@ -394,7 +441,16 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
     error?: string;
     quotaNotes: string[];
   }> {
-    const continuableStates = new Set(['tema_cargado', 'preflight_ok', 'analizado', 'verificado', 'redactado', 'auditado']);
+    const continuableStates = new Set([
+      'aprobada_por_humano',
+      'tema_cargado',
+      'preflight_ok',
+      'analizado',
+      'verificado',
+      'borrador',
+      'redactado',
+      'auditado',
+    ]);
     let currentState = initialState;
     let paused = initialPaused;
     let motivoCierre: string | null = null;
@@ -668,8 +724,119 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
     }
   }
 
+  const defaultOwner = data?.defaultOwnerName || 'Israel Sarmiento';
+
+  async function handleApproveCandidate(ejecucionId: string) {
+    const aprobadorNombre = (approverById[ejecucionId] ?? defaultOwner).trim();
+    setBusy(true);
+    setErrorMsg('');
+    setStatusMsg('Aprobando candidata para verificación y redacción en Tarea 2 (sin publicar)…');
+    try {
+      const res = await fetch(`/api/admin/pipeline/${encodeURIComponent(ejecucionId)}/archive`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'approve_candidate', aprobadorNombre }),
+      });
+      const body = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setErrorMsg(body.error || 'No se pudo aprobar la candidata.');
+        return;
+      }
+      setActiveTab('cola');
+      setStatusMsg('Candidata aprobada a aprobada_por_humano. Ya podés correr Tarea 2 sobre ella.');
+      await loadPipeline();
+    } catch {
+      setErrorMsg('Error de red al aprobar candidata.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleProvideMissingSource(ejecucionId: string) {
+    const fuente = (missingSourceUrlById[ejecucionId] ?? '').trim();
+    const organismo = (missingSourceOrgById[ejecucionId] ?? '').trim() || 'Organismo oficial';
+    if (!fuente.startsWith('https://')) {
+      setErrorMsg('Ingresá una URL HTTPS válida para aportar la fuente primaria.');
+      return;
+    }
+    setBusy(true);
+    setErrorMsg('');
+    setStatusMsg('Guardando fuente primaria aportada y reactivando para Tarea 2…');
+    try {
+      const res = await fetch(`/api/admin/pipeline/${encodeURIComponent(ejecucionId)}/archive`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          action: 'provide_source',
+          fuenteUrl: fuente,
+          organismo,
+          autor: defaultOwner,
+        }),
+      });
+      const body = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setErrorMsg(body.error || 'No se pudo guardar la fuente aportada.');
+        return;
+      }
+      setMissingSourceUrlById((prev) => ({ ...prev, [ejecucionId]: '' }));
+      setMissingSourceOrgById((prev) => ({ ...prev, [ejecucionId]: '' }));
+      setActiveTab('cola');
+      setStatusMsg('Fuente adjuntada y pieza pasada a aprobada_por_humano.');
+      await loadPipeline();
+    } catch {
+      setErrorMsg('Error de red al guardar fuente faltante.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRunOperation(task: 'site_health' | 'vigia' | 'balance' | 'weekly_draft') {
+    setBusy(true);
+    setErrorMsg('');
+    setStatusMsg(`Ejecutando tarea operativa (${task}) sin modificar publicaciones…`);
+    try {
+      const res = await fetch('/api/admin/pipeline/operations', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ task }),
+      });
+      const body = (await res.json()) as { error?: string; detail?: string };
+      if (!res.ok) {
+        setErrorMsg(body.detail || body.error || 'No se pudo ejecutar la operación.');
+        return;
+      }
+      setActiveTab('operaciones');
+      setStatusMsg('Operación guardada en /admin para tu revisión humana.');
+      await loadPipeline();
+    } catch {
+      setErrorMsg('Error de red al ejecutar operación.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDecideOperation(id: string, estado: 'aprobado' | 'descartado') {
+    setBusy(true);
+    setErrorMsg('');
+    try {
+      const res = await fetch('/api/admin/pipeline/operations', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ task: 'decide', id, estado, revisado_por: defaultOwner }),
+      });
+      if (!res.ok) {
+        const body = (await res.json()) as { error?: string };
+        setErrorMsg(body.error || 'No se pudo actualizar la operación.');
+        return;
+      }
+      await loadPipeline();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleApprove(ejecucionId: string) {
-    const aprobadorNombre = (approverById[ejecucionId] ?? '').trim();
+    const aprobadorNombre = (approverById[ejecucionId] ?? defaultOwner).trim();
     const nota = (approveNoteById[ejecucionId] ?? '').trim();
     if (!aprobadorNombre) {
       setErrorMsg('Ingresá tu nombre y apellido humano en "Aprobado por" ("Redacción El Irónico" no cuenta).');
@@ -702,7 +869,7 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
 
   async function handleReject(ejecucionId: string, mode: 'antigravity_queue' | 'api_redactor') {
     const nota = (rejectNoteById[ejecucionId] ?? '').trim();
-    const autor = (approverById[ejecucionId] ?? '').trim() || 'Lucas Sarmiento';
+    const autor = (approverById[ejecucionId] ?? '').trim() || defaultOwner;
     if (nota.length < 5) {
       setErrorMsg('Escribí al menos 5 caracteres con las indicaciones de ajuste antes de devolver.');
       return;
@@ -740,6 +907,9 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
     }
   }
 
+  const candidateItems = (data?.executions ?? []).filter(
+    (s) => CANDIDATE_STATES.has(s.execution.estado) && !s.execution.pausa_clave_rol,
+  );
   const queueItems = (data?.executions ?? []).filter(
     (s) => QUEUE_STATES.has(s.execution.estado) || Boolean(s.execution.pausa_clave_rol),
   );
@@ -748,13 +918,15 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
   );
   const archivedItems = (data?.executions ?? []).filter((s) => ARCHIVED_STATES.has(s.execution.estado));
   const publishedItems = (data?.executions ?? []).filter((s) => s.execution.estado === 'publicado');
+  const operations = data?.operations ?? [];
   const concentration = data?.concentration ?? null;
   const anyQuotaWarning = (data?.quotas ?? []).some((q) => Boolean(q.warning) || q.exhausted || !q.configured);
 
-  const radarInQueue = queueItems.filter((s) => readOrigen(s.execution.encuadre) === 'radar_diario').length;
+  const radarInQueue = candidateItems.length + queueItems.filter((s) => readOrigen(s.execution.encuadre) === 'radar_diario').length;
   const radarReady = readyItems.filter((s) => readOrigen(s.execution.encuadre) === 'radar_diario').length;
   const matchesOriginFilter = (s: ExecutionSnapshot) =>
     originFilter === 'all' ? true : readOrigen(s.execution.encuadre) === originFilter;
+  const visibleCandidateItems = candidateItems.filter(matchesOriginFilter);
   const visibleQueueItems = queueItems.filter(matchesOriginFilter);
   const visibleReadyItems = readyItems.filter(matchesOriginFilter);
 
@@ -786,37 +958,37 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
 
         <div className="hybrid-cycle-card">
           <div className="hybrid-cycle-step">
-            <span className="admin-pill published">Tarea 1 · Radar Diario (5 notas)</span>
+            <span className="admin-pill published">Tarea 1 · Radar (0–5 candidatas)</span>
             <p>
-              Busca las 5 noticias más destacadas y polémicas del día respetando el cupo &lt;40 % por medio y las deja en{' '}
-              <strong>En cola · Antigravity</strong> ({radarInQueue} en cola de radar). Podés agregar indicaciones o descartar cualquiera antes de la hora siguiente.
+              Releva medios curados con documento primario localizado y puntaje 0–100 sin forzar cantidad ({radarInQueue} activas).{' '}
+              <strong>Espera tu selección humana</strong> en Candidatas antes de verificar o redactar.
             </p>
           </div>
           <div className="hybrid-cycle-step">
-            <span className="admin-pill approved">Tarea 2 · Redacción + Auditoría (+1 hora)</span>
+            <span className="admin-pill approved">Tarea 2 · Verificación y Borrador (a demanda)</span>
             <p>
-              Verifica fuentes primarias oficiales y deja los borradores validados en{' '}
-              <strong>Listos para aprobar</strong> ({radarReady} de radar esperando tu firma). Nada se publica sin tu aprobación.
+              Solo procesa piezas en <strong>aprobada_por_humano</strong> o encargos tuyos y deja borradores en{' '}
+              <strong>Listos para aprobar</strong> ({radarReady} de radar). Ritmo recomendado: 2–3 publicados por semana.
             </p>
           </div>
         </div>
 
         <div className="hybrid-kpi-grid">
+          <button type="button" className="hybrid-kpi" onClick={() => setActiveTab('candidatas')}>
+            <strong>{candidateItems.length}</strong>
+            <span>Candidatas / Faltantes</span>
+          </button>
           <button type="button" className="hybrid-kpi" onClick={() => setActiveTab('cola')}>
             <strong>{queueItems.length}</strong>
-            <span>En cola · Antigravity</span>
+            <span>En cola (aprobadas)</span>
           </button>
           <button type="button" className="hybrid-kpi" onClick={() => setActiveTab('revision')}>
             <strong>{readyItems.length}</strong>
             <span>Listos para aprobar</span>
           </button>
-          <button type="button" className="hybrid-kpi" onClick={() => setActiveTab('archivados')}>
-            <strong>{archivedItems.length}</strong>
-            <span>Archivados / recuperables</span>
-          </button>
-          <button type="button" className="hybrid-kpi" onClick={() => setActiveTab('publicados')}>
-            <strong>{publishedItems.length}</strong>
-            <span>Publicados</span>
+          <button type="button" className="hybrid-kpi" onClick={() => setActiveTab('operaciones')}>
+            <strong>{operations.length}</strong>
+            <span>Operaciones T3–T6</span>
           </button>
         </div>
 
@@ -976,8 +1148,21 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
         </div>
 
         <details className="pipeline-details">
-          <summary>Fuente primaria y cita breve (opcional · si lo dejás vacío, Antigravity la busca por vos)</summary>
+          <summary>Fuente primaria / declarativa y cita breve (opcional · si lo dejás vacío, Antigravity la busca por vos)</summary>
           <div className="pipeline-form-grid">
+            <div className="pipeline-field">
+              <label htmlFor="pl-fuente-clase">Jerarquía de la fuente (Sección 3)</label>
+              <select
+                id="pl-fuente-clase"
+                value={fuenteClase}
+                onChange={(e) =>
+                  setFuenteClase(e.target.value === 'fuente_declarativa' ? 'fuente_declarativa' : 'fuente_primaria')
+                }
+              >
+                <option value="fuente_primaria">fuente_primaria (norma original, fallo o informe técnico)</option>
+                <option value="fuente_declarativa">fuente_declarativa (comunicado oficial; no reemplaza la norma)</option>
+              </select>
+            </div>
             <div className="pipeline-field">
               <label htmlFor="pl-fuente-url">URL fuente oficial (si ya la tenés)</label>
               <input
@@ -1060,20 +1245,27 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
       {statusMsg && <p className="admin-status" role="status">{statusMsg}</p>}
       {errorMsg && <p className="admin-error" role="alert">{errorMsg}</p>}
 
-      <nav className="pipeline-tabs hybrid-tabs-4" aria-label="Bandejas del sistema híbrido">
+      <nav className="pipeline-tabs hybrid-tabs-6" aria-label="Bandejas del sistema editorial">
+        <button
+          type="button"
+          className={activeTab === 'candidatas' ? 'active' : ''}
+          onClick={() => setActiveTab('candidatas')}
+        >
+          Candidatas ({candidateItems.length})
+        </button>
         <button
           type="button"
           className={activeTab === 'cola' ? 'active' : ''}
           onClick={() => setActiveTab('cola')}
         >
-          En cola · Antigravity ({queueItems.length})
+          En cola ({queueItems.length})
         </button>
         <button
           type="button"
           className={activeTab === 'revision' ? 'active' : ''}
           onClick={() => setActiveTab('revision')}
         >
-          Listos para aprobar ({readyItems.length})
+          Listos ({readyItems.length})
         </button>
         <button
           type="button"
@@ -1081,6 +1273,13 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
           onClick={() => setActiveTab('archivados')}
         >
           Archivados ({archivedItems.length})
+        </button>
+        <button
+          type="button"
+          className={activeTab === 'operaciones' ? 'active' : ''}
+          onClick={() => setActiveTab('operaciones')}
+        >
+          Operaciones ({operations.length})
         </button>
         <button
           type="button"
@@ -1093,7 +1292,7 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
 
       {loading && <p className="panel">Cargando estado del sistema híbrido…</p>}
 
-      {(activeTab === 'cola' || activeTab === 'revision') && (
+      {(activeTab === 'candidatas' || activeTab === 'cola' || activeTab === 'revision') && (
         <div className="hybrid-filter-row" role="group" aria-label="Filtrar por origen">
           <span className="source-meta">Origen:</span>
           <button
@@ -1117,6 +1316,147 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
           >
             Encargos manuales
           </button>
+        </div>
+      )}
+
+      {activeTab === 'candidatas' && (
+        <div className="pipeline-card-list">
+          {visibleCandidateItems.length === 0 ? (
+            <p className="panel">
+              No hay candidatas pendientes de tu selección ni piezas en espera de URL primaria. Cuando el Radar Diario proponga de 0 a 5 piezas, aparecerán acá para que apruebes cuáles pasan a Tarea 2.
+            </p>
+          ) : (
+            visibleCandidateItems.map((snap) => {
+              const ex = snap.execution;
+              const radarScore = ex.puntaje_radar;
+              const isMissingUrl = ex.estado === 'fuente_no_localizada';
+              const origen = readOrigen(ex.encuadre);
+              const loteFecha = readLoteFecha(ex.encuadre);
+              return (
+                <article key={ex.id} className="panel pipeline-card">
+                  <div className="admin-pill-row">
+                    <span className={`admin-pill ${isMissingUrl ? 'rejected' : 'pending'}`}>
+                      {STATE_LABELS[ex.estado] ?? ex.estado}
+                    </span>
+                    {origen === 'radar_diario' && (
+                      <span className="admin-pill published">
+                        Radar{loteFecha ? ` · ${loteFecha}` : ''}
+                      </span>
+                    )}
+                    {radarScore && <span className="admin-pill approved">Puntaje {radarScore.total}/100</span>}
+                    {ex.genero && <span className="admin-pill formato">{ex.genero}</span>}
+                  </div>
+
+                  <h3>{ex.titular_pieza || `${ex.medio} · Candidata`}</h3>
+                  <p className="source-meta">
+                    {ex.medio} · Publicado según medio: <code>{ex.publicado_segun_medio}</code> ·{' '}
+                    Vista: <code>{(ex.version_vista ?? ex.visto_por_sistema).slice(0, 16).replace('T', ' ')}</code> ·{' '}
+                    <a href={ex.url_canonica} target="_blank" rel="noreferrer noopener">Abrir pieza original</a>
+                  </p>
+
+                  {ex.hipotesis_neutral && (
+                    <div className="hybrid-radar-note">
+                      <strong>Hipótesis neutral a verificar:</strong> {ex.hipotesis_neutral}
+                    </div>
+                  )}
+
+                  {radarScore && (
+                    <p className="source-meta">
+                      Desglose: verificabilidad {radarScore.verificabilidad}/30 · relevancia {radarScore.relevancia_publica}/25 · contraste {radarScore.riqueza_contraste}/20 · novedad {radarScore.novedad}/15 · equilibrio {radarScore.equilibrio}/10
+                    </p>
+                  )}
+
+                  {snap.afirmaciones.length > 0 && (
+                    <div className="pipeline-notes-box">
+                      <strong>Afirmaciones verificables detectadas ({snap.afirmaciones.length}):</strong>
+                      <ul>
+                        {snap.afirmaciones.map((a) => (
+                          <li key={a.id}>
+                            <strong>{a.id} ({a.tipo}):</strong> {a.texto}{' '}
+                            {a.verificable_con ? <small>— Verificar con: {a.verificable_con}</small> : null}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {Array.isArray(ex.riesgos) && ex.riesgos.length > 0 && (
+                    <p className="source-meta"><strong>Riesgos:</strong> {ex.riesgos.join(' · ')}</p>
+                  )}
+
+                  {ex.fuentes_editor.length > 0 && (
+                    <p className="source-meta">
+                      <strong>Documento primario localizado:</strong>{' '}
+                      {ex.fuentes_editor.map((f, idx) => (
+                        <span key={idx}>
+                          {idx > 0 ? ' · ' : ''}
+                          <a href={f.url} target="_blank" rel="noreferrer noopener">{f.organismo} ({f.clase})</a>
+                        </span>
+                      ))}
+                    </p>
+                  )}
+
+                  {isMissingUrl ? (
+                    <div className="pipeline-decision-box">
+                      <p className="pipeline-quota-alert">
+                        <strong>Fuente primaria no localizada automáticamente:</strong> aportá la URL oficial para pasar a <code>aprobada_por_humano</code> (no se archivó).
+                      </p>
+                      <div className="pipeline-form-grid">
+                        <input
+                          type="url"
+                          placeholder="https://www.boletinoficial.gob.ar/..."
+                          value={missingSourceUrlById[ex.id] ?? ''}
+                          onChange={(e) => setMissingSourceUrlById((prev) => ({ ...prev, [ex.id]: e.target.value }))}
+                        />
+                        <input
+                          type="text"
+                          placeholder="Organismo oficial (ej. Boletín Oficial / INDEC)"
+                          value={missingSourceOrgById[ex.id] ?? ''}
+                          onChange={(e) => setMissingSourceOrgById((prev) => ({ ...prev, [ex.id]: e.target.value }))}
+                        />
+                      </div>
+                      <div className="admin-actions">
+                        <button type="button" className="publish" disabled={busy} onClick={() => void handleProvideMissingSource(ex.id)}>
+                          Adjuntar fuente y aprobar p/ Tarea 2
+                        </button>
+                        <button type="button" className="danger" disabled={busy} onClick={() => void handleArchiveAction(ex.id, 'discard')}>
+                          Descartar definitivamente
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="hybrid-inline-annotate">
+                        <input
+                          type="text"
+                          aria-label="Agregar indicación antes de aprobar"
+                          placeholder="Agregar indicación u observación antes de aprobarla…"
+                          value={inlineObsById[ex.id] ?? ''}
+                          onChange={(e) => setInlineObsById((prev) => ({ ...prev, [ex.id]: e.target.value }))}
+                        />
+                        <button
+                          type="button"
+                          className="secondary"
+                          disabled={busy}
+                          onClick={() => void handleAddInlineObservation(ex.id)}
+                        >
+                          Guardar indicación
+                        </button>
+                      </div>
+                      <div className="admin-actions">
+                        <button type="button" className="publish" disabled={busy} onClick={() => void handleApproveCandidate(ex.id)}>
+                          Aprobar candidata para Tarea 2 (sin publicar)
+                        </button>
+                        <button type="button" className="danger" disabled={busy} onClick={() => void handleArchiveAction(ex.id, 'discard')}>
+                          Descartar candidata
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </article>
+              );
+            })
+          )}
         </div>
       )}
 
@@ -1371,7 +1711,14 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
                       <ul>
                         {fuentes.map((f, idx) => (
                           <li key={idx}>
-                            <strong>{f.clase === 'fuente_primaria' ? 'Fuente primaria verificada' : f.clase}:</strong>{' '}
+                            <strong>
+                              {f.clase === 'fuente_primaria'
+                                ? 'Fuente primaria verificada'
+                                : f.clase === 'fuente_declarativa'
+                                  ? 'Fuente declarativa (comunicado/declaración)'
+                                  : f.clase}
+                              :
+                            </strong>{' '}
                             {f.organismo} ({f.fecha_documento}) · HTTP {f.http_status ?? 'N/A'} ·{' '}
                             <a href={f.url} target="_blank" rel="noreferrer noopener">{f.url}</a>
                           </li>
@@ -1416,9 +1763,21 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
                       <div className="admin-draft-preview">
                         <h4>{latestDraft.titulo}</h4>
                         <p className="bajada">{latestDraft.bajada}</p>
+                        {ex.meta_descripcion && (
+                          <p className="source-meta">
+                            <strong>Meta descripción ({ex.meta_descripcion.length}/155):</strong> {ex.meta_descripcion}
+                          </p>
+                        )}
                         {latestDraft.parrafos.map((p, i) => <p key={i}>{p}</p>)}
                       </div>
                     </details>
+                  )}
+
+                  {ex.derecho_a_replica && (
+                    <div className="hybrid-radar-note">
+                      <strong>Borrador de derecho a réplica sugerido (hallazgo gravedad alta · vos decidís si lo enviás):</strong>
+                      <p style={{ margin: '6px 0 0' }}>{ex.derecho_a_replica}</p>
+                    </div>
                   )}
 
                   {snap.notas_humanas.length > 0 && (
@@ -1439,8 +1798,8 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
                         <input
                           id={`approver-${ex.id}`}
                           type="text"
-                          placeholder="Ej. Lucas Sarmiento"
-                          value={approverById[ex.id] ?? ''}
+                          placeholder="Ej. Israel Sarmiento"
+                          value={approverById[ex.id] ?? defaultOwner}
                           onChange={(e) => setApproverById((prev) => ({ ...prev, [ex.id]: e.target.value }))}
                         />
                       </div>
@@ -1536,6 +1895,60 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
                     Enviar a cola Antigravity
                   </button>
                 </div>
+              </article>
+            ))
+          )}
+        </div>
+      )}
+
+      {activeTab === 'operaciones' && (
+        <div className="pipeline-card-list">
+          <div className="panel">
+            <h3>Operaciones editoriales y auditorías (Tareas 3, 4, 5 y 6 · sin modificar publicaciones)</h3>
+            <div className="admin-actions">
+              <button type="button" className="secondary" disabled={busy} onClick={() => void handleRunOperation('site_health')}>
+                Tarea 3 · Salud del sitio (solo lectura)
+              </button>
+              <button type="button" className="secondary" disabled={busy} onClick={() => void handleRunOperation('vigia')}>
+                Tarea 4 · Vigía correcciones 30d
+              </button>
+              <button type="button" className="secondary" disabled={busy} onClick={() => void handleRunOperation('balance')}>
+                Tarea 5 · Equilibrio 4 semanas
+              </button>
+              <button type="button" className="secondary" disabled={busy} onClick={() => void handleRunOperation('weekly_draft')}>
+                Tarea 6 · Borrador resumen semanal
+              </button>
+            </div>
+          </div>
+
+          {operations.length === 0 ? (
+            <p className="panel">No hay reportes operativos guardados todavía.</p>
+          ) : (
+            operations.map((op) => (
+              <article key={op.id} className="panel pipeline-card">
+                <div className="admin-pill-row">
+                  <span className="admin-pill formato">{op.tipo}</span>
+                  <span className={`admin-pill ${op.estado === 'aprobado' ? 'approved' : op.estado === 'descartado' ? 'rejected' : 'pending'}`}>
+                    {op.estado}
+                  </span>
+                  <span className="source-meta">{op.creado_en.slice(0, 16).replace('T', ' ')}</span>
+                </div>
+                <h3>{op.titulo}</h3>
+                {op.resumen && <p>{op.resumen}</p>}
+                <details className="pipeline-details">
+                  <summary>Ver detalle completo JSON</summary>
+                  <pre style={{ overflowX: 'auto', fontSize: 12, margin: 0 }}>{JSON.stringify(op.payload, null, 2)}</pre>
+                </details>
+                {op.estado === 'pendiente_humano' && (
+                  <div className="admin-actions">
+                    <button type="button" className="publish" disabled={busy} onClick={() => void handleDecideOperation(op.id, 'aprobado')}>
+                      Marcar revisado ({defaultOwner})
+                    </button>
+                    <button type="button" className="danger" disabled={busy} onClick={() => void handleDecideOperation(op.id, 'descartado')}>
+                      Descartar
+                    </button>
+                  </div>
+                )}
               </article>
             ))
           )}

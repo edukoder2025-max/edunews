@@ -1016,7 +1016,7 @@ export function EditorialDraftForm({
               id="editor-name"
               required
               minLength={4}
-              placeholder="Ej: Lucas Sarmiento («Redacción El Irónico» no cuenta)"
+              placeholder="Ej: Israel Sarmiento («Redacción El Irónico» no cuenta)"
               value={editor}
               onChange={(event) => setEditor(event.target.value)}
             />
@@ -1044,7 +1044,13 @@ export function EditorialDraftForm({
             <div className="editor-subcard" key={index}>
               <div className="editor-subcard-head">
                 <span className={`source-class-badge ${fuente.clase}`}>
-                  {fuente.clase === 'fuente_primaria' ? 'Fuente primaria externa' : fuente.clase === 'cobertura_analizada' ? 'Cobertura analizada (medio)' : 'Contexto'}
+                  {fuente.clase === 'fuente_primaria'
+                    ? 'Fuente primaria externa'
+                    : fuente.clase === 'fuente_declarativa'
+                      ? 'Fuente declarativa (comunicado)'
+                      : fuente.clase === 'cobertura_analizada'
+                        ? 'Cobertura analizada (medio)'
+                        : 'Contexto'}
                 </span>
                 {fuentes.length > 1 && (
                   <button
@@ -1065,7 +1071,8 @@ export function EditorialDraftForm({
                     onChange={(event) => updateFuente(index, { clase: event.target.value as ClaseFuenteType })}
                   >
                     <option value="cobertura_analizada">cobertura_analizada (nota del medio criticado)</option>
-                    <option value="fuente_primaria">fuente_primaria (documento o dato oficial externo)</option>
+                    <option value="fuente_primaria">fuente_primaria (norma/documento oficial original)</option>
+                    <option value="fuente_declarativa">fuente_declarativa (comunicado o declaración oficial)</option>
                     <option value="contexto">contexto (índice / antecedente / glosario)</option>
                   </select>
                 </div>

@@ -767,6 +767,7 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--orange); outlin
 .source-row-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .source-class-badge { display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 999px; font: 700 10px/1 var(--mono); letter-spacing: 0.06em; text-transform: uppercase; }
 .source-class-badge.fuente_primaria { background: #e2f3e6; color: #1d5429; }
+.source-class-badge.fuente_declarativa { background: #fff4df; color: #7a4b00; }
 .source-class-badge.cobertura_analizada { background: #fbf1ee; color: #9c2c16; }
 .source-class-badge.contexto { background: #ece8de; color: #4f4c46; }
 .source-meta { font: 500 12px/1.4 var(--mono); color: var(--muted); }
@@ -1045,6 +1046,7 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--orange); outlin
 .pipeline-details summary { cursor: pointer; font: 600 13px/1.4 var(--sans); }
 .pipeline-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .pipeline-tabs.hybrid-tabs-4 { grid-template-columns: repeat(4, 1fr); }
+.pipeline-tabs.hybrid-tabs-6 { grid-template-columns: repeat(3, 1fr); }
 .pipeline-tabs button {
   min-height: 44px;
   padding: 10px 12px;
@@ -1141,10 +1143,12 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--orange); outlin
 .pipeline-libro-row { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: #fff; display: grid; gap: 6px; word-break: break-word; }
 .pipeline-libro-row blockquote { margin: 0; padding-left: 10px; border-left: 3px solid var(--orange); font-style: italic; }
 @media (max-width: 720px) {
-  .pipeline-tabs.hybrid-tabs-4 { grid-template-columns: repeat(2, 1fr); }
+  .pipeline-tabs.hybrid-tabs-4,
+  .pipeline-tabs.hybrid-tabs-6 { grid-template-columns: repeat(2, 1fr); }
   .hybrid-kpi-grid { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 480px) {
   .pipeline-tabs,
-  .pipeline-tabs.hybrid-tabs-4 { grid-template-columns: 1fr; }
+  .pipeline-tabs.hybrid-tabs-4,
+  .pipeline-tabs.hybrid-tabs-6 { grid-template-columns: 1fr; }
 }

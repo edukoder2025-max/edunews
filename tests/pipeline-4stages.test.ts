@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, beforeEach, describe, it } from 'node:test';
-import { contarPalabras, validarBorrador } from '../src/lib/editorial-validator';
+import { contarPalabras, validarBorrador, validarMetaDescripcionCompleta } from '../src/lib/editorial-validator';
+import {
+  buildWeeklyNewsletterDraft,
+  evaluateWeeklyBalance,
+  runSiteHealthAudit,
+  scanPublishedCorrections,
+} from '../src/lib/editorial-operations';
+import { DEFAULT_EDITORIAL_OWNER_NAME, resolveEditorialContactEmail } from '../src/lib/seo-config';
 import { ejecutarControlesPostVerificacion } from '../src/lib/pipeline/controles';
 import type { RoleInvoker } from '../src/lib/pipeline/etapas';
 import {
@@ -12,9 +19,11 @@ import {
 import {
   advancePipelineOneStage,
   appendObservationToExecution,
+  approveCandidateExecution,
   approveExecutionAndPublish,
   discardPipelineExecution,
   enqueuePipelineTopic,
+  provideMissingSourceUrl,
   rejectExecutionAndRestartRedactor,
   requeueExecutionToAntigravity,
   returnExecutionToQueueWithNote,
@@ -55,7 +64,7 @@ const HAPPY_DRAFT = {
   parrafos: [
     'La cobertura publicada por LA NACION el 2026-12-18 destaca un monto global elevado sin aclarar nunca su horizonte temporal real de aplicación. Aunque el artículo atribuye urgencia financiera inmediata al anuncio oficial, la lectura literal completa de los anexos técnicos oficiales muestra una asignación anual ordinaria distribuida en etapas trimestrales regulares ya previstas desde el decreto inicial.',
     'De acuerdo con el decreto publicado en Boletín Oficial el 2026-12-18, la norma establece literalmente «presupuesto anual prorrogado sin ampliación extraordinaria adicional» en su artículo cuarto reglamentario vigente para el año fiscal. Asimismo, el anexo técnico oficial consigna una cifra total de 1200 millones destinada al ejercicio completo de doce meses consecutivos sin refuerzos extraordinarios ni partidas adicionales extraordinarias, lo que delimita con exactitud el alcance financiero real de la partida presupuestaria aprobada formalmente para todo el organismo estatal durante este período administrativo.',
-    'La nota periodística analizada deja completamente afuera la desagregación mensual contenida en el cuadro tarifario oficial vigente publicado en el portal estatal y omite enlazar el texto completo de la resolución publicada en Boletín Oficial. Tampoco distingue entre créditos presupuestarios inicialmente comprometidos por decreto y erogaciones efectivamente devengadas durante el período analizado, dato técnico indispensable para evaluar el verdadero impacto fiscal de cada anuncio administrativo oficial.',
+    'La nota periodística analizada deja completamente afuera la desagregación mensual contenida en el cuadro tarifario oficial vigente publicado en el portal estatal y omite que el decreto prorroga el crédito anual ordinario sin ampliación extraordinaria. Tampoco distingue entre créditos presupuestarios inicialmente comprometidos por decreto y erogaciones efectivamente devengadas durante el período analizado, dato técnico indispensable para evaluar el verdadero impacto fiscal de cada anuncio administrativo oficial.',
     'Titular con la suma anual completa como si fuera un desembolso inmediato multiplica la sensación de urgencia financiera, pero basta abrir el artículo cuarto oficial para que el drama quede reducido al calendario fiscal.',
   ],
 };
@@ -1459,5 +1468,257 @@ describe('Pipeline de 4 etapas (100% mockeado, sin red real)', () => {
     );
     assert.equal(annotated.ok, true);
     assert.ok(annotated.execution?.observaciones_editor.some((o) => o.includes('anexo presupuestario oficial')));
+  });
+
+  it('enforce Instrucciones Maestras: candidata -> aprobada_por_humano gate, fuente_declarativa, fuente_no_localizada, anacronismo, Regla 4.11 y Tareas 3-6', async () => {
+    const { repo } = createInMemoryRepo();
+
+    // 1. Radar crea estado "candidata" con puntaje 0-100 y Tarea 2 bloquea si aún no fue aprobada por humano.
+    const cand = await enqueuePipelineTopic(
+      {
+        url: 'https://www.infobae.com/economia/2026/12/24/nota-maestra-test/',
+        medio: 'Infobae',
+        publicado_segun_medio: '2026-12-24',
+        origen: 'radar_diario',
+        genero_sugerido: 'noticia_dura',
+        titular_orientativo: 'Titular sobre asignación anual presupuestaria',
+        hipotesis_neutral: '¿Coincide el carácter anual del crédito con lo publicado por Infobae?',
+        puntaje_radar: { verificabilidad: 28, relevancia_publica: 22, riqueza_contraste: 18, novedad: 14, equilibrio: 9, total: 91 },
+        riesgos: ['Verificar si existe anexo complementario'],
+        afirmaciones_iniciales: [
+          {
+            id: 'A1',
+            texto: 'La nota sostiene que el crédito cubre únicamente el trimestre urgente.',
+            tipo: 'cifra',
+            cita_corta: 'presupuesto anual prorrogado sin ampliación extraordinaria adicional',
+            verificable_con: 'Decreto en Boletín Oficial',
+          },
+        ],
+      },
+      { repo, env: BASE_ENV, skipDnsLookup: true },
+    );
+    assert.equal(cand.ok, true);
+    assert.equal(cand.execution?.estado, 'candidata');
+    assert.equal(cand.execution?.puntaje_radar?.total, 91);
+
+    // Bloquea submit si la candidata no fue aprobada por humano.
+    const blockedUnapproved = await validateAndApplyWorkerResult(
+      {
+        ejecucionId: cand.execution!.id,
+        genero: 'noticia_dura',
+        titular_pieza: 'Titular sobre asignación anual presupuestaria',
+        afirmaciones: [
+          {
+            id: 'A1',
+            texto: 'La nota sostiene que el crédito cubre únicamente el trimestre urgente.',
+            tipo: 'cifra',
+            cita_corta: null,
+            verificable_con: 'Decreto en Boletín Oficial',
+          },
+        ],
+        verificacion: {
+          libro: [],
+          cifras: [],
+          fuentes: [{ url: VALID_PRIMARY_URL, clase: 'fuente_primaria', organismo: 'Boletín Oficial', fecha_documento: '2026-12-18' }],
+          hallazgos: [],
+          veredicto: 'sin_hallazgos',
+        },
+      },
+      { repo, fetcher: createMockSourceFetcher(), skipDnsLookup: true },
+    );
+    assert.equal(blockedUnapproved.ok, false);
+    assert.match(blockedUnapproved.errors.join(' '), /candidata/i);
+
+    // 2. Aprobar candidata pasa a aprobada_por_humano (sin publicar); veredicto fuente_no_localizada no archiva y permite aportar URL.
+    const approvedCand = await approveCandidateExecution(
+      { ejecucionId: cand.execution!.id, aprobadorNombre: DEFAULT_EDITORIAL_OWNER_NAME },
+      { repo, env: BASE_ENV },
+    );
+    assert.equal(approvedCand.ok, true);
+    assert.equal(approvedCand.execution?.estado, 'aprobada_por_humano');
+
+    const missingSrc = await validateAndApplyWorkerResult(
+      {
+        ejecucionId: cand.execution!.id,
+        genero: 'noticia_dura',
+        titular_pieza: 'Titular sobre asignación anual presupuestaria',
+        afirmaciones: [
+          {
+            id: 'A1',
+            texto: 'La nota sostiene que el crédito cubre únicamente el trimestre urgente.',
+            tipo: 'cifra',
+            cita_corta: null,
+            verificable_con: 'Decreto en Boletín Oficial',
+          },
+        ],
+        verificacion: {
+          libro: [],
+          cifras: [],
+          fuentes: [],
+          hallazgos: [],
+          veredicto: 'fuente_no_localizada',
+        },
+      },
+      { repo, fetcher: createMockSourceFetcher(), skipDnsLookup: true },
+    );
+    assert.equal(missingSrc.ok, true);
+    assert.equal(missingSrc.outcomeState, 'fuente_no_localizada');
+
+    const restoredWithUrl = await provideMissingSourceUrl(
+      {
+        ejecucionId: cand.execution!.id,
+        fuenteUrl: VALID_PRIMARY_URL,
+        organismo: 'Boletín Oficial',
+        fechaDocumento: '2026-12-18',
+        autor: DEFAULT_EDITORIAL_OWNER_NAME,
+      },
+      { repo, env: BASE_ENV },
+    );
+    assert.equal(restoredWithUrl.ok, true);
+    assert.equal(restoredWithUrl.execution?.estado, 'aprobada_por_humano');
+
+    // 3. Solo fuente_declarativa (sin fuente_primaria original) cierra en sin_base.
+    const onlyDeclarative = await validateAndApplyWorkerResult(
+      {
+        ejecucionId: cand.execution!.id,
+        genero: 'noticia_dura',
+        titular_pieza: 'Titular sobre asignación anual presupuestaria',
+        afirmaciones: [
+          {
+            id: 'A1',
+            texto: 'La nota sostiene que el crédito cubre únicamente el trimestre urgente.',
+            tipo: 'hecho',
+            cita_corta: null,
+            verificable_con: 'Comunicado oficial',
+          },
+        ],
+        verificacion: {
+          libro: [],
+          cifras: [],
+          fuentes: [
+            {
+              url: 'https://www.argentina.gob.ar/noticias/comunicado-ejemplo',
+              clase: 'fuente_declarativa',
+              organismo: 'Ministerio de Economía',
+              fecha_documento: '2026-12-23',
+            },
+          ],
+          hallazgos: [],
+          veredicto: 'con_hallazgos',
+        },
+      },
+      { repo, dryRun: true, fetcher: createMockSourceFetcher(), skipDnsLookup: true },
+    );
+    assert.equal(onlyDeclarative.outcomeState, 'sin_base');
+
+    // 4. Controles: anacronismo (documento posterior a la nota) y crítica de bajo valor ("no enlaza") quedan invalidados.
+    const ctrlBad = await ejecutarControlesPostVerificacion(
+      {
+        libro: [
+          {
+            afirmacion_id: 'A1',
+            evidencia: {
+              fuente_url: VALID_PRIMARY_URL,
+              ubicacion: 'Art. 4',
+              cita_corta: 'presupuesto anual prorrogado sin ampliación extraordinaria adicional',
+              dato: 'El decreto prorroga 1200 millones.',
+            },
+            estado: 'documentado',
+            nota: '',
+          },
+        ],
+        cifras: [],
+        fuentes: [{ url: VALID_PRIMARY_URL, clase: 'fuente_primaria', organismo: 'Boletín Oficial', fecha_documento: '2026-12-26' }],
+        hallazgos: [
+          {
+            tipo: 'omision_relevante',
+            afirmacion_id: 'A1',
+            dato_correcto: 'El artículo no enlaza el texto completo del decreto.',
+            fuente_url: VALID_PRIMARY_URL,
+            gravedad: 'media',
+          },
+          {
+            tipo: 'omision_relevante',
+            afirmacion_id: 'A1',
+            dato_correcto: 'El decreto publicado dos días después detalla anexos nuevos.',
+            fuente_url: VALID_PRIMARY_URL,
+            gravedad: 'media',
+          },
+        ],
+        veredicto: 'con_hallazgos',
+      },
+      { publicadoSegunMedio: '2026-12-24', fetcher: createMockSourceFetcher(), skipDnsLookup: true },
+    );
+    assert.equal(ctrlBad.sinHallazgos, true);
+    assert.equal(ctrlBad.hallazgos.every((h) => !h.validado_en_codigo), true);
+
+    // 5. Meta descripción truncada o con autoelogios y crítica de bajo valor fallan en validarBorrador.
+    assert.equal(validarMetaDescripcionCompleta('Análisis riguroso sobre las cifras de 2026.').ok, false);
+    assert.equal(validarMetaDescripcionCompleta('Meta cortada con puntos suspensivos...').ok, false);
+    assert.equal(
+      validarMetaDescripcionCompleta('El decreto oficial asignó partidas anuales sin refuerzos urgentes en 2026.').ok,
+      true,
+    );
+    const lowValueDraft = validarBorrador(
+      {
+        ...HAPPY_DRAFT,
+        parrafos: [
+          HAPPY_DRAFT.parrafos[0]!,
+          HAPPY_DRAFT.parrafos[1]!,
+          HAPPY_DRAFT.parrafos[2]!.replace('omite que el decreto prorroga el crédito anual ordinario sin ampliación extraordinaria', 'no enlaza la fuente del decreto oficial vigente'),
+          HAPPY_DRAFT.parrafos[3]!,
+        ],
+      },
+      {
+        mediosAnalizados: ['LA NACION'],
+        evidenciasRespaldadas: ['Boletín Oficial'],
+        citas: [{ texto: 'presupuesto anual prorrogado sin ampliación extraordinaria adicional', url: VALID_PRIMARY_URL }],
+        textoNotas: 'LA NACION Boletín Oficial 1200 presupuesto anual prorrogado sin ampliación extraordinaria adicional',
+      },
+    );
+    assert.equal(lowValueDraft.ok, false);
+    assert.ok(lowValueDraft.errores.some((e) => /bajo valor/i.test(e)));
+
+    // 6. Resolución de contacto por defecto configurada para /sobre y operaciones (Tareas 3-6 con cliente simulado).
+    assert.equal(DEFAULT_EDITORIAL_OWNER_NAME, 'Israel Sarmiento');
+    assert.equal(resolveEditorialContactEmail({}), 'sarmientoisrael118@gmail.com');
+
+    const fakeDb = {
+      from() {
+        return {
+          select() { return this; },
+          eq() { return this; },
+          gte() { return this; },
+          in() { return this; },
+          order() { return this; },
+          limit: async () => ({ data: [], error: null }),
+        };
+      },
+    } as unknown as Parameters<typeof runSiteHealthAudit>[0];
+
+    const health = await runSiteHealthAudit(fakeDb, {
+      baseUrl: 'https://elironico.com',
+      fetcher: async (u) => {
+        const url = String(u);
+        if (url.endsWith('.xml') || url.endsWith('.txt')) return new Response('ok', { status: 200 });
+        return new Response(
+          '<html><head><meta name="description" content="Descripción válida y completa de El Irónico sobre el observatorio." /><meta property="og:title" content="El Irónico" /></head></html>',
+          { status: 200 },
+        );
+      },
+    });
+    assert.equal(health.appliedChanges, false);
+    assert.equal(health.sobreChecks.hasHumanResponsible, true);
+    assert.equal(health.sobreChecks.hasContactInfo, true);
+
+    const vigia = await scanPublishedCorrections(fakeDb!);
+    assert.equal(vigia.checkedCount, 0);
+
+    const balance = await evaluateWeeklyBalance(fakeDb!);
+    assert.equal(balance.proporcionConsistenteVsHallazgos.alertaSesgoSeleccion, false);
+
+    const weekly = await buildWeeklyNewsletterDraft(fakeDb!);
+    assert.equal(weekly.estado, 'pendiente_humano');
+    assert.match(weekly.opinionEditorial, /Para completar por el editor/i);
   });
 });

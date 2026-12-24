@@ -86,3 +86,17 @@ test('migration 0005 removes nota_breve primary-source exception, creates critic
   assert.match(strictMigration, /> 0\.40/);
   assert.doesNotMatch(strictMigration, /clase in \('fuente_primaria', 'cobertura_analizada'\)/i);
 });
+
+test('migration 0007 adds Master Instructions states, fuente_declarativa, and editorial_operaciones with RLS', async () => {
+  const m7 = await readFile(join(root, '../supabase/migrations/0007_master_instructions_alignment.sql'), 'utf8');
+  for (const state of ['candidata', 'aprobada_por_humano', 'borrador', 'fuente_no_localizada']) {
+    assert.match(m7, new RegExp(`'${state}'`, 'i'));
+  }
+  assert.match(m7, /'fuente_declarativa'/i);
+  assert.match(m7, /create table if not exists public\.editorial_operaciones/i);
+  assert.match(m7, /alter table public\.editorial_operaciones enable row level security/i);
+  assert.match(m7, /puntaje_radar/i);
+  assert.match(m7, /derecho_a_replica/i);
+  assert.match(m7, /meta_descripcion/i);
+  assert.doesNotMatch(m7, /drop table\s+public\.(informes|pipeline_ejecuciones)/i);
+});

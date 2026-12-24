@@ -1,5 +1,7 @@
 import { requireAdmin } from '../../../../lib/admin-auth';
 import { computeOutletDistribution } from '../../../../lib/editorial-concentration';
+import { DEFAULT_EDITORIAL_OWNER_NAME } from '../../../../lib/seo-config';
+import { createAdminSupabaseClient } from '../../../../lib/supabase-server';
 import { getRoleConfigSummary, QUOTA_WARNING_THRESHOLD } from '../../../../lib/pipeline/gemini-roles';
 import {
   CURATED_OUTLETS,
@@ -33,10 +35,17 @@ export async function GET(request: Request): Promise<Response> {
   const roleSummaries = getRoleConfigSummary(env);
 
   try {
-    const [executions, recentOutlets] = await Promise.all([
+    const adminDb = createAdminSupabaseClient();
+    const [executions, recentOutlets, opsRes] = await Promise.all([
       repo.listExecutions(),
       repo.listRecentPublishedOutlets(30),
+      adminDb
+        .from('editorial_operaciones')
+        .select('id,tipo,estado,titulo,resumen,payload,creado_en,revisado_por,revisado_en')
+        .order('creado_en', { ascending: false })
+        .limit(30),
     ]);
+    const operations = opsRes.error ? [] : (opsRes.data ?? []);
     const concentration = computeOutletDistribution(recentOutlets);
 
     const quotas = await Promise.all(
@@ -61,7 +70,9 @@ export async function GET(request: Request): Promise<Response> {
       ok: true,
       schemaReady: true,
       actorEmail: actor,
+      defaultOwnerName: DEFAULT_EDITORIAL_OWNER_NAME,
       executions,
+      operations,
       concentration,
       quotas,
       curatedOutlets: CURATED_OUTLETS,
@@ -77,7 +88,9 @@ export async function GET(request: Request): Promise<Response> {
         schemaReady: false,
         migrationPending: '0005_strict_publish_guards_and_criticas.sql + 0006_pipeline_4_etapas.sql',
         actorEmail: actor,
+        defaultOwnerName: DEFAULT_EDITORIAL_OWNER_NAME,
         executions: [],
+        operations: [],
         concentration: computeOutletDistribution(recentOutlets),
         quotas: roleSummaries.map((role) => ({
           ...role,

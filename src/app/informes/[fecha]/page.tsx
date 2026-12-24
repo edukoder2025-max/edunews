@@ -15,7 +15,7 @@ import {
   partitionReportSources,
   readingMinutes,
 } from '@/lib/public-reports';
-import { esNombreRevisorHumano, GENERO_DEFINICIONES, type ClaseFuenteType } from '@/lib/editorial-schemas';
+import { esNombreRevisorHumano, GENERO_DEFINICIONES, sourceClassLabel } from '@/lib/editorial-schemas';
 
 import { getGoogleSwgPublicationId } from '@/lib/google-donations';
 export const dynamic = 'force-dynamic';
@@ -27,20 +27,11 @@ function validDate(value: string) {
     && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
 }
 
-function sourceClassLabel(clase?: ClaseFuenteType): string {
-  switch (clase) {
-    case 'fuente_primaria': return 'Fuente primaria';
-    case 'cobertura_analizada': return 'Cobertura analizada';
-    case 'contexto': return 'Contexto';
-    default: return 'Fuente';
-  }
-}
-
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { fecha } = await params;
   const published = await getPublishedInformeBySlug(fecha);
   if (published) {
-    const description = buildMetaDescription(published.bajada, published.reportText, 155);
+    const description = buildMetaDescription(published.metaDescripcion || published.bajada, published.reportText, 155);
     return {
       title: published.title,
       description,

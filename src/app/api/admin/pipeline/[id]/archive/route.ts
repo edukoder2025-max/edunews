@@ -1,7 +1,9 @@
 import { requireAdmin } from '../../../../../../lib/admin-auth';
 import {
   appendObservationToExecution,
+  approveCandidateExecution,
   discardPipelineExecution,
+  provideMissingSourceUrl,
   requeueExecutionToAntigravity,
 } from '../../../../../../lib/pipeline/orchestrator';
 import { createSupabasePipelineRepository } from '../../../../../../lib/pipeline/supabase-repo';
@@ -27,15 +29,33 @@ export async function POST(
   const { id } = await context.params;
   if (!id || id.length > 80) return json(400, { error: 'invalid_execution_id' });
 
-  let body: { action?: unknown; motivo?: unknown; observacion?: unknown } = {};
+  let body: {
+    action?: unknown;
+    motivo?: unknown;
+    observacion?: unknown;
+    aprobadorNombre?: unknown;
+    nota?: unknown;
+    fuenteUrl?: unknown;
+    organismo?: unknown;
+    fechaDocumento?: unknown;
+    autor?: unknown;
+  } = {};
   try {
-    body = (await request.json()) as { action?: unknown; motivo?: unknown; observacion?: unknown };
+    body = (await request.json()) as typeof body;
   } catch {
     body = {};
   }
 
   const action =
-    body.action === 'requeue' ? 'requeue' : body.action === 'annotate' ? 'annotate' : 'discard';
+    body.action === 'requeue'
+      ? 'requeue'
+      : body.action === 'annotate'
+        ? 'annotate'
+        : body.action === 'approve_candidate'
+          ? 'approve_candidate'
+          : body.action === 'provide_source'
+            ? 'provide_source'
+            : 'discard';
   const motivo = typeof body.motivo === 'string' ? body.motivo : undefined;
   const observacion = typeof body.observacion === 'string' ? body.observacion : '';
 
@@ -46,10 +66,30 @@ export async function POST(
         ? await requeueExecutionToAntigravity(id, { repo, env: process.env })
         : action === 'annotate'
           ? await appendObservationToExecution({ ejecucionId: id, observacion }, { repo, env: process.env })
-          : await discardPipelineExecution({ ejecucionId: id, motivo }, { repo, env: process.env });
+          : action === 'approve_candidate'
+            ? await approveCandidateExecution(
+                {
+                  ejecucionId: id,
+                  aprobadorNombre: typeof body.aprobadorNombre === 'string' ? body.aprobadorNombre : '',
+                  nota: typeof body.nota === 'string' ? body.nota : null,
+                },
+                { repo, env: process.env },
+              )
+            : action === 'provide_source'
+              ? await provideMissingSourceUrl(
+                  {
+                    ejecucionId: id,
+                    fuenteUrl: typeof body.fuenteUrl === 'string' ? body.fuenteUrl : '',
+                    organismo: typeof body.organismo === 'string' ? body.organismo : '',
+                    fechaDocumento: typeof body.fechaDocumento === 'string' ? body.fechaDocumento : undefined,
+                    autor: typeof body.autor === 'string' ? body.autor : '',
+                  },
+                  { repo, env: process.env },
+                )
+              : await discardPipelineExecution({ ejecucionId: id, motivo }, { repo, env: process.env });
 
     if (!res.ok || !res.execution) {
-      return json(res.execution ? 409 : 404, { ok: false, error: res.error || 'archive_action_failed', execution: res.execution });
+      return json(res.execution ? 409 : 400, { ok: false, error: res.error || 'archive_action_failed', execution: res.execution });
     }
     return json(200, { ok: true, execution: res.execution });
   } catch (err) {

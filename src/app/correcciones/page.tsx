@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { BreadcrumbJsonLd } from '@/components/StructuredData';
 import { PageIntro } from '@/components/SiteChrome';
-import { getPublicContactEmail } from '@/lib/seo-config';
+import { resolveEditorialContactEmail } from '@/lib/seo-config';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 };
 
 export default function CorrectionsPage() {
-  const contactEmail = getPublicContactEmail();
+  const contactEmail = resolveEditorialContactEmail();
 
   return <>
     <BreadcrumbJsonLd items={[{ name: 'Inicio', path: '/' }, { name: 'Correcciones', path: '/correcciones' }]} />

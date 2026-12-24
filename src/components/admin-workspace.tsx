@@ -87,6 +87,7 @@ type Props = { view: 'dashboard' | 'detail' | 'settings'; itemId?: string };
 function classLabel(clase: FuenteNota['clase']): string {
   switch (clase) {
     case 'fuente_primaria': return 'Fuente primaria';
+    case 'fuente_declarativa': return 'Fuente declarativa';
     case 'cobertura_analizada': return 'Cobertura analizada';
     case 'contexto': return 'Contexto';
   }
