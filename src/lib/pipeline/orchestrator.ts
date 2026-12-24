@@ -16,6 +16,7 @@ import {
   PipelineKeyConflictError,
   PipelineKeyConfigurationError,
   PipelineKeyExhaustedError,
+  PipelineProviderResponseError,
   type PipelineQuotaLedger,
   type PipelineQuotaWarning,
 } from './gemini-roles';
@@ -189,6 +190,284 @@ export interface PipelineExecutionOutcome {
   error?: string;
 }
 
+function reconstructAnalistaFromSnapshot(snapshot: FullExecutionSnapshot): AnalistaOutput {
+  const rawEnc = (snapshot.execution.encuadre ?? {}) as Record<string, unknown>;
+  const asStrings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  const candRaw = Array.isArray(rawEnc.fuentes_primarias_candidatas)
+    ? rawEnc.fuentes_primarias_candidatas
+    : [];
+  const fuentes_primarias_candidatas = candRaw
+    .filter((item): item is { descripcion: string; organismo: string; url: string | null } =>
+      Boolean(item && typeof item === 'object' && typeof (item as { descripcion?: unknown }).descripcion === 'string'),
+    );
+
+  return {
+    genero: snapshot.execution.genero ?? 'noticia_dura',
+    titular_pieza: snapshot.execution.titular_pieza ?? 'Cobertura periodística',
+    afirmaciones: snapshot.afirmaciones,
+    encuadre: {
+      voces: asStrings(rawEnc.voces),
+      lenguaje_cargado: asStrings(rawEnc.lenguaje_cargado),
+      omisiones_sospechadas: asStrings(rawEnc.omisiones_sospechadas),
+    },
+    fuentes_primarias_candidatas,
+    recomendacion: 'continuar',
+  };
+}
+
+function reconstructInputFromExecution(execution: StoredExecutionRecord) {
+  return {
+    url: execution.url_pieza,
+    medio: execution.medio,
+    publicado_segun_medio: execution.publicado_segun_medio,
+    observaciones: execution.observaciones_editor,
+    citas_cortas: execution.citas_editor,
+    fuentes_editor: execution.fuentes_editor,
+    ...(execution.titular_pieza ? { titular_orientativo: execution.titular_pieza } : {}),
+  };
+}
+
+function inferStageRole(estado: EstadoPipeline): PipelineRol {
+  if (estado === 'analizado') return 'VERIFICADOR';
+  if (estado === 'verificado' || estado === 'auditado') return 'REDACTOR';
+  if (estado === 'redactado') return 'AUDITOR';
+  return 'ANALISTA';
+}
+
+interface CycleStepResult {
+  terminalState: EstadoPipeline | null;
+  etapa: number;
+  ciclo: number;
+  motivo: string | null;
+  tokens: Record<string, number>;
+  savedDraft: StoredBorradorRecord | null;
+  instruccionesAuditor: string[];
+  pausedRol: PipelineRol | null;
+  pausedReason: string | null;
+}
+
+async function runSingleRedactorAuditorCycle(
+  params: {
+    execution: StoredExecutionRecord;
+    controles: ControlesResult;
+    notasHumanas: string[];
+    ciclo: number;
+    draftVersion: number;
+    borradorPrevio: RedactorDraft | null;
+    instruccionesAuditor: string[];
+    aperturasPrevias: string[];
+  },
+  deps: PipelineRunDeps,
+  quotaWarnings: PipelineQuotaWarning[],
+): Promise<CycleStepResult> {
+  const { execution, controles, notasHumanas, ciclo } = params;
+  const tokens = { ...execution.tokens_por_clave };
+  const addTokens = (rol: PipelineRol, amount: number) => {
+    tokens[rol] = (tokens[rol] ?? 0) + amount;
+  };
+  const stageDeps = {
+    ejecucionId: execution.id,
+    env: deps.env,
+    fetcher: deps.fetcher,
+    sleeper: deps.sleeper,
+    ledger: deps.repo,
+    invokeRole: deps.invokeRole,
+    onQuotaWarning: (w: PipelineQuotaWarning) => quotaWarnings.push(w),
+  };
+
+  let redactorRes: Awaited<ReturnType<typeof runEtapa3Redactor>>;
+  try {
+    redactorRes = await runEtapa3Redactor(
+      {
+        genero: execution.genero ?? 'noticia_dura',
+        titularPieza: execution.titular_pieza ?? 'Cobertura periodística',
+        medioAnalizado: execution.medio,
+        publicadoSegunMedio: execution.publicado_segun_medio,
+        controles,
+        observacionesEditor: execution.observaciones_editor,
+        notasHumanasAcumuladas: notasHumanas,
+        instruccionesAuditor: params.instruccionesAuditor,
+        borradorPrevio: params.borradorPrevio,
+        aperturasPrevias: params.aperturasPrevias,
+      },
+      stageDeps,
+    );
+  } catch (err) {
+    if (err instanceof PipelineKeyExhaustedError) {
+      return {
+        terminalState: execution.estado,
+        etapa: 3,
+        ciclo,
+        motivo: err.message,
+        tokens,
+        savedDraft: null,
+        instruccionesAuditor: params.instruccionesAuditor,
+        pausedRol: err.rol,
+        pausedReason: err.reason,
+      };
+    }
+    throw err;
+  }
+
+  addTokens('REDACTOR', redactorRes.tokensTotal);
+
+  if (redactorRes.notasInsuficientes) {
+    return {
+      terminalState: 'sin_base',
+      etapa: 3,
+      ciclo,
+      motivo: 'Redactor devolvió notas_insuficientes; no se guarda como informe.',
+      tokens,
+      savedDraft: null,
+      instruccionesAuditor: [],
+      pausedRol: null,
+      pausedReason: null,
+    };
+  }
+
+  if (!redactorRes.borrador) {
+    if (ciclo >= MAX_CORRECTION_CYCLES) {
+      return {
+        terminalState: 'necesita_humano',
+        etapa: 3,
+        ciclo,
+        motivo: `Redactor no logró superar el validador tras ${MAX_CORRECTION_CYCLES} ciclos (${redactorRes.validationErrors.join('; ')}).`,
+        tokens,
+        savedDraft: null,
+        instruccionesAuditor: redactorRes.validationErrors,
+        pausedRol: null,
+        pausedReason: null,
+      };
+    }
+    return {
+      terminalState: null,
+      etapa: 3,
+      ciclo,
+      motivo: null,
+      tokens,
+      savedDraft: null,
+      instruccionesAuditor: redactorRes.validationErrors,
+      pausedRol: null,
+      pausedReason: null,
+    };
+  }
+
+  const savedDraft = await deps.repo.saveBorradorVersion(execution.id, params.draftVersion, redactorRes.borrador, {
+    modelo: redactorRes.modelo,
+    promptVersion: redactorRes.promptVersion,
+  });
+  await deps.repo.updateExecution(execution.id, {
+    estado: 'redactado',
+    etapa: 3,
+    ciclos: ciclo,
+    tokens_por_clave: tokens,
+    pausa_clave_rol: null,
+    pausa_motivo: null,
+  });
+
+  let auditorRes: Awaited<ReturnType<typeof runEtapa4Auditor>>;
+  try {
+    auditorRes = await runEtapa4Auditor(
+      {
+        borrador: redactorRes.borrador,
+        controles,
+        ciclo,
+      },
+      stageDeps,
+    );
+  } catch (err) {
+    if (err instanceof PipelineKeyExhaustedError) {
+      return {
+        terminalState: 'redactado',
+        etapa: 4,
+        ciclo,
+        motivo: err.message,
+        tokens,
+        savedDraft,
+        instruccionesAuditor: [],
+        pausedRol: err.rol,
+        pausedReason: err.reason,
+      };
+    }
+    throw err;
+  }
+
+  addTokens('AUDITOR', auditorRes.tokensTotal);
+  await deps.repo.saveAuditoria(execution.id, savedDraft.id, ciclo, auditorRes.auditor, {
+    modelo: auditorRes.modelo,
+    promptVersion: auditorRes.promptVersion,
+  });
+
+  if (auditorRes.decision.effectiveVerdict === 'rechazar' && auditorRes.decision.fabricatedDataDetected) {
+    return {
+      terminalState: 'descartado',
+      etapa: 4,
+      ciclo,
+      motivo: `Descartado por la Auditora por datos o citas no respaldadas en el libro: ${auditorRes.auditor.resumen_para_dueno}`,
+      tokens,
+      savedDraft,
+      instruccionesAuditor: [],
+      pausedRol: null,
+      pausedReason: null,
+    };
+  }
+
+  if (auditorRes.decision.effectiveVerdict === 'aprobado') {
+    return {
+      terminalState: 'pendiente_humano',
+      etapa: 5,
+      ciclo,
+      motivo: null,
+      tokens,
+      savedDraft,
+      instruccionesAuditor: [],
+      pausedRol: null,
+      pausedReason: null,
+    };
+  }
+
+  const nextInstructions = [
+    ...auditorRes.auditor.instrucciones_correccion,
+    ...auditorRes.auditor.objeciones_fuertes.map((o) => `Responder objeción fuerte: ${o}`),
+    ...auditorRes.auditor.problemas.map((p) => `${p.fragmento}: ${p.motivo}`),
+  ];
+
+  await deps.repo.updateExecution(execution.id, {
+    estado: 'auditado',
+    etapa: 4,
+    ciclos: ciclo,
+    tokens_por_clave: tokens,
+    pausa_clave_rol: null,
+    pausa_motivo: null,
+  });
+
+  if (ciclo >= MAX_CORRECTION_CYCLES) {
+    return {
+      terminalState: 'necesita_humano',
+      etapa: 4,
+      ciclo,
+      motivo: `La Auditora no aprobó en ${MAX_CORRECTION_CYCLES} ciclos (${auditorRes.auditor.resumen_para_dueno}).`,
+      tokens,
+      savedDraft,
+      instruccionesAuditor: nextInstructions,
+      pausedRol: null,
+      pausedReason: null,
+    };
+  }
+
+  return {
+    terminalState: null,
+    etapa: 4,
+    ciclo,
+    motivo: null,
+    tokens,
+    savedDraft,
+    instruccionesAuditor: nextInstructions,
+    pausedRol: null,
+    pausedReason: null,
+  };
+}
+
 async function runRedactorAuditorLoop(
   params: {
     execution: StoredExecutionRecord;
@@ -207,179 +486,49 @@ async function runRedactorAuditorLoop(
   pausedRol: PipelineRol | null;
   pausedReason: string | null;
 }> {
-  const { execution, controles, notasHumanas } = params;
-  const tokens = { ...execution.tokens_por_clave };
-  const addTokens = (rol: PipelineRol, amount: number) => {
-    tokens[rol] = (tokens[rol] ?? 0) + amount;
-  };
-  const stageDeps = {
-    ejecucionId: execution.id,
-    env: deps.env,
-    fetcher: deps.fetcher,
-    sleeper: deps.sleeper,
-    ledger: deps.repo,
-    invokeRole: deps.invokeRole,
-    onQuotaWarning: (w: PipelineQuotaWarning) => quotaWarnings.push(w),
-  };
-
   const aperturasPrevias = await deps.repo.listRecentAperturas(30);
   let lastDraft: RedactorDraft | null = null;
   let lastVersion = params.startingVersion;
   let instruccionesAuditor: string[] = [];
+  let workingExecution = params.execution;
 
   for (let ciclo = 1; ciclo <= MAX_CORRECTION_CYCLES; ciclo += 1) {
-    let redactorRes: Awaited<ReturnType<typeof runEtapa3Redactor>>;
-    try {
-      redactorRes = await runEtapa3Redactor(
-        {
-          genero: execution.genero ?? 'noticia_dura',
-          titularPieza: execution.titular_pieza ?? 'Cobertura periodística',
-          medioAnalizado: execution.medio,
-          publicadoSegunMedio: execution.publicado_segun_medio,
-          controles,
-          observacionesEditor: execution.observaciones_editor,
-          notasHumanasAcumuladas: notasHumanas,
-          instruccionesAuditor,
-          borradorPrevio: lastDraft,
-          aperturasPrevias,
-        },
-        stageDeps,
-      );
-    } catch (err) {
-      if (err instanceof PipelineKeyExhaustedError) {
-        return {
-          finalState: execution.estado,
-          etapa: 3,
-          ciclos: ciclo,
-          motivo: err.message,
-          tokensPorClave: tokens,
-          pausedRol: err.rol,
-          pausedReason: err.reason,
-        };
-      }
-      throw err;
-    }
+    const step = await runSingleRedactorAuditorCycle(
+      {
+        execution: workingExecution,
+        controles: params.controles,
+        notasHumanas: params.notasHumanas,
+        ciclo,
+        draftVersion: lastVersion + 1,
+        borradorPrevio: lastDraft,
+        instruccionesAuditor,
+        aperturasPrevias,
+      },
+      deps,
+      quotaWarnings,
+    );
 
-    addTokens('REDACTOR', redactorRes.tokensTotal);
-
-    if (redactorRes.notasInsuficientes) {
-      return {
-        finalState: 'sin_base',
-        etapa: 3,
-        ciclos: ciclo,
-        motivo: 'Redactor devolvió notas_insuficientes; no se guarda como informe.',
-        tokensPorClave: tokens,
-        pausedRol: null,
-        pausedReason: null,
+    if (step.savedDraft) {
+      lastVersion += 1;
+      lastDraft = {
+        formato: step.savedDraft.formato,
+        titulo: step.savedDraft.titulo,
+        bajada: step.savedDraft.bajada,
+        parrafos: step.savedDraft.parrafos,
       };
     }
+    workingExecution = { ...workingExecution, tokens_por_clave: step.tokens };
+    instruccionesAuditor = step.instruccionesAuditor;
 
-    if (!redactorRes.borrador) {
-      instruccionesAuditor = redactorRes.validationErrors;
-      if (ciclo === MAX_CORRECTION_CYCLES) {
-        return {
-          finalState: 'necesita_humano',
-          etapa: 3,
-          ciclos: ciclo,
-          motivo: `Redactor no logró superar el validador tras ${MAX_CORRECTION_CYCLES} ciclos (${redactorRes.validationErrors.join('; ')}).`,
-          tokensPorClave: tokens,
-          pausedRol: null,
-          pausedReason: null,
-        };
-      }
-      continue;
-    }
-
-    lastVersion += 1;
-    lastDraft = redactorRes.borrador;
-    const savedDraft = await deps.repo.saveBorradorVersion(execution.id, lastVersion, redactorRes.borrador, {
-      modelo: redactorRes.modelo,
-      promptVersion: redactorRes.promptVersion,
-    });
-    await deps.repo.updateExecution(execution.id, {
-      estado: 'redactado',
-      etapa: 3,
-      ciclos: ciclo,
-      tokens_por_clave: tokens,
-    });
-
-    let auditorRes: Awaited<ReturnType<typeof runEtapa4Auditor>>;
-    try {
-      auditorRes = await runEtapa4Auditor(
-        {
-          borrador: redactorRes.borrador,
-          controles,
-          ciclo,
-        },
-        stageDeps,
-      );
-    } catch (err) {
-      if (err instanceof PipelineKeyExhaustedError) {
-        return {
-          finalState: 'redactado',
-          etapa: 4,
-          ciclos: ciclo,
-          motivo: err.message,
-          tokensPorClave: tokens,
-          pausedRol: err.rol,
-          pausedReason: err.reason,
-        };
-      }
-      throw err;
-    }
-
-    addTokens('AUDITOR', auditorRes.tokensTotal);
-    await deps.repo.saveAuditoria(execution.id, savedDraft.id, ciclo, auditorRes.auditor, {
-      modelo: auditorRes.modelo,
-      promptVersion: auditorRes.promptVersion,
-    });
-
-    if (auditorRes.decision.effectiveVerdict === 'rechazar' && auditorRes.decision.fabricatedDataDetected) {
+    if (step.terminalState) {
       return {
-        finalState: 'descartado',
-        etapa: 4,
-        ciclos: ciclo,
-        motivo: `Descartado por la Auditora por datos o citas no respaldadas en el libro: ${auditorRes.auditor.resumen_para_dueno}`,
-        tokensPorClave: tokens,
-        pausedRol: null,
-        pausedReason: null,
-      };
-    }
-
-    if (auditorRes.decision.effectiveVerdict === 'aprobado') {
-      return {
-        finalState: 'pendiente_humano',
-        etapa: 5,
-        ciclos: ciclo,
-        motivo: null,
-        tokensPorClave: tokens,
-        pausedRol: null,
-        pausedReason: null,
-      };
-    }
-
-    await deps.repo.updateExecution(execution.id, {
-      estado: 'auditado',
-      etapa: 4,
-      ciclos: ciclo,
-      tokens_por_clave: tokens,
-    });
-
-    instruccionesAuditor = [
-      ...auditorRes.auditor.instrucciones_correccion,
-      ...auditorRes.auditor.objeciones_fuertes.map((o) => `Responder objeción fuerte: ${o}`),
-      ...auditorRes.auditor.problemas.map((p) => `${p.fragmento}: ${p.motivo}`),
-    ];
-
-    if (ciclo === MAX_CORRECTION_CYCLES) {
-      return {
-        finalState: 'necesita_humano',
-        etapa: 4,
-        ciclos: ciclo,
-        motivo: `La Auditora no aprobó en ${MAX_CORRECTION_CYCLES} ciclos (${auditorRes.auditor.resumen_para_dueno}).`,
-        tokensPorClave: tokens,
-        pausedRol: null,
-        pausedReason: null,
+        finalState: step.terminalState,
+        etapa: step.etapa,
+        ciclos: step.ciclo,
+        motivo: step.motivo,
+        tokensPorClave: step.tokens,
+        pausedRol: step.pausedRol,
+        pausedReason: step.pausedReason,
       };
     }
   }
@@ -389,7 +538,7 @@ async function runRedactorAuditorLoop(
     etapa: 4,
     ciclos: MAX_CORRECTION_CYCLES,
     motivo: 'Ciclo agotado sin convergencia.',
-    tokensPorClave: tokens,
+    tokensPorClave: workingExecution.tokens_por_clave,
     pausedRol: null,
     pausedReason: null,
   };
@@ -500,7 +649,10 @@ export async function runPipelineFromStart(
         etapa: 1,
         genero: e1.analista.genero,
         titular_pieza: e1.analista.titular_pieza,
-        encuadre: e1.analista.encuadre,
+        encuadre: {
+          ...e1.analista.encuadre,
+          fuentes_primarias_candidatas: e1.analista.fuentes_primarias_candidatas,
+        },
         tokens_por_clave: tokens,
         motivo_cierre: e1.gateReason,
       });
@@ -512,7 +664,10 @@ export async function runPipelineFromStart(
       etapa: 1,
       genero: e1.analista.genero,
       titular_pieza: e1.analista.titular_pieza,
-      encuadre: e1.analista.encuadre,
+      encuadre: {
+        ...e1.analista.encuadre,
+        fuentes_primarias_candidatas: e1.analista.fuentes_primarias_candidatas,
+      },
       tokens_por_clave: tokens,
     });
 
@@ -630,6 +785,23 @@ export async function runPipelineFromStart(
         error: err.message,
       };
     }
+    if (err instanceof PipelineProviderResponseError) {
+      const pausedRol = inferStageRole(execution.estado);
+      execution = await deps.repo.updateExecution(execution.id, {
+        pausa_clave_rol: pausedRol,
+        pausa_motivo: `${err.message}. Podés reanudar desde esta etapa sin perder lo avanzado.`,
+        errores: [...execution.errores, err.message],
+      });
+      return {
+        ok: false,
+        paused: true,
+        execution,
+        preflight,
+        warnings: preflight.warnings,
+        quotaWarnings,
+        error: err.message,
+      };
+    }
     const msg = err instanceof Error ? err.message : 'pipeline_error';
     execution = await deps.repo.updateExecution(execution.id, {
       estado: 'necesita_humano',
@@ -644,6 +816,337 @@ export async function runPipelineFromStart(
       quotaWarnings,
       error: msg,
     };
+  }
+}
+
+/** Paso 0 + 1 independiente para /admin (evita timeout de Vercel al dividir por etapas). */
+export async function startPipelineStage0And1(
+  rawInput: unknown,
+  deps: PipelineRunDeps,
+): Promise<PipelineExecutionOutcome> {
+  const quotaWarnings: PipelineQuotaWarning[] = [];
+  const recentOutlets = await deps.repo.listRecentPublishedOutlets(30);
+  const { input, preflight } = await runEtapa0Preflight(rawInput, {
+    recentOutlets,
+    findCachedByUrlHash: (hash) => deps.repo.findCachedByUrlHash(hash),
+    fetcher: deps.fetcher,
+    skipDnsLookup: deps.skipDnsLookup,
+    env: deps.env,
+    now: deps.now,
+  });
+
+  if (!preflight.ok || !input || !preflight.curatedOutlet) {
+    return {
+      ok: false,
+      execution: null,
+      preflight,
+      warnings: preflight.warnings,
+      quotaWarnings,
+      error: preflight.errors.join(' ') || 'Preflight fallido.',
+    };
+  }
+
+  if (preflight.cachedExecution) {
+    const existing = await deps.repo.getExecutionFull(preflight.cachedExecution.ejecucionId);
+    if (existing) {
+      return {
+        ok: true,
+        cachedHit: true,
+        execution: existing.execution,
+        preflight,
+        warnings: preflight.warnings,
+        quotaWarnings,
+      };
+    }
+  }
+
+  let execution = await deps.repo.createExecution({
+    slug_informe: `informe-${randomUUID()}`,
+    estado: 'preflight_ok',
+    etapa: 0,
+    ciclos: 0,
+    url_pieza: input.url,
+    url_canonica: preflight.canonicalUrl,
+    url_hash: preflight.urlHash,
+    medio: preflight.curatedOutlet.name,
+    medio_slug: preflight.curatedOutlet.slug,
+    publicado_segun_medio: preflight.publicadoSegunMedio,
+    visto_por_sistema: preflight.vistoPorSistema,
+    observaciones_editor: input.observaciones,
+    citas_editor: input.citas_cortas,
+    fuentes_editor: input.fuentes_editor,
+    genero: null,
+    titular_pieza: input.titular_orientativo ?? null,
+    encuadre: {},
+    lectura_automatica: preflight.lecturaAutomatica,
+    robots_permitido: preflight.robotsPermitido,
+    tokens_por_clave: {},
+    errores: [],
+    motivo_cierre: null,
+    pausa_clave_rol: null,
+    pausa_motivo: null,
+    informe_id: null,
+    aprobado_por: null,
+    aprobado_en: null,
+  });
+
+  const stageDeps = {
+    ejecucionId: execution.id,
+    env: deps.env,
+    fetcher: deps.fetcher,
+    sleeper: deps.sleeper,
+    ledger: deps.repo,
+    invokeRole: deps.invokeRole,
+    onQuotaWarning: (w: PipelineQuotaWarning) => quotaWarnings.push(w),
+  };
+
+  try {
+    const e1 = await runEtapa1Analista(
+      {
+        input,
+        canonicalUrl: preflight.canonicalUrl,
+        publicadoSegunMedio: preflight.publicadoSegunMedio,
+        transientText: preflight.transientArticleSummaryForAnalista,
+      },
+      stageDeps,
+    );
+    const tokens: Record<string, number> = { ANALISTA: e1.tokensTotal };
+    await deps.repo.saveAfirmaciones(execution.id, e1.analista.afirmaciones, {
+      modelo: e1.modelo,
+      promptVersion: e1.promptVersion,
+    });
+
+    const enrichedEncuadre = {
+      ...e1.analista.encuadre,
+      fuentes_primarias_candidatas: e1.analista.fuentes_primarias_candidatas,
+    };
+
+    if (e1.gateStatus !== 'continuar') {
+      execution = await deps.repo.updateExecution(execution.id, {
+        estado: e1.gateStatus,
+        etapa: 1,
+        genero: e1.analista.genero,
+        titular_pieza: e1.analista.titular_pieza,
+        encuadre: enrichedEncuadre,
+        tokens_por_clave: tokens,
+        motivo_cierre: e1.gateReason,
+      });
+      return { ok: true, execution, preflight, warnings: preflight.warnings, quotaWarnings };
+    }
+
+    execution = await deps.repo.updateExecution(execution.id, {
+      estado: 'analizado',
+      etapa: 1,
+      genero: e1.analista.genero,
+      titular_pieza: e1.analista.titular_pieza,
+      encuadre: enrichedEncuadre,
+      tokens_por_clave: tokens,
+      pausa_clave_rol: null,
+      pausa_motivo: null,
+    });
+    return { ok: true, execution, preflight, warnings: preflight.warnings, quotaWarnings };
+  } catch (err) {
+    if (err instanceof PipelineKeyExhaustedError) {
+      execution = await deps.repo.updateExecution(execution.id, {
+        pausa_clave_rol: err.rol,
+        pausa_motivo: err.reason,
+        motivo_cierre: err.message,
+      });
+      return { ok: false, paused: true, execution, preflight, warnings: preflight.warnings, quotaWarnings, error: err.message };
+    }
+    if (err instanceof PipelineKeyConflictError || err instanceof PipelineKeyConfigurationError) {
+      execution = await deps.repo.updateExecution(execution.id, {
+        estado: 'descartado',
+        motivo_cierre: err.message,
+      });
+      return { ok: false, execution, preflight, warnings: preflight.warnings, quotaWarnings, error: err.message };
+    }
+    const msg = err instanceof Error ? err.message : 'pipeline_stage1_error';
+    execution = await deps.repo.updateExecution(execution.id, {
+      pausa_clave_rol: 'ANALISTA',
+      pausa_motivo: `${msg}. Podés reintentar.`,
+      errores: [...execution.errores, msg],
+    });
+    return { ok: false, paused: true, execution, preflight, warnings: preflight.warnings, quotaWarnings, error: msg };
+  }
+}
+
+/** Avanza exactamente UNA etapa (Etapa 2 o un ciclo 3↔4) desde el estado persistido. */
+export async function advancePipelineOneStage(
+  ejecucionId: string,
+  deps: PipelineRunDeps,
+): Promise<PipelineExecutionOutcome> {
+  const quotaWarnings: PipelineQuotaWarning[] = [];
+  const snapshot = await deps.repo.getExecutionFull(ejecucionId);
+  if (!snapshot) {
+    return { ok: false, execution: null, warnings: [], quotaWarnings, error: 'Ejecución no encontrada.' };
+  }
+
+  let execution = snapshot.execution;
+  const stageDeps = {
+    ejecucionId: execution.id,
+    env: deps.env,
+    fetcher: deps.fetcher,
+    sleeper: deps.sleeper,
+    ledger: deps.repo,
+    invokeRole: deps.invokeRole,
+    onQuotaWarning: (w: PipelineQuotaWarning) => quotaWarnings.push(w),
+  };
+
+  try {
+    if (execution.estado === 'analizado') {
+      const analista = reconstructAnalistaFromSnapshot(snapshot);
+      const input = reconstructInputFromExecution(execution);
+      const e2 = await runEtapa2Verificador(
+        { analista, input, canonicalUrl: execution.url_canonica },
+        stageDeps,
+      );
+      const tokens = {
+        ...execution.tokens_por_clave,
+        VERIFICADOR: (execution.tokens_por_clave.VERIFICADOR ?? 0) + e2.tokensTotal,
+      };
+
+      if (e2.sinBase) {
+        execution = await deps.repo.updateExecution(execution.id, {
+          estado: 'sin_base',
+          etapa: 2,
+          tokens_por_clave: tokens,
+          pausa_clave_rol: null,
+          pausa_motivo: null,
+          motivo_cierre: 'El Verificador determinó veredicto sin_base (sin fuente primaria contrastable). No se redacta informe.',
+        });
+        return { ok: true, execution, warnings: [], quotaWarnings };
+      }
+
+      const controles = await ejecutarControlesPostVerificacion(e2.verificacion as VerificadorOutput, {
+        publicadoSegunMedio: execution.publicado_segun_medio,
+        vistoPorSistema: execution.visto_por_sistema,
+        fetcher: deps.fetcher,
+        skipDnsLookup: deps.skipDnsLookup,
+      });
+
+      await deps.repo.saveVerificationArtifacts(execution.id, controles, {
+        modelo: e2.modelo,
+        promptVersion: e2.promptVersion,
+      });
+
+      if (controles.sinHallazgos) {
+        execution = await deps.repo.updateExecution(execution.id, {
+          estado: 'sin_hallazgos',
+          etapa: 2,
+          tokens_por_clave: tokens,
+          errores: controles.erroresControl,
+          pausa_clave_rol: null,
+          pausa_motivo: null,
+          motivo_cierre: controles.motivoSinHallazgos,
+        });
+        return { ok: true, execution, warnings: [], quotaWarnings };
+      }
+
+      execution = await deps.repo.updateExecution(execution.id, {
+        estado: 'verificado',
+        etapa: 2,
+        tokens_por_clave: tokens,
+        errores: controles.erroresControl,
+        pausa_clave_rol: null,
+        pausa_motivo: null,
+      });
+      return { ok: true, execution, warnings: [], quotaWarnings };
+    }
+
+    if (execution.estado === 'verificado' || execution.estado === 'auditado' || execution.estado === 'redactado') {
+      if (!snapshot.controles) {
+        execution = await deps.repo.updateExecution(execution.id, {
+          estado: 'necesita_humano',
+          motivo_cierre: 'Falta el libro de evidencias validado para redactar/auditar.',
+        });
+        return { ok: false, execution, warnings: [], quotaWarnings, error: execution.motivo_cierre ?? undefined };
+      }
+
+      const aperturasPrevias = await deps.repo.listRecentAperturas(30);
+      const lastDraftRow = snapshot.borradores[snapshot.borradores.length - 1];
+      const lastAuditRow = snapshot.auditorias[snapshot.auditorias.length - 1];
+      const notasHumanas = snapshot.notas_humanas.map((n) => `${n.autor}: ${n.nota}`);
+      const nextCiclo = (execution.estado === 'auditado' ? execution.ciclos : execution.estado === 'redactado' ? Math.max(1, execution.ciclos) : 0) + (execution.estado === 'redactado' ? 0 : 1);
+
+      const instruccionesAuditor = lastAuditRow
+        ? [
+            ...lastAuditRow.instrucciones_correccion,
+            ...lastAuditRow.objeciones_fuertes.map((o) => `Responder objeción fuerte: ${o}`),
+            ...lastAuditRow.problemas.map((p) => `${p.fragmento}: ${p.motivo}`),
+          ]
+        : [];
+
+      const step = await runSingleRedactorAuditorCycle(
+        {
+          execution,
+          controles: snapshot.controles,
+          notasHumanas,
+          ciclo: Math.min(MAX_CORRECTION_CYCLES, nextCiclo),
+          draftVersion: snapshot.borradores.length + 1,
+          borradorPrevio: lastDraftRow
+            ? {
+                formato: lastDraftRow.formato,
+                titulo: lastDraftRow.titulo,
+                bajada: lastDraftRow.bajada,
+                parrafos: lastDraftRow.parrafos,
+              }
+            : null,
+          instruccionesAuditor,
+          aperturasPrevias,
+        },
+        deps,
+        quotaWarnings,
+      );
+
+      if (step.pausedRol) {
+        execution = await deps.repo.updateExecution(execution.id, {
+          estado: step.terminalState ?? execution.estado,
+          etapa: step.etapa,
+          ciclos: step.ciclo,
+          tokens_por_clave: step.tokens,
+          pausa_clave_rol: step.pausedRol,
+          pausa_motivo: step.pausedReason,
+          motivo_cierre: step.motivo,
+        });
+        return { ok: false, paused: true, execution, warnings: [], quotaWarnings, error: step.pausedReason ?? undefined };
+      }
+
+      if (step.terminalState) {
+        execution = await deps.repo.updateExecution(execution.id, {
+          estado: step.terminalState,
+          etapa: step.etapa,
+          ciclos: step.ciclo,
+          tokens_por_clave: step.tokens,
+          motivo_cierre: step.motivo,
+          pausa_clave_rol: null,
+          pausa_motivo: null,
+        });
+        return { ok: true, execution, warnings: [], quotaWarnings };
+      }
+
+      execution = (await deps.repo.getExecutionFull(execution.id))?.execution ?? execution;
+      return { ok: true, execution, warnings: [], quotaWarnings };
+    }
+
+    return { ok: true, execution, warnings: [], quotaWarnings };
+  } catch (err) {
+    if (err instanceof PipelineKeyExhaustedError) {
+      execution = await deps.repo.updateExecution(execution.id, {
+        pausa_clave_rol: err.rol,
+        pausa_motivo: err.reason,
+        motivo_cierre: err.message,
+      });
+      return { ok: false, paused: true, execution, warnings: [], quotaWarnings, error: err.message };
+    }
+    const pausedRol = inferStageRole(execution.estado);
+    const msg = err instanceof Error ? err.message : 'pipeline_step_error';
+    execution = await deps.repo.updateExecution(execution.id, {
+      pausa_clave_rol: pausedRol,
+      pausa_motivo: `${msg}. Podés reanudar desde esta etapa sin perder lo avanzado.`,
+      errores: [...execution.errores, msg],
+    });
+    return { ok: false, paused: true, execution, warnings: [], quotaWarnings, error: msg };
   }
 }
 

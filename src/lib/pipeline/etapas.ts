@@ -3,6 +3,7 @@ import { REGLAS, validarBorrador, type Formato } from '../editorial-validator';
 import type { ControlesResult, ValidatedCifraEntry, ValidatedFuenteEntry, ValidatedHallazgoEntry, ValidatedLibroEntry } from './controles';
 import {
   callPipelineRoleGemini,
+  PipelineProviderFormatError,
   PipelineProviderResponseError,
   wrapExternalDataForModel,
   type PipelineQuotaLedger,
@@ -82,7 +83,7 @@ async function callWithZodRetry<Schema extends z.ZodTypeAny>(
         onQuotaWarning: deps.onQuotaWarning,
       });
     } catch (err) {
-      if (err instanceof PipelineProviderResponseError && attempt < MAX_ZOD_RETRIES) {
+      if (err instanceof PipelineProviderFormatError && attempt < MAX_ZOD_RETRIES) {
         userPrompt = `${baseOptions.userPrompt}\n\nERROR ANTERIOR DE FORMATO: ${err.message}. Responde ÚNICAMENTE con un objeto JSON válido acorde al esquema.`;
         continue;
       }
@@ -177,7 +178,7 @@ export async function runEtapa1Analista(
       systemPrompt: ANALISTA_SYSTEM_PROMPT,
       userPrompt: parts.join('\n\n'),
       promptVersion: PROMPT_VERSIONS.ANALISTA,
-      maxAttempts: 3,
+      maxAttempts: 2,
       temperature: 0.1,
     },
     AnalistaOutputSchema,
@@ -246,7 +247,7 @@ export async function runEtapa2Verificador(
       systemPrompt: VERIFICADOR_SYSTEM_PROMPT,
       userPrompt,
       promptVersion: PROMPT_VERSIONS.VERIFICADOR,
-      maxAttempts: 3,
+      maxAttempts: 2,
       temperature: 0.1,
     },
     VerificadorOutputSchema,
@@ -372,7 +373,7 @@ export async function runEtapa3Redactor(
         onQuotaWarning: deps.onQuotaWarning,
       });
     } catch (err) {
-      if (err instanceof PipelineProviderResponseError && attempt < MAX_ZOD_RETRIES) {
+      if (err instanceof PipelineProviderFormatError && attempt < MAX_ZOD_RETRIES) {
         extraFeedback = `ERROR FORMATO: ${err.message}. Devuelve solo JSON válido.`;
         continue;
       }
@@ -514,7 +515,7 @@ export async function runEtapa4Auditor(
       systemPrompt: AUDITOR_SYSTEM_PROMPT,
       userPrompt,
       promptVersion: PROMPT_VERSIONS.AUDITOR,
-      maxAttempts: 3,
+      maxAttempts: 2,
       temperature: 0.1,
     },
     AuditorOutputSchema,

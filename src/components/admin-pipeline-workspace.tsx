@@ -222,11 +222,79 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
     void loadPipeline();
   }, [loadPipeline]);
 
+  async function runRemainingSteps(
+    ejecucionId: string,
+    initialState: string,
+    initialPaused: boolean,
+  ): Promise<{
+    estado: string;
+    motivoCierre: string | null;
+    paused: boolean;
+    error?: string;
+    quotaNotes: string[];
+  }> {
+    const continuableStates = new Set(['analizado', 'verificado', 'redactado', 'auditado']);
+    let currentState = initialState;
+    let paused = initialPaused;
+    let motivoCierre: string | null = null;
+    let lastError: string | undefined;
+    const quotaNotes: string[] = [];
+
+    for (let guard = 0; guard < 5 && continuableStates.has(currentState) && !paused; guard += 1) {
+      const stageHint =
+        currentState === 'analizado'
+          ? 'Etapa 1/4 (Analista) OK · ejecutando Etapa 2/4 (Verificador + controles)…'
+          : currentState === 'verificado'
+            ? 'Etapa 2/4 (Verificador) OK · ejecutando Redactor y Auditora (ciclo 1/3)…'
+            : currentState === 'auditado'
+              ? 'Auditora pidió ajuste · reintentando Redactor y Auditora…'
+              : 'Completando auditoría (Etapa 4/4)…';
+      setStatusMsg(stageHint);
+
+      const stepRes = await fetch(`/api/admin/pipeline/${encodeURIComponent(ejecucionId)}/step`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+      });
+      const stepBody = (await stepRes.json()) as {
+        ok?: boolean;
+        error?: string;
+        detail?: string;
+        outcome?: {
+          paused?: boolean;
+          execution?: { estado?: string; motivo_cierre?: string | null; pausa_motivo?: string | null };
+          quotaWarnings?: Array<{ message: string }>;
+          error?: string;
+        };
+      };
+
+      for (const qw of stepBody.outcome?.quotaWarnings ?? []) {
+        quotaNotes.push(qw.message);
+      }
+
+      if (!stepRes.ok) {
+        return {
+          estado: currentState,
+          motivoCierre,
+          paused: true,
+          error: stepBody.detail || stepBody.error || 'Error al avanzar etapa.',
+          quotaNotes,
+        };
+      }
+
+      currentState = stepBody.outcome?.execution?.estado ?? currentState;
+      motivoCierre = stepBody.outcome?.execution?.motivo_cierre ?? null;
+      paused = Boolean(stepBody.outcome?.paused);
+      lastError = stepBody.outcome?.error || stepBody.outcome?.execution?.pausa_motivo || undefined;
+    }
+
+    return { estado: currentState, motivoCierre, paused, error: lastError, quotaNotes };
+  }
+
   async function handleRunPipeline(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
     setErrorMsg('');
-    setStatusMsg('Ejecutando Etapa 0–4 del pipeline (puede demorar unos segundos)…');
+    setStatusMsg('Ejecutando Etapa 0–1 (Preflight y Analista)…');
 
     try {
       const observaciones = observacionesRaw
@@ -256,6 +324,7 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
+          stepByStep: true,
           url: urlPieza.trim(),
           medio,
           publicado_segun_medio: publicadoSegunMedio,
@@ -271,7 +340,8 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
         error?: string;
         detail?: string;
         outcome?: {
-          execution?: { estado?: string; motivo_cierre?: string | null };
+          paused?: boolean;
+          execution?: { id?: string; estado?: string; motivo_cierre?: string | null; pausa_motivo?: string | null };
           preflight?: { errors?: string[] };
           warnings?: string[];
           quotaWarnings?: Array<{ message: string }>;
@@ -283,16 +353,31 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
         const blocked = body.outcome?.preflight?.errors?.join(' · ');
         setErrorMsg(blocked || body.outcome?.error || body.detail || body.error || 'No se pudo iniciar el pipeline.');
         setStatusMsg('');
+        await loadPipeline();
         return;
       }
 
-      const finalState = body.outcome?.execution?.estado ?? 'procesado';
-      const closure = body.outcome?.execution?.motivo_cierre;
-      const quotaNote = body.outcome?.quotaWarnings?.map((w) => w.message).join(' | ');
+      const execId = body.outcome?.execution?.id;
+      let finalState = body.outcome?.execution?.estado ?? 'procesado';
+      let closure = body.outcome?.execution?.motivo_cierre ?? null;
+      let stepError = body.outcome?.error || body.outcome?.execution?.pausa_motivo || undefined;
+      const quotaNotes = (body.outcome?.quotaWarnings ?? []).map((w) => w.message);
+
+      if (execId && !body.outcome?.paused) {
+        const stepped = await runRemainingSteps(execId, finalState, Boolean(body.outcome?.paused));
+        finalState = stepped.estado;
+        closure = stepped.motivoCierre ?? closure;
+        if (stepped.error) stepError = stepped.error;
+        quotaNotes.push(...stepped.quotaNotes);
+      }
+
+      if (stepError) {
+        setErrorMsg(stepError);
+      }
       setStatusMsg(
-        `Ejecución finalizada en estado: ${STATE_LABELS[finalState] ?? finalState}`
+        `Estado actual: ${STATE_LABELS[finalState] ?? finalState}`
         + (closure ? ` (${closure})` : '')
-        + (quotaNote ? ` · ${quotaNote}` : ''),
+        + (quotaNotes.length > 0 ? ` · ${quotaNotes.join(' | ')}` : ''),
       );
       if (ARCHIVED_STATES.has(finalState)) setActiveTab('archivados');
       else setActiveTab('revision');
@@ -304,8 +389,30 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
       setCitaUrl('');
       await loadPipeline();
     } catch {
-      setErrorMsg('Error de red al ejecutar /api/admin/pipeline/run.');
+      setErrorMsg('No se pudo completar la petición en el servidor (corte de red o timeout). Revisá "Por decidir": podés reanudar desde la última etapa guardada.');
       setStatusMsg('');
+      await loadPipeline();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleResumeExecution(ejecucionId: string, currentState: string) {
+    setBusy(true);
+    setErrorMsg('');
+    try {
+      const stepped = await runRemainingSteps(ejecucionId, currentState, false);
+      if (stepped.error) setErrorMsg(stepped.error);
+      setStatusMsg(
+        `Reanudación finalizada en estado: ${STATE_LABELS[stepped.estado] ?? stepped.estado}`
+        + (stepped.motivoCierre ? ` (${stepped.motivoCierre})` : ''),
+      );
+      if (ARCHIVED_STATES.has(stepped.estado)) setActiveTab('archivados');
+      await loadPipeline();
+    } catch {
+      setErrorMsg('Error al reanudar la etapa. Reintentá en unos segundos.');
+      setStatusMsg('');
+      await loadPipeline();
     } finally {
       setBusy(false);
     }
@@ -775,6 +882,16 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
                     </div>
 
                     <div className="admin-actions">
+                      {['analizado', 'verificado', 'redactado', 'auditado'].includes(ex.estado) && (
+                        <button
+                          type="button"
+                          className="secondary"
+                          disabled={busy}
+                          onClick={() => void handleResumeExecution(ex.id, ex.estado)}
+                        >
+                          Reanudar desde esta etapa
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="publish"

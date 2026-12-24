@@ -1,5 +1,5 @@
 import { requireAdmin } from '../../../../../lib/admin-auth';
-import { runPipelineFromStart } from '../../../../../lib/pipeline/orchestrator';
+import { runPipelineFromStart, startPipelineStage0And1 } from '../../../../../lib/pipeline/orchestrator';
 import { createSupabasePipelineRepository } from '../../../../../lib/pipeline/supabase-repo';
 
 export const runtime = 'nodejs';
@@ -26,7 +26,11 @@ export async function POST(request: Request): Promise<Response> {
 
   try {
     const repo = createSupabasePipelineRepository();
-    const outcome = await runPipelineFromStart(body, {
+    const stepByStep = Boolean(
+      body && typeof body === 'object' && !Array.isArray(body) && (body as { stepByStep?: unknown }).stepByStep === true,
+    );
+    const runner = stepByStep ? startPipelineStage0And1 : runPipelineFromStart;
+    const outcome = await runner(body, {
       repo,
       env: process.env,
     });

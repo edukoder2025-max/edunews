@@ -10,9 +10,11 @@ import {
   sanitizeUntrustedExternalText,
 } from '../src/lib/pipeline/gemini-roles';
 import {
+  advancePipelineOneStage,
   approveExecutionAndPublish,
   rejectExecutionAndRestartRedactor,
   runPipelineFromStart,
+  startPipelineStage0And1,
   type FullExecutionSnapshot,
   type PipelineRepository,
   type StoredAuditoriaRecord,
@@ -1005,5 +1007,131 @@ describe('Pipeline de 4 etapas (100% mockeado, sin red real)', () => {
     const repoSrc = await readFile(new URL('../src/lib/pipeline/supabase-repo.ts', import.meta.url), 'utf8');
     assert.match(repoSrc, /pipeline_list_executions_failed:/);
     assert.match(repoSrc, /pipeline_create_execution_failed:/);
+  });
+
+  it('12. Ejecución paso a paso (stepByStep) y pausa limpia ante HTTP 503 usando respaldo lite en la misma clave', async () => {
+    const { repo } = createInMemoryRepo();
+    const { callPipelineRoleGemini } = await import('../src/lib/pipeline/gemini-roles');
+    const seenUrls: string[] = [];
+
+    // 1. Paso 0+1 guarda en 'analizado'
+    const s1 = await startPipelineStage0And1(
+      { url: SAMPLE_ARTICLE_URL, medio: 'LA NACION', publicado_segun_medio: '2026-12-18' },
+      {
+        repo,
+        env: BASE_ENV,
+        fetcher: createMockSourceFetcher(),
+        skipDnsLookup: true,
+        invokeRole: async (_rol, opts) => ({
+          rawText: JSON.stringify({
+            genero: 'noticia_dura',
+            titular_pieza: 'Nota presupuestaria',
+            afirmaciones: [{ id: 'A1', texto: 'Partida anual de 1200 millones', tipo: 'cifra', cita_corta: null, verificable_con: 'Boletín' }],
+            encuadre: { voces: [], lenguaje_cargado: [], omisiones_sospechadas: [] },
+            fuentes_primarias_candidatas: [{ descripcion: 'Decreto', organismo: 'Boletín Oficial', url: VALID_PRIMARY_URL }],
+            recomendacion: 'continuar',
+          }),
+          modelo: 'gemini-3.5-flash-lite',
+          promptVersion: opts.promptVersion,
+          duracionMs: 5,
+          tokensEntrada: 20,
+          tokensSalida: 20,
+          quotaWarning: null,
+        }),
+      },
+    );
+    assert.equal(s1.ok, true);
+    assert.equal(s1.execution?.estado, 'analizado');
+
+    // 2. Si VERIFICADOR recibe 503 en ambos intentos (4-hydrogen -> 3.5-flash-lite misma clave),
+    // hace solo 2 intentos (no 9x) y pausa preservando 'analizado'.
+    const s2Fail = await advancePipelineOneStage(s1.execution!.id, {
+      repo,
+      env: BASE_ENV,
+      fetcher: createMockSourceFetcher(),
+      sleeper: async () => {},
+      skipDnsLookup: true,
+      invokeRole: async (rol, opts) =>
+        callPipelineRoleGemini(rol, {
+          ...opts,
+          fetcher: (async (url, init) => {
+            seenUrls.push(`${String(url)}::${String((init?.headers as Record<string, string>)['x-goog-api-key'])}`);
+            return new Response('{}', { status: 503 });
+          }) as typeof fetch,
+        }),
+    });
+    assert.equal(seenUrls.length, 2);
+    assert.match(seenUrls[0]!, /gemini-4-hydrogen.*test-key-verificador-2222/);
+    assert.match(seenUrls[1]!, /gemini-3\.5-flash-lite.*test-key-verificador-2222/);
+    assert.equal(s2Fail.paused, true);
+    assert.equal(s2Fail.execution?.estado, 'analizado');
+    assert.equal(s2Fail.execution?.pausa_clave_rol, 'VERIFICADOR');
+
+    // 3. Al reanudar Etapa 2 y luego Etapa 3↔4, avanza hasta 'pendiente_humano' sin re-ejecutar Analista.
+    const invokeResume: RoleInvoker = async (rol, opts) => {
+      if (rol === 'VERIFICADOR') {
+        return {
+          rawText: JSON.stringify({
+            libro: [{ afirmacion_id: 'A1', evidencia: { fuente_url: VALID_PRIMARY_URL, ubicacion: 'Art. 4', cita_corta: 'presupuesto anual prorrogado sin ampliación extraordinaria adicional', dato: '1200 millones anuales' }, estado: 'contradice', nota: '' }],
+            cifras: [{ valor: '1200', unidad: 'millones', periodo: '2026', base_comparativa: 'anual', fuente_url: VALID_PRIMARY_URL }],
+            fuentes: [{ url: VALID_PRIMARY_URL, clase: 'fuente_primaria', organismo: 'Boletín Oficial', fecha_documento: '2026-12-18' }],
+            hallazgos: [{ tipo: 'omision_relevante', afirmacion_id: 'A1', dato_correcto: 'Prórroga anual.', fuente_url: VALID_PRIMARY_URL, gravedad: 'alta' }],
+            veredicto: 'con_hallazgos',
+          }),
+          modelo: 'gemini-4-hydrogen',
+          promptVersion: opts.promptVersion,
+          duracionMs: 5,
+          tokensEntrada: 20,
+          tokensSalida: 20,
+          quotaWarning: null,
+        };
+      }
+      if (rol === 'REDACTOR') {
+        return {
+          rawText: JSON.stringify(HAPPY_DRAFT),
+          modelo: 'gemini-4-hydrogen',
+          promptVersion: opts.promptVersion,
+          duracionMs: 5,
+          tokensEntrada: 20,
+          tokensSalida: 20,
+          quotaWarning: null,
+        };
+      }
+      return {
+        rawText: JSON.stringify({
+          veredicto: 'aprobado',
+          puntajes: { fidelidad: 9, neutralidad: 9, cautela: 9, aporte: 9, fuentes: 9, claridad: 9 },
+          problemas: [],
+          objeciones_fuertes: [],
+          instrucciones_correccion: [],
+          resumen_para_dueno: 'Listo.',
+        }),
+        modelo: 'gemini-4-hydrogen',
+        promptVersion: opts.promptVersion,
+        duracionMs: 5,
+        tokensEntrada: 20,
+        tokensSalida: 20,
+        quotaWarning: null,
+      };
+    };
+
+    const s2Ok = await advancePipelineOneStage(s1.execution!.id, {
+      repo,
+      env: BASE_ENV,
+      fetcher: createMockSourceFetcher(),
+      skipDnsLookup: true,
+      invokeRole: invokeResume,
+    });
+    assert.equal(s2Ok.execution?.estado, 'verificado');
+    assert.equal(s2Ok.execution?.pausa_motivo, null);
+
+    const s3Ok = await advancePipelineOneStage(s1.execution!.id, {
+      repo,
+      env: BASE_ENV,
+      fetcher: createMockSourceFetcher(),
+      skipDnsLookup: true,
+      invokeRole: invokeResume,
+    });
+    assert.equal(s3Ok.execution?.estado, 'pendiente_humano');
   });
 });

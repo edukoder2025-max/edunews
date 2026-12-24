@@ -14,6 +14,7 @@ export class PipelineKeyExhaustedError extends Error {
   }
 }
 export class PipelineProviderResponseError extends Error {}
+export class PipelineProviderFormatError extends PipelineProviderResponseError {}
 
 export interface PipelineCallMetrics {
   rol: PipelineRol;
@@ -46,10 +47,12 @@ export interface PipelineQuotaLedger {
  */
 export const DEFAULT_ROLE_MODELS: Record<PipelineRol, string> = {
   ANALISTA: 'gemini-3.5-flash-lite',
-  VERIFICADOR: 'gemini-3.8-flash',
-  REDACTOR: 'gemini-3.8-flash',
-  AUDITOR: 'gemini-3.8-flash',
+  VERIFICADOR: 'gemini-4-hydrogen',
+  REDACTOR: 'gemini-4-hydrogen',
+  AUDITOR: 'gemini-4-hydrogen',
 };
+
+const FALLBACK_LITE_MODEL = 'gemini-3.5-flash-lite';
 
 export const DEFAULT_ROLE_DAILY_QUOTA = 200;
 export const QUOTA_WARNING_THRESHOLD = 0.8;
@@ -210,9 +213,9 @@ export async function callPipelineRoleGemini(
   const dailyLimit = getRoleDailyQuotaLimit(rol, env);
   const fetcher = options.fetcher ?? fetch;
   const sleeper = options.sleeper ?? wait;
-  const maxAttempts = options.maxAttempts ?? 3;
+  const maxAttempts = options.maxAttempts ?? 2;
   const baseDelayMs = options.baseDelayMs ?? 400;
-  const timeoutMs = options.timeoutMs ?? 25_000;
+  const timeoutMs = options.timeoutMs ?? 15_000;
 
   let quotaWarning: PipelineQuotaWarning | null = null;
   if (options.ledger) {
@@ -253,18 +256,22 @@ export async function callPipelineRoleGemini(
   if (tools.length === 0) {
     generationConfig.responseMimeType = 'application/json';
   }
-  if (/^gemini-3(?:\.\d+)?-flash(?!-lite)/i.test(modelo)) {
-    generationConfig.thinkingConfig = { thinkingLevel: rol === 'AUDITOR' ? 'medium' : 'low' };
-  }
-
   let lastError: Error = new PipelineProviderResponseError(`Fallo en ${rol}`);
   let lastStatus = 0;
 
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    // En el reintento dentro de la MISMA clave aislada del rol, usa modelo lite si el principal se saturó (503/timeout).
+    const modeloActivo = attempt > 0 && modelo !== FALLBACK_LITE_MODEL ? FALLBACK_LITE_MODEL : modelo;
+    const attemptConfig: Record<string, unknown> = {
+      ...generationConfig,
+    };
+    if (/^(?:gemini-3(?:\.\d+)?-flash(?!-lite)|gemini-4-)/i.test(modeloActivo)) {
+      attemptConfig.thinkingConfig = { thinkingLevel: rol === 'AUDITOR' ? 'medium' : 'low' };
+    }
     const started = Date.now();
     try {
       const response = await fetcher(
-        `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${modeloActivo}:generateContent`,
         {
           method: 'POST',
           cache: 'no-store',
@@ -277,7 +284,7 @@ export async function callPipelineRoleGemini(
             systemInstruction: { parts: [{ text: options.systemPrompt }] },
             contents: [{ role: 'user', parts: [{ text: options.userPrompt }] }],
             ...(tools.length > 0 ? { tools } : {}),
-            generationConfig,
+            generationConfig: attemptConfig,
           }),
         },
       );
@@ -294,7 +301,7 @@ export async function callPipelineRoleGemini(
           await options.ledger?.recordCall({
             ejecucionId: options.ejecucionId,
             rol,
-            modelo,
+            modelo: modeloActivo,
             promptVersion: options.promptVersion,
             duracionMs,
             resultado: 'invalid_json',
@@ -302,7 +309,7 @@ export async function callPipelineRoleGemini(
             tokensSalida: 0,
             errorCodigo: 'http_200_invalid_json',
           });
-          throw new PipelineProviderResponseError(`${rol}: respuesta HTTP 200 con cuerpo no JSON`);
+          throw new PipelineProviderFormatError(`${rol}: respuesta HTTP 200 con cuerpo no JSON`);
         }
 
         const rawText = (data.candidates?.[0]?.content?.parts ?? [])
@@ -329,7 +336,7 @@ export async function callPipelineRoleGemini(
           await options.ledger?.recordCall({
             ejecucionId: options.ejecucionId,
             rol,
-            modelo,
+            modelo: modeloActivo,
             promptVersion: options.promptVersion,
             duracionMs,
             resultado: 'invalid_json',
@@ -337,13 +344,13 @@ export async function callPipelineRoleGemini(
             tokensSalida,
             errorCodigo: 'http_200_non_json_text',
           });
-          throw new PipelineProviderResponseError(`${rol}: HTTP 200 con texto inválido (no JSON)`);
+          throw new PipelineProviderFormatError(`${rol}: HTTP 200 con texto inválido (no JSON)`);
         }
 
         await options.ledger?.recordCall({
           ejecucionId: options.ejecucionId,
           rol,
-          modelo,
+          modelo: modeloActivo,
           promptVersion: options.promptVersion,
           duracionMs,
           resultado: 'ok',
@@ -353,7 +360,7 @@ export async function callPipelineRoleGemini(
 
         return {
           rawText: cleanedText,
-          modelo,
+          modelo: modeloActivo,
           promptVersion: options.promptVersion,
           duracionMs,
           tokensEntrada,
@@ -363,11 +370,11 @@ export async function callPipelineRoleGemini(
       }
 
       lastStatus = response.status;
-      const retryable = response.status === 429 || response.status >= 500 || response.status === 408;
+      const retryable = response.status === 429 || response.status >= 500 || response.status === 408 || response.status === 404;
       await options.ledger?.recordCall({
         ejecucionId: options.ejecucionId,
         rol,
-        modelo,
+        modelo: modeloActivo,
         promptVersion: options.promptVersion,
         duracionMs,
         resultado: response.status === 429 ? 'rate_limited' : 'server_error',
@@ -387,14 +394,11 @@ export async function callPipelineRoleGemini(
         err instanceof PipelineKeyExhaustedError
         || err instanceof PipelineKeyConfigurationError
         || err instanceof PipelineKeyConflictError
+        || err instanceof PipelineProviderFormatError
       ) {
         throw err;
       }
       lastError = err instanceof Error ? err : new PipelineProviderResponseError(String(err));
-      if (err instanceof PipelineProviderResponseError && lastStatus === 0) {
-        // HTTP 200 con JSON inválido cuenta como error inmediato hacia reintento Zod/pipeline.
-        throw err;
-      }
     }
 
     if (attempt < maxAttempts - 1) {

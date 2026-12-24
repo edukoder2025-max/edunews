@@ -95,9 +95,9 @@ En cualquier etapa con API (`analizado`, `verificado`, `redactado`, `auditado`),
 | `GEMINI_KEY_REDACTOR` | Clave exclusiva del Redactor (respaldo: `GEMINI_BACKUP_API_KEY_2` / `GEMINI_API_KEY_5`) | Requerida en servidor |
 | `GEMINI_KEY_AUDITOR` | Clave exclusiva de la Auditora (respaldo: `GEMINI_BACKUP_API_KEY_4` / `GEMINI_API_KEY_6`) | Requerida en servidor |
 | `GEMINI_MODEL_ANALISTA` | Modelo Etapa 1 | `gemini-3.5-flash-lite` (extracción rápida/económica) |
-| `GEMINI_MODEL_VERIFICADOR` | Modelo Etapa 2 | `gemini-3.8-flash` (contraste documental preciso) |
-| `GEMINI_MODEL_REDACTOR` | Modelo Etapa 3 | `gemini-3.8-flash` (estructura estricta de redacción) |
-| `GEMINI_MODEL_AUDITOR` | Modelo Etapa 4 | `gemini-3.8-flash` (doble pasada adversarial) |
+| `GEMINI_MODEL_VERIFICADOR` | Modelo Etapa 2 | `gemini-4-hydrogen` (respaldo auto `gemini-3.5-flash-lite` en misma clave) |
+| `GEMINI_MODEL_REDACTOR` | Modelo Etapa 3 | `gemini-4-hydrogen` (respaldo auto `gemini-3.5-flash-lite` en misma clave) |
+| `GEMINI_MODEL_AUDITOR` | Modelo Etapa 4 | `gemini-4-hydrogen` (respaldo auto `gemini-3.5-flash-lite` en misma clave) |
 | `GEMINI_VERIFICADOR_GROUNDING_ENABLED` | `google_search` en Gemini API | `false` (requiere nivel pago / Billing) |
 | `GEMINI_VERIFICADOR_URL_CONTEXT_ENABLED` | `url_context` en Gemini API | `false` (activable si el plan Free no excede RPM/RPD) |
 | `PIPELINE_DAILY_QUOTA_<ROL>` | Límite diario por rol (avisa al 80 %, pausa al 100 %) | `200` |
