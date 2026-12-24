@@ -222,6 +222,18 @@ function readPrioridad(encuadre: Record<string, unknown>): 'alta' | 'normal' {
   return encuadre?.prioridad === 'alta' ? 'alta' : 'normal';
 }
 
+function readOrigen(encuadre: Record<string, unknown>): 'radar_diario' | 'manual' {
+  return encuadre?.origen === 'radar_diario' ? 'radar_diario' : 'manual';
+}
+
+function readLoteFecha(encuadre: Record<string, unknown>): string | null {
+  return typeof encuadre?.lote_fecha === 'string' ? encuadre.lote_fecha : null;
+}
+
+function readMotivoSeleccion(encuadre: Record<string, unknown>): string | null {
+  return typeof encuadre?.motivo_seleccion === 'string' ? encuadre.motivo_seleccion : null;
+}
+
 function countWords(text: string): number {
   return text.trim().split(/\s+/).filter(Boolean).length;
 }
@@ -262,6 +274,8 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
   const [activeTab, setActiveTab] = useState<'cola' | 'revision' | 'archivados' | 'publicados'>('cola');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showPromptId, setShowPromptId] = useState<string | null>(null);
+  const [originFilter, setOriginFilter] = useState<'all' | 'radar_diario' | 'manual'>('all');
+  const [inlineObsById, setInlineObsById] = useState<Record<string, string>>({});
 
   // Encargo profesional (Etapa 0)
   const [urlPieza, setUrlPieza] = useState('');
@@ -611,6 +625,36 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
     }
   }
 
+  async function handleAddInlineObservation(ejecucionId: string) {
+    const observacion = (inlineObsById[ejecucionId] ?? '').trim();
+    if (observacion.length < 5) {
+      setErrorMsg('Escribí al menos 5 caracteres para agregar una indicación antes de la Tarea 2.');
+      return;
+    }
+    setBusy(true);
+    setErrorMsg('');
+    setStatusMsg('Guardando indicación para la próxima corrida de Antigravity…');
+    try {
+      const res = await fetch(`/api/admin/pipeline/${encodeURIComponent(ejecucionId)}/archive`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'annotate', observacion }),
+      });
+      const body = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setErrorMsg(body.error || 'No se pudo guardar la indicación.');
+        return;
+      }
+      setInlineObsById((prev) => ({ ...prev, [ejecucionId]: '' }));
+      setStatusMsg('Indicación agregada al encargo. La Tarea 2 la tomará automáticamente.');
+      await loadPipeline();
+    } catch {
+      setErrorMsg('Error de red al guardar la indicación.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleCopyPrompt(snap: ExecutionSnapshot) {
     const prompt = buildAntigravityPrompt(snap);
     setShowPromptId(snap.execution.id);
@@ -707,6 +751,13 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
   const concentration = data?.concentration ?? null;
   const anyQuotaWarning = (data?.quotas ?? []).some((q) => Boolean(q.warning) || q.exhausted || !q.configured);
 
+  const radarInQueue = queueItems.filter((s) => readOrigen(s.execution.encuadre) === 'radar_diario').length;
+  const radarReady = readyItems.filter((s) => readOrigen(s.execution.encuadre) === 'radar_diario').length;
+  const matchesOriginFilter = (s: ExecutionSnapshot) =>
+    originFilter === 'all' ? true : readOrigen(s.execution.encuadre) === originFilter;
+  const visibleQueueItems = queueItems.filter(matchesOriginFilter);
+  const visibleReadyItems = readyItems.filter(matchesOriginFilter);
+
   return (
     <section className="pipeline-shell" aria-label="Panel editorial híbrido">
       <div className="panel hybrid-hero">
@@ -720,9 +771,33 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
             </p>
           </div>
           <div className="pipeline-flags">
-            <span className="admin-pill published">Cola Híbrida activa</span>
-            <span className="admin-pill">Crons: {data?.jobsEnabled ? 'ON' : 'OFF'}</span>
-            <span className="admin-pill">Auto-lectura: {data?.lecturaAutomatica ? 'ON' : 'OFF'}</span>
+            <span className="admin-pill published">Radar + Redacción Automática</span>
+            <span className="admin-pill">Crons Vercel: {data?.jobsEnabled ? 'ON' : 'OFF'}</span>
+            <button
+              type="button"
+              className="secondary"
+              disabled={loading || busy}
+              onClick={() => void loadPipeline()}
+            >
+              {loading ? 'Actualizando…' : '↻ Actualizar bandeja'}
+            </button>
+          </div>
+        </div>
+
+        <div className="hybrid-cycle-card">
+          <div className="hybrid-cycle-step">
+            <span className="admin-pill published">Tarea 1 · Radar Diario (5 notas)</span>
+            <p>
+              Busca las 5 noticias más destacadas y polémicas del día respetando el cupo &lt;40 % por medio y las deja en{' '}
+              <strong>En cola · Antigravity</strong> ({radarInQueue} en cola de radar). Podés agregar indicaciones o descartar cualquiera antes de la hora siguiente.
+            </p>
+          </div>
+          <div className="hybrid-cycle-step">
+            <span className="admin-pill approved">Tarea 2 · Redacción + Auditoría (+1 hora)</span>
+            <p>
+              Verifica fuentes primarias oficiales y deja los borradores validados en{' '}
+              <strong>Listos para aprobar</strong> ({radarReady} de radar esperando tu firma). Nada se publica sin tu aprobación.
+            </p>
           </div>
         </div>
 
@@ -1018,17 +1093,47 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
 
       {loading && <p className="panel">Cargando estado del sistema híbrido…</p>}
 
+      {(activeTab === 'cola' || activeTab === 'revision') && (
+        <div className="hybrid-filter-row" role="group" aria-label="Filtrar por origen">
+          <span className="source-meta">Origen:</span>
+          <button
+            type="button"
+            className={`hybrid-focus-chip ${originFilter === 'all' ? 'selected' : ''}`}
+            onClick={() => setOriginFilter('all')}
+          >
+            Todas
+          </button>
+          <button
+            type="button"
+            className={`hybrid-focus-chip ${originFilter === 'radar_diario' ? 'selected' : ''}`}
+            onClick={() => setOriginFilter('radar_diario')}
+          >
+            Radar Diario
+          </button>
+          <button
+            type="button"
+            className={`hybrid-focus-chip ${originFilter === 'manual' ? 'selected' : ''}`}
+            onClick={() => setOriginFilter('manual')}
+          >
+            Encargos manuales
+          </button>
+        </div>
+      )}
+
       {activeTab === 'cola' && (
         <div className="pipeline-card-list">
-          {queueItems.length === 0 ? (
+          {visibleQueueItems.length === 0 ? (
             <p className="panel">
-              No hay encargos esperando en cola. Cargá uno arriba con &ldquo;Guardar en cola&rdquo; o recuperá un caso desde &ldquo;Archivados&rdquo;.
+              No hay encargos esperando en esta vista. Cuando la Tarea 1 (Radar Diario) corra o cuando guardes un encargo manual arriba, aparecerán acá.
             </p>
           ) : (
-            queueItems.map((snap) => {
+            visibleQueueItems.map((snap) => {
               const ex = snap.execution;
               const enfoque = readEnfoque(ex.encuadre);
               const isHigh = readPrioridad(ex.encuadre) === 'alta';
+              const origen = readOrigen(ex.encuadre);
+              const loteFecha = readLoteFecha(ex.encuadre);
+              const motivoSeleccion = readMotivoSeleccion(ex.encuadre);
               const isPaused = Boolean(ex.pausa_clave_rol);
               const promptPreview = buildAntigravityPrompt(snap);
 
@@ -1038,6 +1143,11 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
                     <span className={`admin-pill ${isPaused ? 'rejected' : 'pending'}`}>
                       {STATE_LABELS[ex.estado] ?? ex.estado}
                     </span>
+                    {origen === 'radar_diario' && (
+                      <span className="admin-pill published">
+                        Radar Diario{loteFecha ? ` · ${loteFecha}` : ''}
+                      </span>
+                    )}
                     {isHigh && <span className="admin-pill rejected">Prioridad alta</span>}
                     {ex.genero && <span className="admin-pill formato">{ex.genero}</span>}
                     {isPaused && <span className="admin-pill rejected">Pausa API: {ex.pausa_clave_rol}</span>}
@@ -1049,6 +1159,12 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
                     <a href={ex.url_canonica} target="_blank" rel="noreferrer noopener">Abrir pieza original</a>
                   </p>
 
+                  {motivoSeleccion && (
+                    <div className="hybrid-radar-note">
+                      <strong>Por qué la seleccionó el Radar Diario:</strong> {motivoSeleccion}
+                    </div>
+                  )}
+
                   {enfoque.length > 0 && (
                     <div className="hybrid-chip-row">
                       {enfoque.map((e) => (
@@ -1059,7 +1175,7 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
 
                   {ex.observaciones_editor.length > 0 && (
                     <div className="pipeline-notes-box">
-                      <strong>Tus observaciones editoriales:</strong>
+                      <strong>Indicaciones para la Tarea 2:</strong>
                       <ul>
                         {ex.observaciones_editor.map((obs, idx) => (
                           <li key={idx}>{obs}</li>
@@ -1067,6 +1183,24 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
                       </ul>
                     </div>
                   )}
+
+                  <div className="hybrid-inline-annotate">
+                    <input
+                      type="text"
+                      aria-label="Agregar indicación para la Tarea 2"
+                      placeholder="Agregar indicación u observación antes de que redacte Tarea 2…"
+                      value={inlineObsById[ex.id] ?? ''}
+                      onChange={(e) => setInlineObsById((prev) => ({ ...prev, [ex.id]: e.target.value }))}
+                    />
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={busy}
+                      onClick={() => void handleAddInlineObservation(ex.id)}
+                    >
+                      Guardar indicación
+                    </button>
+                  </div>
 
                   {ex.fuentes_editor.length > 0 && (
                     <p className="source-meta">
@@ -1144,13 +1278,15 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
 
       {activeTab === 'revision' && (
         <div className="pipeline-card-list">
-          {readyItems.length === 0 ? (
+          {visibleReadyItems.length === 0 ? (
             <p className="panel">
-              No hay borradores esperando aprobación. Cuando Antigravity o el pipeline validen un borrador, aparecerá acá listo para publicar.
+              No hay borradores esperando aprobación en esta vista. Cuando la Tarea 2 o Antigravity validen un borrador, aparecerá acá listo para publicar.
             </p>
           ) : (
-            readyItems.map((snap) => {
+            visibleReadyItems.map((snap) => {
               const ex = snap.execution;
+              const origen = readOrigen(ex.encuadre);
+              const loteFecha = readLoteFecha(ex.encuadre);
               const latestDraft = snap.borradores[snap.borradores.length - 1];
               const latestAudit = snap.auditorias[snap.auditorias.length - 1];
               const libro = snap.controles?.libro ?? [];
@@ -1168,6 +1304,11 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
                     <span className={`admin-pill ${ex.estado === 'pendiente_humano' ? 'approved' : 'pending'}`}>
                       {STATE_LABELS[ex.estado] ?? ex.estado}
                     </span>
+                    {origen === 'radar_diario' && (
+                      <span className="admin-pill published">
+                        Radar Diario{loteFecha ? ` · ${loteFecha}` : ''}
+                      </span>
+                    )}
                     {latestDraft && <span className="admin-pill formato">{latestDraft.formato}</span>}
                     {ex.genero && <span className="admin-pill formato">{ex.genero}</span>}
                     <span className="admin-pill">Ciclo {ex.ciclos}/3</span>
@@ -1350,6 +1491,14 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
                         onClick={() => void handleReject(ex.id, 'api_redactor')}
                       >
                         Reintentar Redactor con API
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy}
+                        onClick={() => void handleArchiveAction(ex.id, 'discard')}
+                      >
+                        No publicar (archivar)
                       </button>
                     </div>
                   </div>

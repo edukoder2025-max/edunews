@@ -1,5 +1,6 @@
 import { requireAdmin } from '../../../../../../lib/admin-auth';
 import {
+  appendObservationToExecution,
   discardPipelineExecution,
   requeueExecutionToAntigravity,
 } from '../../../../../../lib/pipeline/orchestrator';
@@ -26,22 +27,26 @@ export async function POST(
   const { id } = await context.params;
   if (!id || id.length > 80) return json(400, { error: 'invalid_execution_id' });
 
-  let body: { action?: unknown; motivo?: unknown } = {};
+  let body: { action?: unknown; motivo?: unknown; observacion?: unknown } = {};
   try {
-    body = (await request.json()) as { action?: unknown; motivo?: unknown };
+    body = (await request.json()) as { action?: unknown; motivo?: unknown; observacion?: unknown };
   } catch {
     body = {};
   }
 
-  const action = body.action === 'requeue' ? 'requeue' : 'discard';
+  const action =
+    body.action === 'requeue' ? 'requeue' : body.action === 'annotate' ? 'annotate' : 'discard';
   const motivo = typeof body.motivo === 'string' ? body.motivo : undefined;
+  const observacion = typeof body.observacion === 'string' ? body.observacion : '';
 
   try {
     const repo = createSupabasePipelineRepository();
     const res =
       action === 'requeue'
         ? await requeueExecutionToAntigravity(id, { repo, env: process.env })
-        : await discardPipelineExecution({ ejecucionId: id, motivo }, { repo, env: process.env });
+        : action === 'annotate'
+          ? await appendObservationToExecution({ ejecucionId: id, observacion }, { repo, env: process.env })
+          : await discardPipelineExecution({ ejecucionId: id, motivo }, { repo, env: process.env });
 
     if (!res.ok || !res.execution) {
       return json(res.execution ? 409 : 404, { ok: false, error: res.error || 'archive_action_failed', execution: res.execution });

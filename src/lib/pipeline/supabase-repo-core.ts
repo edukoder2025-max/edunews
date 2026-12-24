@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { PublishedOutletWindowRecord } from '../editorial-concentration';
 import type { ControlesResult } from './controles';
 import type {
   FullExecutionSnapshot,
@@ -8,7 +9,8 @@ import type {
   StoredExecutionRecord,
   StoredNotaHumanaRecord,
 } from './orchestrator';
-import type { AnalistaOutput, AuditorOutput, RedactorDraft } from './schemas';
+import type { PreflightCachedMatch } from './preflight';
+import type { AnalistaOutput, AuditorOutput, EstadoPipeline, RedactorDraft } from './schemas';
 
 export const EXECUTION_SELECT_COLS =
   'id,slug_informe,estado,etapa,ciclos,url_pieza,url_canonica,url_hash,medio,medio_slug,publicado_segun_medio,visto_por_sistema,observaciones_editor,citas_editor,fuentes_editor,genero,titular_pieza,encuadre,lectura_automatica,robots_permitido,tokens_por_clave,errores,motivo_cierre,pausa_clave_rol,pausa_motivo,informe_id,aprobado_por,aprobado_en,creado_en,actualizado_en';
@@ -23,6 +25,87 @@ export type PipelineSharedRepo = Pick<
   | 'saveAuditoria'
   | 'addHumanNote'
 >;
+
+export async function listRecentPublishedOutletsFromClient(
+  db: SupabaseClient,
+  days = 30,
+): Promise<PublishedOutletWindowRecord[]> {
+  const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  const { data: pubRows, error } = await db
+    .from('informes')
+    .select('id,publicado_en,creado_en')
+    .eq('estado', 'published')
+    .gte('publicado_en', cutoff)
+    .limit(500);
+  if (error || !pubRows?.length) return [];
+  const ids = pubRows.map((r) => String(r.id));
+  const { data: covRows } = await db
+    .from('fuentes_informe')
+    .select('informe_id,organismo_o_medio')
+    .eq('clase', 'cobertura_analizada')
+    .in('informe_id', ids);
+  const byId = new Map<string, string[]>();
+  for (const c of covRows ?? []) {
+    const key = String(c.informe_id);
+    const list = byId.get(key) ?? [];
+    list.push(String(c.organismo_o_medio));
+    byId.set(key, list);
+  }
+  return pubRows.map((r) => ({
+    id: String(r.id),
+    publishedAt: typeof r.publicado_en === 'string' ? r.publicado_en : String(r.creado_en),
+    outlets: byId.get(String(r.id)) ?? [],
+  }));
+}
+
+export async function findCachedByUrlHashFromClient(
+  db: SupabaseClient,
+  urlHash: string,
+): Promise<PreflightCachedMatch | null> {
+  const { data, error } = await db
+    .from('pipeline_ejecuciones')
+    .select('id,estado,actualizado_en')
+    .eq('url_hash', urlHash)
+    .in('estado', [
+      'tema_cargado',
+      'preflight_ok',
+      'analizado',
+      'verificado',
+      'redactado',
+      'auditado',
+      'pendiente_humano',
+      'publicado',
+      'sin_base',
+      'sin_hallazgos',
+      'descartado_por_genero',
+    ])
+    .order('actualizado_en', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error || !data) return null;
+  return {
+    ejecucionId: String(data.id),
+    estado: data.estado as EstadoPipeline,
+    updatedAt: String(data.actualizado_en),
+  };
+}
+
+export async function createExecutionFromClient(
+  db: SupabaseClient,
+  input: Omit<StoredExecutionRecord, 'id' | 'creado_en' | 'actualizado_en'>,
+): Promise<StoredExecutionRecord> {
+  const { data, error } = await db
+    .from('pipeline_ejecuciones')
+    .insert(input)
+    .select(EXECUTION_SELECT_COLS)
+    .single();
+  if (error || !data) {
+    throw new Error(
+      `pipeline_create_execution_failed: ${error?.code ?? 'no_data'} ${error?.message ?? ''}`.trim(),
+    );
+  }
+  return data as unknown as StoredExecutionRecord;
+}
 
 export function createPipelineSharedRepo(db: SupabaseClient): PipelineSharedRepo {
   return {

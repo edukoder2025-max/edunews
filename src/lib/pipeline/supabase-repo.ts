@@ -13,7 +13,12 @@ import type {
 } from './orchestrator';
 import type { PreflightCachedMatch } from './preflight';
 import type { EstadoPipeline, PipelineRol } from './schemas';
-import { createPipelineSharedRepo, EXECUTION_SELECT_COLS } from './supabase-repo-core';
+import {
+  createPipelineSharedRepo,
+  EXECUTION_SELECT_COLS,
+  findCachedByUrlHashFromClient,
+  listRecentPublishedOutletsFromClient,
+} from './supabase-repo-core';
 
 export function createSupabasePipelineRepository(): PipelineRepository {
   const db = createAdminSupabaseClient();
@@ -48,32 +53,7 @@ export function createSupabasePipelineRepository(): PipelineRepository {
     },
 
     async listRecentPublishedOutlets(days = 30): Promise<PublishedOutletWindowRecord[]> {
-      const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
-      const { data: pubRows, error } = await db
-        .from('informes')
-        .select('id,publicado_en,creado_en')
-        .eq('estado', 'published')
-        .gte('publicado_en', cutoff)
-        .limit(500);
-      if (error || !pubRows?.length) return [];
-      const ids = pubRows.map((r) => String(r.id));
-      const { data: covRows } = await db
-        .from('fuentes_informe')
-        .select('informe_id,organismo_o_medio')
-        .eq('clase', 'cobertura_analizada')
-        .in('informe_id', ids);
-      const byId = new Map<string, string[]>();
-      for (const c of covRows ?? []) {
-        const key = String(c.informe_id);
-        const list = byId.get(key) ?? [];
-        list.push(String(c.organismo_o_medio));
-        byId.set(key, list);
-      }
-      return pubRows.map((r) => ({
-        id: String(r.id),
-        publishedAt: typeof r.publicado_en === 'string' ? r.publicado_en : String(r.creado_en),
-        outlets: byId.get(String(r.id)) ?? [],
-      }));
+      return listRecentPublishedOutletsFromClient(db, days);
     },
 
     async listRecentAperturas(limit = 30): Promise<string[]> {
@@ -81,30 +61,7 @@ export function createSupabasePipelineRepository(): PipelineRepository {
     },
 
     async findCachedByUrlHash(urlHash: string): Promise<PreflightCachedMatch | null> {
-      const { data, error } = await db
-        .from('pipeline_ejecuciones')
-        .select('id,estado,actualizado_en')
-        .eq('url_hash', urlHash)
-        .in('estado', [
-          'analizado',
-          'verificado',
-          'redactado',
-          'auditado',
-          'pendiente_humano',
-          'publicado',
-          'sin_base',
-          'sin_hallazgos',
-          'descartado_por_genero',
-        ])
-        .order('actualizado_en', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      if (error || !data) return null;
-      return {
-        ejecucionId: String(data.id),
-        estado: data.estado as EstadoPipeline,
-        updatedAt: String(data.actualizado_en),
-      };
+      return findCachedByUrlHashFromClient(db, urlHash);
     },
 
     async createExecution(input): Promise<StoredExecutionRecord> {

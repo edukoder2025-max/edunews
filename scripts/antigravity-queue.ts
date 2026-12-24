@@ -1,13 +1,23 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { computeOutletDistribution } from '../src/lib/editorial-concentration';
 import { extraerApertura } from '../src/lib/editorial-validator';
 import {
+  enqueuePipelineTopic,
+  type FullExecutionSnapshot,
+  type PipelineRepository,
+  type StoredExecutionRecord,
+} from '../src/lib/pipeline/orchestrator';
+import { CURATED_OUTLETS } from '../src/lib/pipeline/preflight';
+import {
+  createExecutionFromClient,
   createPipelineSharedRepo,
   EXECUTION_SELECT_COLS,
+  findCachedByUrlHashFromClient,
+  listRecentPublishedOutletsFromClient,
 } from '../src/lib/pipeline/supabase-repo-core';
 import { validateAndApplyWorkerResult } from '../src/lib/pipeline/worker-submit';
-import type { PipelineRepository } from '../src/lib/pipeline/orchestrator';
 
 function loadLocalEnvIfNeeded(): void {
   const candidates = ['.env.local', '.env'];
@@ -44,24 +54,16 @@ function getSupabaseClient(): SupabaseClient {
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
-function createWorkerRepo(db: SupabaseClient): Pick<
-  PipelineRepository,
-  | 'listRecentAperturas'
-  | 'getExecutionFull'
-  | 'saveAfirmaciones'
-  | 'saveVerificationArtifacts'
-  | 'saveBorradorVersion'
-  | 'saveAuditoria'
-  | 'updateExecution'
-> {
+function createWorkerRepo(db: SupabaseClient): PipelineRepository {
   const shared = createPipelineSharedRepo(db);
   return {
-    getExecutionFull: shared.getExecutionFull,
-    saveAfirmaciones: shared.saveAfirmaciones,
-    saveVerificationArtifacts: shared.saveVerificationArtifacts,
-    saveBorradorVersion: shared.saveBorradorVersion,
-    saveAuditoria: shared.saveAuditoria,
-    updateExecution: shared.updateExecution,
+    async countTodayByRole() {
+      return 0;
+    },
+    async recordCall() {},
+    async listRecentPublishedOutlets(days = 30) {
+      return listRecentPublishedOutletsFromClient(db, days);
+    },
     async listRecentAperturas(limit = 30): Promise<string[]> {
       const { data } = await db
         .from('informes')
@@ -77,7 +79,69 @@ function createWorkerRepo(db: SupabaseClient): Pick<
       }
       return out;
     },
+    async findCachedByUrlHash(urlHash: string) {
+      return findCachedByUrlHashFromClient(db, urlHash);
+    },
+    async createExecution(input): Promise<StoredExecutionRecord> {
+      return createExecutionFromClient(db, input);
+    },
+    updateExecution: shared.updateExecution,
+    getExecutionFull: shared.getExecutionFull,
+    async listExecutions(): Promise<FullExecutionSnapshot[]> {
+      const { data } = await db
+        .from('pipeline_ejecuciones')
+        .select('id')
+        .order('actualizado_en', { ascending: false })
+        .limit(80);
+      if (!data) return [];
+      const res = await Promise.all(data.map((r) => shared.getExecutionFull(String(r.id))));
+      return res.filter((s): s is FullExecutionSnapshot => s !== null);
+    },
+    saveAfirmaciones: shared.saveAfirmaciones,
+    saveVerificationArtifacts: shared.saveVerificationArtifacts,
+    saveBorradorVersion: shared.saveBorradorVersion,
+    saveAuditoria: shared.saveAuditoria,
+    addHumanNote: shared.addHumanNote,
+    async publishToInformes() {
+      throw new Error('La publicación en /informes requiere aprobación humana nominal desde /admin.');
+    },
   };
+}
+
+async function cmdOutlets(db: SupabaseClient): Promise<void> {
+  const recent = await listRecentPublishedOutletsFromClient(db, 30);
+  const distribution = computeOutletDistribution(recent);
+  const { data: queuedRows } = await db
+    .from('pipeline_ejecuciones')
+    .select('id,medio,url_canonica,titular_pieza,encuadre,creado_en')
+    .in('estado', ['tema_cargado', 'pendiente_humano', 'necesita_humano'])
+    .order('creado_en', { ascending: false })
+    .limit(50);
+
+  console.log(
+    JSON.stringify(
+      {
+        curatedOutlets: CURATED_OUTLETS.map((o) => ({
+          name: o.name,
+          slug: o.slug,
+          country: o.country,
+          url: o.url,
+          host: o.host,
+        })),
+        concentration30d: distribution,
+        activeQueueOrReview: (queuedRows ?? []).map((r) => ({
+          id: r.id,
+          medio: r.medio,
+          url_canonica: r.url_canonica,
+          titular_pieza: r.titular_pieza,
+          origen: (r.encuadre as Record<string, unknown>)?.origen ?? 'manual',
+          lote_fecha: (r.encuadre as Record<string, unknown>)?.lote_fecha ?? null,
+        })),
+      },
+      null,
+      2,
+    ),
+  );
 }
 
 async function cmdList(db: SupabaseClient): Promise<void> {
@@ -93,22 +157,26 @@ async function cmdList(db: SupabaseClient): Promise<void> {
   const items = await Promise.all((data ?? []).map((row) => shared.getExecutionFull(String(row.id))));
   const clean = items
     .filter((item): item is NonNullable<typeof item> => Boolean(item))
-    .map((item) => ({
-      ejecucionId: item.execution.id,
-      estado: item.execution.estado,
-      medio: item.execution.medio,
-      url_canonica: item.execution.url_canonica,
-      publicado_segun_medio: item.execution.publicado_segun_medio,
-      titular_pieza: item.execution.titular_pieza,
-      enfoque_profesional:
-        Array.isArray((item.execution.encuadre as Record<string, unknown>)?.enfoque_profesional)
-          ? (item.execution.encuadre as Record<string, unknown>).enfoque_profesional
-          : [],
-      observaciones_editor: item.execution.observaciones_editor,
-      citas_editor: item.execution.citas_editor,
-      fuentes_editor: item.execution.fuentes_editor,
-      notas_humanas: item.notas_humanas,
-    }));
+    .map((item) => {
+      const enc = (item.execution.encuadre ?? {}) as Record<string, unknown>;
+      return {
+        ejecucionId: item.execution.id,
+        estado: item.execution.estado,
+        origen: typeof enc.origen === 'string' ? enc.origen : 'manual',
+        lote_fecha: typeof enc.lote_fecha === 'string' ? enc.lote_fecha : null,
+        motivo_seleccion: typeof enc.motivo_seleccion === 'string' ? enc.motivo_seleccion : null,
+        prioridad: enc.prioridad === 'alta' ? 'alta' : 'normal',
+        medio: item.execution.medio,
+        url_canonica: item.execution.url_canonica,
+        publicado_segun_medio: item.execution.publicado_segun_medio,
+        titular_pieza: item.execution.titular_pieza,
+        enfoque_profesional: Array.isArray(enc.enfoque_profesional) ? enc.enfoque_profesional : [],
+        observaciones_editor: item.execution.observaciones_editor,
+        citas_editor: item.execution.citas_editor,
+        fuentes_editor: item.execution.fuentes_editor,
+        notas_humanas: item.notas_humanas,
+      };
+    });
 
   console.log(JSON.stringify({ total: clean.length, cola: clean }, null, 2));
 }
@@ -124,12 +192,67 @@ async function cmdShow(db: SupabaseClient, id: string): Promise<void> {
   console.log(JSON.stringify(snap, null, 2));
 }
 
+async function cmdEnqueue(db: SupabaseClient, jsonPath: string): Promise<void> {
+  const raw = readFileSync(resolve(process.cwd(), jsonPath), 'utf8');
+  const parsed = JSON.parse(raw) as unknown;
+  const rawItems: unknown[] = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === 'object' && Array.isArray((parsed as { items?: unknown }).items)
+      ? ((parsed as { items: unknown[] }).items)
+      : [parsed];
+
+  if (rawItems.length === 0 || rawItems.length > 10) {
+    throw new Error(`El archivo debe contener entre 1 y 10 encargos (recibidos: ${rawItems.length}).`);
+  }
+
+  const repo = createWorkerRepo(db);
+  const results: Array<{
+    url: string;
+    ok: boolean;
+    cachedHit: boolean;
+    ejecucionId: string | null;
+    estado: string | null;
+    error?: string;
+    warnings: string[];
+  }> = [];
+
+  for (const item of rawItems) {
+    const out = await enqueuePipelineTopic(item, { repo, env: process.env });
+    results.push({
+      url: out.execution?.url_canonica ?? String((item as { url?: unknown })?.url ?? ''),
+      ok: out.ok,
+      cachedHit: Boolean(out.cachedHit),
+      ejecucionId: out.execution?.id ?? null,
+      estado: out.execution?.estado ?? null,
+      ...(out.error ? { error: out.error } : {}),
+      warnings: out.warnings,
+    });
+  }
+
+  console.log(
+    JSON.stringify(
+      {
+        procesados: results.length,
+        encolados_nuevos: results.filter((r) => r.ok && !r.cachedHit).length,
+        duplicados_omitidos: results.filter((r) => r.ok && r.cachedHit).length,
+        rechazados: results.filter((r) => !r.ok).length,
+        resultados: results,
+      },
+      null,
+      2,
+    ),
+  );
+  if (results.every((r) => !r.ok)) {
+    process.exitCode = 1;
+  }
+}
+
 async function cmdApply(db: SupabaseClient, jsonPath: string, dryRun: boolean): Promise<void> {
   const raw = readFileSync(resolve(process.cwd(), jsonPath), 'utf8');
   const parsed = JSON.parse(raw) as unknown;
   const repo = createWorkerRepo(db);
   const res = await validateAndApplyWorkerResult(parsed, {
-    repo: repo as PipelineRepository,
+    repo,
     dryRun,
   });
   console.log(JSON.stringify(res, null, 2));
@@ -145,8 +268,10 @@ async function main(): Promise<void> {
       [
         'Uso: npx tsx scripts/antigravity-queue.ts <comando> [arg]',
         'Comandos:',
+        '  outlets              Lista medios curados, cupo 40% en 30d y encargos activos (para Radar Diario)',
+        '  enqueue <file.json>  Ejecuta preflight Etapa 0 y guarda 1..5 encargos en tema_cargado',
         '  list                 Lista encargos pendientes en tema_cargado / necesita_humano',
-        '  show <ejecucionId>   Muestra el detalle completo y notas humanas del encargo',
+        '  show <ejecucionId>   Muestra el detalle completo, enfoque y notas humanas del encargo',
         '  validate <file.json> Valida en seco fuentes HTTP 200, citas, cifras, validador y Auditora',
         '  submit <file.json>   Valida y guarda en Supabase pasando el encargo a pendiente_humano',
       ].join('\n'),
@@ -155,6 +280,15 @@ async function main(): Promise<void> {
   }
 
   const db = getSupabaseClient();
+  if (subcmd === 'outlets') {
+    await cmdOutlets(db);
+    return;
+  }
+  if (subcmd === 'enqueue') {
+    if (!arg) throw new Error('Falta <file.json>');
+    await cmdEnqueue(db, arg);
+    return;
+  }
   if (subcmd === 'list') {
     await cmdList(db);
     return;

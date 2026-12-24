@@ -1092,6 +1092,43 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--orange); outlin
   color: #fff;
   border-color: var(--ink);
 }
+.hybrid-cycle-card {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #faf7f1;
+}
+.hybrid-cycle-step { display: grid; gap: 6px; align-content: start; }
+.hybrid-cycle-step p { margin: 0; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.hybrid-filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.hybrid-radar-note {
+  padding: 10px 12px;
+  border-left: 3px solid var(--orange);
+  background: #fff8ed;
+  border-radius: 6px;
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.hybrid-inline-annotate {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+}
+.hybrid-inline-annotate input {
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid #c6c1b7;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+}
+@media (max-width: 640px) {
+  .hybrid-inline-annotate { grid-template-columns: 1fr; }
+}
 .pipeline-card-list { display: grid; gap: 16px; }
 .pipeline-card { display: grid; gap: 14px; }
 .pipeline-audit-box,

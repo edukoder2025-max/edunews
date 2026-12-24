@@ -26,11 +26,31 @@ Ningún informe puede entrar a `pendiente_humano` si no supera exactamente las m
 6. **Notas humanas acumuladas**:
    - Si la ejecución tiene entradas en `notas_humanas` (devuelta desde `/admin`), cada observación humana es obligatoria al rehacer el borrador.
 
-## 2. Comandos CLI de la cola híbrida
+## 2. Comandos CLI de la cola híbrida y flujo en 2 tareas automáticas
 
 Requiere `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY` en entorno o `.env.local`.
 
+### Flujo automático en 2 etapas (Radar Diario + Redactor/Auditoría +1h)
+
+1. **Tarea 1 — Radar Diario (5 noticias destacadas y polémicas del día):**
+   - Consulta `npx tsx scripts/antigravity-queue.ts outlets` para conocer los medios curados (`feeds.json`), la concentración de los últimos 30 días (límite duro 40 %) y lo que ya está en cola.
+   - Busca 5 noticias destacadas/polémicas del día en esos medios curados (priorizando hechos contrastables con normas, decretos, fallos o estadísticas públicas y distribuyendo entre distintos medios para no acercarse al 40 %).
+   - Guarda un JSON (máx. 5 ítems) con `origen: "radar_diario"`, `lote_fecha: "YYYY-MM-DD"`, `motivo_seleccion`, `titular_orientativo`, `observaciones`, `enfoque_profesional` —sin copiar cuerpos de noticias ajenas— y ejecuta:
+     `npx tsx scripts/antigravity-queue.ts enqueue <lote-radar.json>`
+   - Todas quedan visibles en `/admin` bajo **En cola · Antigravity** (donde el editor humano puede sumar indicaciones o descartar alguna durante la hora intermedia).
+
+2. **Tarea 2 — Redacción y Auditoría (+1 hora después):**
+   - Consulta `npx tsx scripts/antigravity-queue.ts list` (toma lo que quedó en `tema_cargado`, respetando `notas_humanas` y cualquier observación agregada desde `/admin`).
+   - Por cada ítem, verifica la fuente primaria oficial real (HTTP 200), redacta y audita el JSON, lo comprueba con `validate` y lo sube con `submit`.
+   - Todo lo aprobado por controles pasa a **Listos para aprobar** (`pendiente_humano`); nunca se publica automáticamente.
+
 ```bash
+# 0. Consultar medios curados, concentración 30d y encargos activos (Tarea 1)
+npx tsx scripts/antigravity-queue.ts outlets
+
+# 0b. Encolar lote de hasta 5 noticias seleccionadas pasando preflight Etapa 0 (Tarea 1)
+npx tsx scripts/antigravity-queue.ts enqueue docs/ejemplo-lote.json
+
 # 1. Ver encargos pendientes en cola (estado: tema_cargado o necesita_humano)
 npx tsx scripts/antigravity-queue.ts list
 

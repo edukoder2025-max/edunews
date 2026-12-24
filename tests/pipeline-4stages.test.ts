@@ -11,6 +11,7 @@ import {
 } from '../src/lib/pipeline/gemini-roles';
 import {
   advancePipelineOneStage,
+  appendObservationToExecution,
   approveExecutionAndPublish,
   discardPipelineExecution,
   enqueuePipelineTopic,
@@ -1433,5 +1434,30 @@ describe('Pipeline de 4 etapas (100% mockeado, sin red real)', () => {
     );
     assert.equal(discarded.ok, true);
     assert.equal(discarded.execution?.estado, 'descartado');
+
+    // Radar diario: guarda origen, lote_fecha y motivo_seleccion; appendObservationToExecution suma indicación previa a Tarea 2.
+    const radar = await enqueuePipelineTopic(
+      {
+        url: 'https://www.infobae.com/economia/2026/12/24/nota-radar-ejemplo/',
+        medio: 'Infobae',
+        publicado_segun_medio: '2026-12-24',
+        origen: 'radar_diario',
+        lote_fecha: '2026-12-24',
+        motivo_seleccion: 'Afirma recorte inmediato sin citar el decreto reglamentario.',
+        titular_orientativo: 'Nota radar económica del día',
+        enfoque_profesional: ['Cifras, plazos y montos exactos'],
+      },
+      { repo, env: BASE_ENV, skipDnsLookup: true },
+    );
+    assert.equal(radar.ok, true);
+    assert.equal((radar.execution?.encuadre as Record<string, unknown>).origen, 'radar_diario');
+    assert.equal((radar.execution?.encuadre as Record<string, unknown>).lote_fecha, '2026-12-24');
+
+    const annotated = await appendObservationToExecution(
+      { ejecucionId: radar.execution!.id, observacion: 'Revisar también el anexo presupuestario oficial.' },
+      { repo, env: BASE_ENV },
+    );
+    assert.equal(annotated.ok, true);
+    assert.ok(annotated.execution?.observaciones_editor.some((o) => o.includes('anexo presupuestario oficial')));
   });
 });

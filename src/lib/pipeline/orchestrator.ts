@@ -221,6 +221,7 @@ function reconstructInputFromExecution(execution: StoredExecutionRecord) {
     ? rawEnc.enfoque_profesional.filter((x): x is string => typeof x === 'string')
     : [];
   const prioridad = rawEnc.prioridad === 'alta' ? ('alta' as const) : ('normal' as const);
+  const origen = rawEnc.origen === 'radar_diario' ? ('radar_diario' as const) : ('manual' as const);
   return {
     url: execution.url_pieza,
     medio: execution.medio,
@@ -231,6 +232,9 @@ function reconstructInputFromExecution(execution: StoredExecutionRecord) {
     ...(execution.titular_pieza ? { titular_orientativo: execution.titular_pieza } : {}),
     enfoque_profesional: enfoque,
     prioridad,
+    origen,
+    ...(typeof rawEnc.motivo_seleccion === 'string' ? { motivo_seleccion: rawEnc.motivo_seleccion } : {}),
+    ...(typeof rawEnc.lote_fecha === 'string' ? { lote_fecha: rawEnc.lote_fecha } : {}),
   };
 }
 
@@ -1244,8 +1248,13 @@ export async function enqueuePipelineTopic(
 
   const hybridEncuadre: Record<string, unknown> = {
     modo: 'antigravity_hibrido',
+    origen: input.origen ?? 'manual',
     enfoque_profesional: input.enfoque_profesional ?? [],
     prioridad: input.prioridad ?? 'normal',
+    ...(input.origen === 'radar_diario'
+      ? { lote_fecha: input.lote_fecha ?? preflight.vistoPorSistema.slice(0, 10) }
+      : {}),
+    ...(input.motivo_seleccion ? { motivo_seleccion: input.motivo_seleccion } : {}),
   };
 
   if (preflight.cachedExecution) {
@@ -1330,6 +1339,33 @@ export async function enqueuePipelineTopic(
     warnings: preflight.warnings,
     quotaWarnings,
   };
+}
+
+/** Agrega una observación del editor a un encargo aún en cola antes de que lo procese la Tarea 2. */
+export async function appendObservationToExecution(
+  params: { ejecucionId: string; observacion: string },
+  deps: PipelineRunDeps,
+): Promise<{ ok: boolean; execution: StoredExecutionRecord | null; error?: string }> {
+  const cleanObs = params.observacion.trim();
+  if (cleanObs.length < 5 || cleanObs.length > 500) {
+    return {
+      ok: false,
+      execution: null,
+      error: 'La observación debe tener entre 5 y 500 caracteres.',
+    };
+  }
+  const snapshot = await deps.repo.getExecutionFull(params.ejecucionId);
+  if (!snapshot) {
+    return { ok: false, execution: null, error: 'Ejecución no encontrada.' };
+  }
+  if (snapshot.execution.estado === 'publicado') {
+    return { ok: false, execution: snapshot.execution, error: 'No se puede modificar un informe ya publicado.' };
+  }
+  const updatedObs = Array.from(new Set([...snapshot.execution.observaciones_editor, cleanObs])).slice(0, 12);
+  const updated = await deps.repo.updateExecution(params.ejecucionId, {
+    observaciones_editor: updatedObs,
+  });
+  return { ok: true, execution: updated };
 }
 
 /** Reenvía a la cola híbrida de Antigravity cualquier ejecución no publicada (p. ej. archivada en sin_base). */

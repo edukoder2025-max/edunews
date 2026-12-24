@@ -94,6 +94,9 @@ export const PreflightInputSchema = z.object({
   titular_orientativo: z.string().trim().min(3).max(240).optional(),
   enfoque_profesional: z.array(z.string().trim().min(2).max(140)).max(8).optional().default([]),
   prioridad: z.enum(['normal', 'alta']).optional().default('normal'),
+  origen: z.enum(['manual', 'radar_diario']).optional().default('manual'),
+  motivo_seleccion: z.string().trim().min(5).max(320).optional(),
+  lote_fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
 
 export type PreflightInput = z.infer<typeof PreflightInputSchema>;
