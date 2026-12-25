@@ -62,7 +62,14 @@ En cualquier etapa con API (`analizado`, `verificado`, `redactado`, `auditado`),
 5. **Etapa 5 — Control humano y trigger SQL (`/admin` + `0006_pipeline_4_etapas.sql`):**
    - Pestañas móviles **Por decidir**, **Archivados** y **Publicados**.
    - Rechazar acumula la nota humana y reinicia desde el Redactor.
-   - Aprobar requiere nombre humano real en `aprobado_por` (`"Redacción El Irónico"` rechazado en código y en el trigger de Postgres), libro validado, hallazgos validados, fuente primaria revisada y concentración <= 40 %, aplicando `revalidatePath` bajo demanda sobre `/`, `/informes`, `/informes/[slug]` y `/sitemap.xml`.
+   - Aprobar requiere nombre humano real en `aprobado_por` (`"Redacción El Irónico"` rechazado en código y en el trigger de Postgres), libro validado, hallazgos validados, fuente primaria revisada, concentración <= 40 %, separación mínima de **24 horas entre publicaciones** y tope de **3 por semana** (`src/lib/editorial-cadence.ts`), aplicando `revalidatePath` bajo demanda sobre `/`, `/informes`, `/informes/[slug]` y `/sitemap.xml`.
+
+6. **Reglas adicionales de rigor y consistencia:**
+   - Toda acusación de error contra un medio exige transcribir la frase exacta de la pieza (`<= 15` palabras); sin cita literal no hay acusación.
+   - No se imputa al medio un error contenido en una cita de un tercero, salvo que el medio la haga suya.
+   - Todo reparo de forma o nomenclatura exige comprobar previamente la taxonomía oficial del emisor (por ejemplo, series de comunicaciones del BCRA).
+   - Si un documento o anexo clave no pudo abrirse, se intenta verificar los totales en el texto principal antes de cerrar y no se muestra la insignia `"Informe verificado"`.
+   - El titular, el resumen/bajada y el cuerpo no pueden contradecirse entre sí, ni puede titularse con `"descuido"` o `"error"` si el hallazgo es apenas `"probable"` o no está comprobado.
 
 ---
 

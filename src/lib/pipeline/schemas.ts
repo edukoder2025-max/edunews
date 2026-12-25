@@ -74,6 +74,8 @@ export const AnalistaAfirmacionSchema = z.object({
   verificable_con: z.string().trim().min(3).max(260),
 });
 
+export type AnalistaAfirmacion = z.infer<typeof AnalistaAfirmacionSchema>;
+
 export const RadarPuntajeSchema = z.object({
   verificabilidad: z.number().min(0).max(30),
   relevancia_publica: z.number().min(0).max(25),
@@ -210,12 +212,29 @@ export const VerificadorFuenteSchema = z.object({
   fecha_documento: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 });
 
+export const TaxonomiaEmisorVerificadaSchema = z.object({
+  emisor: z.string().trim().min(2).max(120),
+  fuente_url: HttpsUrlSchema,
+  criterio: z.string().trim().min(3).max(260).optional(),
+});
+
 export const VerificadorHallazgoSchema = z.object({
   tipo: z.enum(['error_factual', 'omision_relevante', 'encuadre_discutible', 'consistente']),
   afirmacion_id: z.string().trim().min(1).max(20),
+  cita_pieza: z
+    .string()
+    .trim()
+    .min(3)
+    .refine((t) => contarPalabras(t) <= 15, 'La cita literal de la pieza admite máximo 15 palabras')
+    .nullable()
+    .optional(),
   dato_correcto: z.string().trim().min(4).max(450),
   fuente_url: HttpsUrlSchema,
   gravedad: z.enum(['alta', 'media', 'baja']),
+  es_cita_de_tercero: z.boolean().optional(),
+  medio_la_hace_suya: z.boolean().optional(),
+  es_reparo_nomenclatura: z.boolean().optional(),
+  taxonomia_emisor_verificada: TaxonomiaEmisorVerificadaSchema.nullable().optional(),
 });
 
 export const VerificadorOutputSchema = z.object({
@@ -223,6 +242,8 @@ export const VerificadorOutputSchema = z.object({
   cifras: z.array(VerificadorCifraSchema).max(20).optional().default([]),
   fuentes: z.array(VerificadorFuenteSchema).max(15).optional().default([]),
   hallazgos: z.array(VerificadorHallazgoSchema).max(20).optional().default([]),
+  documento_clave_inaccesible: z.boolean().optional(),
+  documentos_inaccesibles: z.array(z.string().trim().min(2).max(200)).max(10).optional(),
   veredicto: z.enum(['con_hallazgos', 'sin_hallazgos', 'sin_base', 'fuente_no_localizada']),
 });
 

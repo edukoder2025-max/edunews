@@ -191,6 +191,14 @@ export function createPipelineSharedRepo(db: SupabaseClient): PipelineSharedRepo
         motivo_invalidacion: typeof r.motivo_invalidacion === 'string' ? r.motivo_invalidacion : null,
       }));
 
+      const enc = (execution.encuadre ?? {}) as Record<string, unknown>;
+      const docsInaccesibles = Array.isArray(enc.documentos_inaccesibles)
+        ? enc.documentos_inaccesibles.filter((d): d is string => typeof d === 'string' && d.trim().length > 0)
+        : [];
+      const docInacc = Boolean(enc.documento_clave_inaccesible)
+        || docsInaccesibles.length > 0
+        || fuentesRows.some((f) => f.clase === 'fuente_primaria' && f.http_status !== 200);
+
       const controles: ControlesResult | null =
         libroRows.length > 0 || hallazgosRows.length > 0 || fuentesRows.length > 0
           ? {
@@ -198,6 +206,9 @@ export function createPipelineSharedRepo(db: SupabaseClient): PipelineSharedRepo
               cifras: cifrasRows,
               fuentes: fuentesRows,
               hallazgos: hallazgosRows,
+              documentoClaveInaccesible: docInacc,
+              documentosInaccesibles: docsInaccesibles,
+              etiquetaRecomendada: docInacc ? 'Informe' : 'Informe verificado',
               sinHallazgos: execution.estado === 'sin_hallazgos',
               motivoSinHallazgos: execution.motivo_cierre,
               erroresControl: execution.errores ?? [],

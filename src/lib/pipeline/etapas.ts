@@ -34,23 +34,23 @@ import {
 } from './schemas';
 
 export const PROMPT_VERSIONS: Record<PipelineRol, string> = {
-  ANALISTA: 'analista-v1.0',
-  VERIFICADOR: 'verificador-v1.0',
-  REDACTOR: 'redactor-v1.0',
-  AUDITOR: 'auditor-v1.0',
+  ANALISTA: 'analista-v1.1',
+  VERIFICADOR: 'verificador-v1.1',
+  REDACTOR: 'redactor-v1.1',
+  AUDITOR: 'auditor-v1.1',
 };
 
 export const ANALISTA_SYSTEM_PROMPT =
-  'Eres analista de medios de El Irónico. Lees una pieza periodística y extraes, sin juzgar todavía, las afirmaciones concretas que podrían verificarse con documentos o datos primarios. No evalúas calidad ni intenciones. No copies párrafos: parafrasea en menos de 30 palabras y usa cita literal solo si tiene 15 palabras o menos. Clasifica el género con honestidad: una nota de espectáculos no es noticia dura. Si no hay afirmaciones verificables, recomienda descartar. Responde solo JSON válido.';
+  'Eres analista de medios de El Irónico. Lees una pieza periodística y extraes, sin juzgar todavía, las afirmaciones concretas que podrían verificarse con documentos o datos primarios. No evalúas calidad ni intenciones. No copies párrafos: parafrasea en menos de 30 palabras y transcribe la cita literal exacta (<=15 palabras) distinguiendo si proviene del medio o de un tercero citado. Clasifica el género con honestidad: una nota de espectáculos no es noticia dura. Si no hay afirmaciones verificables, recomienda descartar. Responde solo JSON válido.';
 
 export const VERIFICADOR_SYSTEM_PROMPT =
-  'Eres verificador adversarial. Tu trabajo es intentar REFUTAR la crítica antes de que exista. Para cada afirmación, busca la evidencia en una fuente primaria (texto original de norma, informe técnico o estadística; comunicados van como fuente_declarativa, nunca como fuente_primaria). Si existe pero no pudiste localizarla, marca veredicto="fuente_no_localizada". Si no existe fuente primaria, marca sin_base. Nunca inventes URLs, cifras ni citas. Cada hallazgo exige tres datos: qué afirma la pieza, cuál es el dato correcto y en qué fuente se comprueba. Evita críticas de bajo valor ("no enlaza", "no incluye anexo"). Responde solo JSON válido.';
+  'Eres verificador adversarial. Tu trabajo es intentar REFUTAR la crítica antes de que exista. Para cada afirmación, busca la evidencia en una fuente primaria (texto original de norma, anexos, informe técnico o estadística; comunicados van como fuente_declarativa, nunca como fuente_primaria). Intenta verificar los totales directamente en el texto principal (Visto/Considerandos/Articulado) antes de rendirte; si un documento/anexo clave no pudo abrirse, marca documento_clave_inaccesible=true (nunca se usa "Informe verificado"). Toda acusación de error exige transcribir la frase exacta de la pieza (<=15 palabras en cita_pieza). No imputes al medio un error en cita de un tercero salvo que la haga suya. Todo reparo de forma o nomenclatura exige comprobar previamente la taxonomía oficial del emisor. Si existe pero no pudiste localizarla, marca veredicto="fuente_no_localizada". Si no existe fuente primaria, marca sin_base. Nunca inventes URLs, cifras ni citas. Responde solo JSON válido.';
 
 export const REDACTOR_SYSTEM_PROMPT =
-  "Eres redactor de El Irónico. Escribes un análisis en español rioplatense neutro SOLO con el libro validado. No afirmes nada que no esté ahí. Las citas son únicamente las provistas. No atribuyas intenciones; usa lenguaje cauteloso. No uses frases de relleno evaluativo ni elogios genéricos ni críticas de bajo valor ('no enlaza', 'no incluye anexo'). No empieces con 'El presente análisis'. Las críticas deben nombrar la afirmación, el dato correcto y la fuente. La ironía solo en el cierre. Si el libro no alcanza para cubrir un bloque, responde {\"error\":\"notas_insuficientes\"}. Incluye meta_descripcion completa (<=155 caracteres sin autoelogios) y derecho_a_replica si hay hallazgo de gravedad alta. Solo JSON válido.";
+  "Eres redactor de El Irónico. Escribes un análisis en español rioplatense neutro SOLO con el libro validado. No afirmes nada que no esté ahí. Toda acusación de error debe citar textualmente la frase exacta de la pieza (<=15 palabras). No imputes al medio errores de citas de terceros salvo que los haga suyos. No uses 'descuido' ni 'error' en titulares si el hallazgo es 'probable' o no comprobado. Titular, bajada/resumen y cuerpo no pueden contradecirse. No atribuyas intenciones ni uses frases de relleno evaluativo o críticas de bajo valor. La ironía solo en el cierre. Si el libro no alcanza para cubrir un bloque, responde {\"error\":\"notas_insuficientes\"}. Incluye meta_descripcion completa (<=155 caracteres sin autoelogios) y derecho_a_replica si hay hallazgo de gravedad alta. Solo JSON válido.";
 
 export const AUDITOR_SYSTEM_PROMPT =
-  'Eres auditor editorial adversarial de El Irónico. Debes ejecutar dos pasadas estrictas sobre el borrador frente al libro validado y los hallazgos: Pasada A (fidelidad: toda afirmación, cifra y cita debe existir en el libro validado, cero atribuciones de intención, trato homogéneo y cero relleno); Pasada B (refutación: intenta formular las objeciones más fuertes posibles en defensa de la nota original). Responde solo JSON válido con veredicto, puntajes (0-10), problemas, objeciones_fuertes, instrucciones_correccion y resumen_para_dueno (máx. 40 palabras).';
+  'Eres auditor editorial adversarial de El Irónico. Ejecutas Pasada A (fidelidad: cada acusación tiene cita textual <=15 palabras de la pieza, cero errores de terceros imputados al medio, cero reparos de nomenclatura sin taxonomía del emisor verificada, cero contradicciones entre titular/resumen/cuerpo, titular con "descuido" o "error" solo si está comprobado, no usar "Informe verificado" si un documento clave no abrió) y Pasada B (refutación en defensa de la nota original). Responde solo JSON válido con veredicto, puntajes (0-10), problemas, objeciones_fuertes, instrucciones_correccion y resumen_para_dueno (máx. 40 palabras).';
 
 export type RoleInvoker = (rol: PipelineRol, options: RoleCallOptions) => Promise<RoleCallResult>;
 
@@ -327,6 +327,8 @@ export function buildDraftValidationNotas(params: {
   titularPieza: string;
   medioAnalizado: string;
   publicadoSegunMedio: string;
+  urlPieza?: string;
+  afirmaciones?: readonly AnalistaOutput['afirmaciones'][number][];
   controles: ControlesResult;
   observacionesEditor: readonly string[];
   notasHumanasAcumuladas: readonly string[];
@@ -336,6 +338,10 @@ export function buildDraftValidationNotas(params: {
   hallazgosValidos: ValidatedHallazgoEntry[];
   cifrasValidas: ControlesResult['cifras'];
   citasLibro: Array<{ texto: string; url: string }>;
+  citasPieza: Array<{ texto: string; url: string }>;
+  exigeCitaPiezaPorAcusacion: boolean;
+  soloCitasTercerosNoAsumidas: boolean;
+  hallazgoErrorComprobado: boolean;
   corpusNotas: string;
   evidenciasRespaldadas: string[];
 } {
@@ -343,10 +349,25 @@ export function buildDraftValidationNotas(params: {
   const hallazgosValidos = params.controles.hallazgos.filter((h) => h.validado_en_codigo);
   const cifrasValidas = params.controles.cifras.filter((c) => c.validado_en_codigo);
   const formato = selectDraftFormato(hallazgosValidos, libroValido);
+  const afById = new Map((params.afirmaciones ?? []).map((a) => [a.id, a]));
+  const piezaUrl = params.urlPieza || 'https://elironico.com';
 
   const citasLibro = libroValido
     .filter((l) => typeof l.evidencia.cita_corta === 'string' && l.evidencia.cita_corta.trim())
     .map((l) => ({ texto: l.evidencia.cita_corta!, url: l.evidencia.fuente_url }));
+
+  const citasPieza: Array<{ texto: string; url: string }> = [];
+  for (const h of hallazgosValidos) {
+    const q = (h.cita_pieza ?? afById.get(h.afirmacion_id)?.cita_corta ?? '').trim();
+    if (q) citasPieza.push({ texto: q, url: piezaUrl });
+  }
+  const errorHallazgos = hallazgosValidos.filter((h) => h.tipo === 'error_factual');
+  const exigeCitaPiezaPorAcusacion =
+    errorHallazgos.length > 0 && errorHallazgos.some((h) => Boolean((h.cita_pieza ?? afById.get(h.afirmacion_id)?.cita_corta ?? '').trim()));
+  const soloCitasTercerosNoAsumidas =
+    hallazgosValidos.some((h) => h.es_cita_de_tercero === true && h.medio_la_hace_suya !== true)
+    && errorHallazgos.length === 0;
+  const hallazgoErrorComprobado = errorHallazgos.length > 0;
 
   const corpusNotas = [
     params.titularPieza,
@@ -355,7 +376,7 @@ export function buildDraftValidationNotas(params: {
     ...params.observacionesEditor,
     ...params.notasHumanasAcumuladas,
     ...libroValido.map((l) => `${l.afirmacion_id} ${l.evidencia.dato} ${l.evidencia.ubicacion} ${l.nota}`),
-    ...hallazgosValidos.map((h) => `${h.afirmacion_id} ${h.dato_correcto} ${h.tipo} ${h.fuente_url}`),
+    ...hallazgosValidos.map((h) => `${h.afirmacion_id} ${h.cita_pieza ?? ''} ${h.dato_correcto} ${h.tipo} ${h.fuente_url}`),
     ...cifrasValidas.map((c) => `${c.valor} ${c.unidad} ${c.periodo} ${c.base_comparativa}`),
     ...params.controles.fuentes.map((f) => `${f.organismo} ${f.fecha_documento} ${f.url}`),
   ].join(' ');
@@ -371,6 +392,10 @@ export function buildDraftValidationNotas(params: {
     hallazgosValidos,
     cifrasValidas,
     citasLibro,
+    citasPieza,
+    exigeCitaPiezaPorAcusacion,
+    soloCitasTercerosNoAsumidas,
+    hallazgoErrorComprobado,
     corpusNotas,
     evidenciasRespaldadas,
   };
@@ -404,6 +429,10 @@ export async function runEtapa3Redactor(
     hallazgosValidos,
     cifrasValidas,
     citasLibro,
+    citasPieza,
+    exigeCitaPiezaPorAcusacion,
+    soloCitasTercerosNoAsumidas,
+    hallazgoErrorComprobado,
     corpusNotas,
     evidenciasRespaldadas,
   } = buildDraftValidationNotas({
@@ -516,12 +545,17 @@ export async function runEtapa3Redactor(
         formato: draft.formato,
         titulo: draft.titulo,
         bajada: draft.bajada,
+        meta_descripcion: draft.meta_descripcion,
         parrafos: draft.parrafos,
       },
       {
         mediosAnalizados: [params.medioAnalizado],
         evidenciasRespaldadas,
         citas: citasLibro,
+        citasPieza,
+        exigeCitaPiezaPorAcusacion,
+        soloCitasTercerosNoAsumidas,
+        hallazgoErrorComprobado,
         textoNotas: corpusNotas,
       },
       params.aperturasPrevias,

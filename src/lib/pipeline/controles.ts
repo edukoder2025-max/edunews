@@ -2,6 +2,7 @@ import { assertSafePublicHttpsUrl } from '../editorial-preanalysis';
 import { isLowValueCritiqueText } from '../editorial-validator';
 import { CURATED_OUTLETS } from './preflight';
 import type {
+  AnalistaAfirmacion,
   VerificadorCifra,
   VerificadorFuente,
   VerificadorHallazgo,
@@ -131,6 +132,9 @@ export interface ControlesResult {
   cifras: ValidatedCifraEntry[];
   fuentes: ValidatedFuenteEntry[];
   hallazgos: ValidatedHallazgoEntry[];
+  documentoClaveInaccesible: boolean;
+  documentosInaccesibles: string[];
+  etiquetaRecomendada: 'Informe verificado' | 'Informe';
   sinHallazgos: boolean;
   motivoSinHallazgos: string | null;
   erroresControl: string[];
@@ -139,6 +143,7 @@ export interface ControlesResult {
 export interface ControlesOptions {
   publicadoSegunMedio: string;
   vistoPorSistema?: string;
+  afirmaciones?: readonly AnalistaAfirmacion[];
   fetcher?: typeof fetch;
   lookupHost?: Parameters<typeof assertSafePublicHttpsUrl>[1] extends infer T ? T extends { lookupHost?: infer L } ? L : never : never;
   skipDnsLookup?: boolean;
@@ -216,6 +221,9 @@ export async function ejecutarControlesPostVerificacion(
       ...verificacion.fuentes.map((f) => f.url),
       ...verificacion.libro.map((l) => l.evidencia.fuente_url),
       ...verificacion.cifras.map((c) => c.fuente_url),
+      ...verificacion.hallazgos
+        .map((h) => h.taxonomia_emisor_verificada?.fuente_url)
+        .filter((u): u is string => typeof u === 'string' && u.length > 0),
     ]),
   );
 
@@ -353,11 +361,18 @@ export async function ejecutarControlesPostVerificacion(
   });
 
   const validLibroIds = new Set(libro.filter((l) => l.validado_en_codigo).map((l) => `${l.afirmacion_id}::${l.evidencia.fuente_url}`));
+  const afById = new Map((options.afirmaciones ?? []).map((a) => [a.id, a]));
+  const NOMENCLATURE_CLAIM_RE =
+    /\b(llama(?:ba)?\s+comunicaci[oó]n|en\s+lugar\s+de\s+comunicad|nomenclatura\s+(?:oficial|incorrecta|err[oó]nea)|rotula\s+(?:mal|incorrectamente)\s+(?:el|la)\s+(?:aviso|comunicad|norma|serie))/i;
+  const PLACEHOLDER_PIECE_QUOTE_RE = /^(cita registrada en evidencia primaria|afirmaci[oó]n verificada en documento|sin cita)$/i;
 
-  // Control 6 sobre hallazgos (incluye Regla 4.1 anacronismo en omisiones y Regla 4.11 críticas de bajo valor).
+  // Control 6 sobre hallazgos (incluye Regla 4.1, 4.11 y reglas nuevas de cita literal, tercero y taxonomía).
   const hallazgos: ValidatedHallazgoEntry[] = verificacion.hallazgos.map((h) => {
     const snap = sourceCache.get(h.fuente_url);
     const isMedia = isMediaOutletSource(h.fuente_url, '');
+    const linkedAf = afById.get(h.afirmacion_id);
+    const pieceQuote = (h.cita_pieza ?? linkedAf?.cita_corta ?? '').trim();
+
     if (h.tipo !== 'consistente' && isLowValueCritiqueText(h.dato_correcto)) {
       return {
         ...h,
@@ -365,6 +380,43 @@ export async function ejecutarControlesPostVerificacion(
         motivo_invalidacion:
           'Crítica de bajo valor (Regla 4.11): "no enlaza" o "no incluye el anexo" no justifica un informe.',
       };
+    }
+    if (
+      h.tipo === 'error_factual'
+      && (!pieceQuote || pieceQuote.split(/\s+/u).filter(Boolean).length > 15 || PLACEHOLDER_PIECE_QUOTE_RE.test(pieceQuote))
+    ) {
+      return {
+        ...h,
+        validado_en_codigo: false,
+        motivo_invalidacion:
+          'Regla nueva: toda acusación de error exige transcribir la frase exacta de la pieza (<=15 palabras).',
+      };
+    }
+    if (h.es_cita_de_tercero === true && h.medio_la_hace_suya !== true && h.tipo === 'error_factual') {
+      return {
+        ...h,
+        validado_en_codigo: false,
+        motivo_invalidacion:
+          'Regla nueva: no se imputa al medio un error de una cita de un tercero salvo que el medio la haga suya.',
+      };
+    }
+    if (h.es_reparo_nomenclatura === true || NOMENCLATURE_CLAIM_RE.test(h.dato_correcto)) {
+      const taxUrl = h.taxonomia_emisor_verificada?.fuente_url;
+      const taxSnap = taxUrl ? sourceCache.get(taxUrl) : undefined;
+      const taxValid = Boolean(
+        taxUrl
+        && !isMediaOutletSource(taxUrl, h.taxonomia_emisor_verificada?.emisor ?? '')
+        && isPlausibleDomainForOrganism(taxUrl, h.taxonomia_emisor_verificada?.emisor ?? '')
+        && taxSnap?.ok,
+      );
+      if (!taxValid) {
+        return {
+          ...h,
+          validado_en_codigo: false,
+          motivo_invalidacion:
+            'Regla nueva: todo reparo de forma o nomenclatura exige comprobar previamente la taxonomía oficial del emisor (HTTP 200).',
+        };
+      }
     }
     if (h.tipo === 'omision_relevante' && anachronisticUrls.has(h.fuente_url)) {
       return {
@@ -403,6 +455,18 @@ export async function ejecutarControlesPostVerificacion(
   const tieneMediaOAlta = validos.some((h) => h.gravedad === 'alta' || h.gravedad === 'media');
   const tieneConsistenteInteresante = validos.some((h) => h.tipo === 'consistente');
 
+  const docsInaccesibles = Array.from(new Set(verificacion.documentos_inaccesibles ?? []));
+  for (const f of fuentes) {
+    if (f.clase === 'fuente_primaria' && f.http_status !== 200) {
+      docsInaccesibles.push(`${f.organismo} (${f.url})`);
+    }
+  }
+  const documentoClaveInaccesible =
+    Boolean(verificacion.documento_clave_inaccesible) || docsInaccesibles.length > 0;
+  const etiquetaRecomendada: 'Informe verificado' | 'Informe' = documentoClaveInaccesible
+    ? 'Informe'
+    : 'Informe verificado';
+
   const sinHallazgos = !tieneMediaOAlta && !tieneConsistenteInteresante;
   const motivoSinHallazgos = sinHallazgos
     ? 'Tras los controles de citas, cifras y fuentes primarias no quedó ningún hallazgo válido de gravedad media/alta ni contraste consistente relevante.'
@@ -413,6 +477,9 @@ export async function ejecutarControlesPostVerificacion(
     cifras,
     fuentes,
     hallazgos,
+    documentoClaveInaccesible,
+    documentosInaccesibles: docsInaccesibles,
+    etiquetaRecomendada,
     sinHallazgos,
     motivoSinHallazgos,
     erroresControl,

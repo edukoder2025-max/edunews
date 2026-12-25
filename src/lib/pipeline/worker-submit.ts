@@ -207,9 +207,13 @@ export async function validateAndApplyWorkerResult(
   const controles = await ejecutarControlesPostVerificacion(payload.verificacion, {
     publicadoSegunMedio: ex.publicado_segun_medio,
     vistoPorSistema: ex.visto_por_sistema,
+    afirmaciones: payload.afirmaciones,
     fetcher: deps.fetcher,
     skipDnsLookup: deps.skipDnsLookup,
   });
+  mergedEncuadre.documento_clave_inaccesible = controles.documentoClaveInaccesible;
+  mergedEncuadre.documentos_inaccesibles = controles.documentosInaccesibles;
+  mergedEncuadre.etiqueta_editorial = controles.etiquetaRecomendada;
 
   if (controles.sinHallazgos) {
     const motivo = controles.motivoSinHallazgos || 'Tras verificar fuentes en RAM no quedaron hallazgos válidos.';
@@ -258,6 +262,8 @@ export async function validateAndApplyWorkerResult(
     titularPieza: payload.titular_pieza,
     medioAnalizado: ex.medio,
     publicadoSegunMedio: ex.publicado_segun_medio,
+    urlPieza: ex.url_canonica,
+    afirmaciones: payload.afirmaciones,
     controles,
     observacionesEditor: ex.observaciones_editor,
     notasHumanasAcumuladas: notasHumanas,
@@ -276,6 +282,7 @@ export async function validateAndApplyWorkerResult(
       formato: payload.borrador.formato,
       titulo: payload.borrador.titulo,
       bajada: payload.borrador.bajada,
+      resumen: payload.auditoria.resumen_para_dueno,
       meta_descripcion: payload.borrador.meta_descripcion,
       parrafos: payload.borrador.parrafos,
     },
@@ -283,6 +290,10 @@ export async function validateAndApplyWorkerResult(
       mediosAnalizados: [ex.medio],
       evidenciasRespaldadas: valData.evidenciasRespaldadas,
       citas: valData.citasLibro,
+      citasPieza: valData.citasPieza,
+      exigeCitaPiezaPorAcusacion: valData.exigeCitaPiezaPorAcusacion,
+      soloCitasTercerosNoAsumidas: valData.soloCitasTercerosNoAsumidas,
+      hallazgoErrorComprobado: valData.hallazgoErrorComprobado,
       textoNotas: valData.corpusNotas,
     },
     aperturasPrevias,

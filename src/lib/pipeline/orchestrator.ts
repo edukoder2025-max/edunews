@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { evaluatePublicationCadence } from '../editorial-cadence';
 import type { PublishedOutletWindowRecord } from '../editorial-concentration';
 import { esNombreRevisorHumano } from '../editorial-schemas';
 import {
@@ -720,6 +721,7 @@ export async function runPipelineFromStart(
     const controles = await ejecutarControlesPostVerificacion(e2.verificacion as VerificadorOutput, {
       publicadoSegunMedio: preflight.publicadoSegunMedio,
       vistoPorSistema: preflight.vistoPorSistema,
+      afirmaciones: e1.analista.afirmaciones,
       fetcher: deps.fetcher,
       skipDnsLookup: deps.skipDnsLookup,
     });
@@ -1105,6 +1107,7 @@ export async function advancePipelineOneStage(
       const controles = await ejecutarControlesPostVerificacion(e2.verificacion as VerificadorOutput, {
         publicadoSegunMedio: execution.publicado_segun_medio,
         vistoPorSistema: execution.visto_por_sistema,
+        afirmaciones: snapshot.afirmaciones,
         fetcher: deps.fetcher,
         skipDnsLookup: deps.skipDnsLookup,
       });
@@ -1730,7 +1733,7 @@ export async function approveExecutionAndPublish(
     };
   }
 
-  // Revalidación de concentración >40% en el momento exacto de publicar.
+  // Revalidación de concentración >40% y cadencia semanal/diaria en el momento exacto de publicar.
   const recentOutlets = await deps.repo.listRecentPublishedOutlets(30);
   const { evaluatePublicationConcentration } = await import('../editorial-concentration');
   const conc = evaluatePublicationConcentration(recentOutlets, [execution.medio]);
@@ -1739,6 +1742,17 @@ export async function approveExecutionAndPublish(
       ok: false,
       execution,
       error: `Bloqueado al publicar: ${execution.medio} supera el 40% de concentración en los últimos 30 días.`,
+    };
+  }
+  const cadence = evaluatePublicationCadence(
+    recentOutlets.map((r) => r.publishedAt),
+    { now: (deps.now ?? (() => new Date()))() },
+  );
+  if (!cadence.allowed) {
+    return {
+      ok: false,
+      execution,
+      error: cadence.blockedReasons.join(' '),
     };
   }
 

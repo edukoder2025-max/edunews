@@ -8,7 +8,7 @@ import {
   runSiteHealthAudit,
   scanPublishedCorrections,
 } from '../src/lib/editorial-operations';
-import { extraerApertura } from '../src/lib/editorial-validator';
+import { validarBorrador, extraerApertura, type Borrador, type NotasParaValidar } from '../src/lib/editorial-validator';
 import {
   approveCandidateExecution,
   enqueuePipelineTopic,
@@ -391,6 +391,48 @@ async function cmdWeeklyDraft(db: SupabaseClient): Promise<void> {
   console.log(JSON.stringify(draft, null, 2));
 }
 
+async function cmdProposeActions(db: SupabaseClient, filePath: string): Promise<void> {
+  const abs = resolve(process.cwd(), filePath);
+  const raw = JSON.parse(readFileSync(abs, 'utf8')) as {
+    proposals: Array<{
+      titulo: string;
+      resumen: string;
+      payload: Record<string, unknown>;
+      borrador_validacion?: {
+        borrador: Borrador;
+        notas: NotasParaValidar;
+      };
+    }>;
+  };
+  if (!Array.isArray(raw.proposals) || raw.proposals.length === 0) {
+    throw new Error('Se requiere { "proposals": [ ... ] } con al menos una propuesta.');
+  }
+
+  const inserted = [];
+  for (const item of raw.proposals) {
+    if (item.borrador_validacion) {
+      const check = validarBorrador(item.borrador_validacion.borrador, item.borrador_validacion.notas);
+      if (!check.ok) {
+        throw new Error(`Propuesta "${item.titulo}" no superó validarBorrador: ${check.errores.join(' | ')}`);
+      }
+    }
+    const { data, error } = await db
+      .from('editorial_operaciones')
+      .insert({
+        tipo: 'vigia_correcciones',
+        estado: 'pendiente_humano',
+        titulo: item.titulo.slice(0, 240),
+        resumen: item.resumen,
+        payload: item.payload,
+      })
+      .select('id,tipo,estado,titulo,creado_en')
+      .single();
+    if (error || !data) throw new Error(`No se pudo insertar propuesta: ${error?.message ?? 'unknown'}`);
+    inserted.push(data);
+  }
+  console.log(JSON.stringify({ ok: true, appliedChanges: false, inserted }, null, 2));
+}
+
 async function main(): Promise<void> {
   const [, , subcmd, arg, arg2, arg3] = process.argv;
   if (!subcmd || ['help', '--help', '-h'].includes(subcmd)) {
@@ -409,6 +451,7 @@ async function main(): Promise<void> {
         '  vigia                                 Tarea 4: vigía diaria de cambios/correcciones en 30d -> /admin',
         '  balance                               Tarea 5: equilibrio de medios, temas, gravedad y proporción -> /admin',
         '  weekly-draft                          Tarea 6: borrador resumen semanal pendiente_humano -> /admin',
+        '  propose-actions <file.json>           Encola propuestas de despublicación o corrección en /admin sin aplicar',
       ].join('\n'),
     );
     return;
@@ -441,6 +484,10 @@ async function main(): Promise<void> {
   if (subcmd === 'vigia') return cmdVigia(db);
   if (subcmd === 'balance') return cmdBalance(db);
   if (subcmd === 'weekly-draft') return cmdWeeklyDraft(db);
+  if (subcmd === 'propose-actions') {
+    if (!arg) throw new Error('Falta <file.json>');
+    return cmdProposeActions(db, arg);
+  }
   throw new Error(`Comando desconocido: ${subcmd}`);
 }
 

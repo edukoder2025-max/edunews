@@ -115,6 +115,14 @@ export function createSupabasePipelineRepository(): PipelineRepository {
         {
           format_version: 'pipeline-4-etapas',
           formato: borrador.formato,
+          etiqueta_editorial:
+            borrador.formato === 'nota_breve'
+              ? 'Nota breve'
+              : (controles?.etiquetaRecomendada ?? 'Informe verificado'),
+          documento_clave_inaccesible: controles?.documentoClaveInaccesible ?? false,
+          ...(controles?.documentosInaccesibles.length
+            ? { documentos_inaccesibles: controles.documentosInaccesibles }
+            : {}),
           genero_pieza: execution.genero ?? 'noticia_dura',
           titulo: borrador.titulo,
           bajada: borrador.bajada,
@@ -156,13 +164,19 @@ export function createSupabasePipelineRepository(): PipelineRepository {
           })),
           criticas: hallazgos.map((h) => {
             const libroMatch = libro.find((l) => l.afirmacion_id === h.afirmacion_id);
+            const afMatch = snapshot.afirmaciones.find((a) => a.id === h.afirmacion_id);
+            const citaPieza = h.cita_pieza?.trim() || afMatch?.cita_corta?.trim() || libroMatch?.evidencia.cita_corta?.trim() || '';
             return {
               que_afirma_nota: libroMatch?.evidencia.dato || execution.titular_pieza || h.afirmacion_id,
-              cita_texto: libroMatch?.evidencia.cita_corta || 'Cita registrada en evidencia primaria',
+              cita_texto: citaPieza || (execution.titular_pieza ?? '').split(/\s+/u).slice(0, 12).join(' '),
               cita_url: execution.url_canonica,
               dato_correcto: h.dato_correcto,
               fuente_donde_se_comprueba: h.fuente_url,
               es_error_factual_verificable: h.tipo === 'error_factual',
+              es_cita_de_tercero: Boolean(h.es_cita_de_tercero),
+              medio_la_hace_suya: Boolean(h.medio_la_hace_suya),
+              es_reparo_nomenclatura: Boolean(h.es_reparo_nomenclatura),
+              taxonomia_emisor_verificada: Boolean(h.taxonomia_emisor_verificada),
             };
           }),
         },
@@ -225,10 +239,12 @@ export function createSupabasePipelineRepository(): PipelineRepository {
         await db.from('criticas_informe').insert(
           hallazgos.map((h) => {
             const libroMatch = libro.find((l) => l.afirmacion_id === h.afirmacion_id);
+            const afMatch = snapshot.afirmaciones.find((a) => a.id === h.afirmacion_id);
+            const citaPieza = h.cita_pieza?.trim() || afMatch?.cita_corta?.trim() || libroMatch?.evidencia.cita_corta?.trim() || '';
             return {
               informe_id: informeId,
               que_afirma_nota: libroMatch?.evidencia.dato || execution.titular_pieza || h.afirmacion_id,
-              cita_texto: libroMatch?.evidencia.cita_corta || 'Afirmación verificada en documento',
+              cita_texto: citaPieza || (execution.titular_pieza ?? '').split(/\s+/u).slice(0, 12).join(' '),
               cita_url: execution.url_canonica,
               dato_correcto: h.dato_correcto,
               fuente_donde_se_comprueba: h.fuente_url,
