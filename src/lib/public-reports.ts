@@ -48,6 +48,9 @@ export interface PublishedReport {
   tablaContraste: TablaContrasteFila[];
   criteriosAplicados: string[];
   criteriosExcluidos: string[];
+  etiquetaEditorial?: 'Informe verificado' | 'Informe' | 'Nota breve' | null;
+  documentoClaveInaccesible?: boolean;
+  documentosInaccesibles?: string[];
   reportText: string;
   comparisonText: string;
   editor: string;
@@ -135,8 +138,17 @@ export function partitionReportSources(sources: readonly PublicReportSource[]): 
   return { primarySources, coverageSources, contextSources };
 }
 
-/** Comprueba que el informe cuente con al menos una fuente primaria real revisada por una persona humana (Reglas 3a y 3f). */
+/** Comprueba que no falte abrir un documento o anexo clave durante la verificación. */
+export function hasAccessibleKeyDocuments(report: PublishedReport): boolean {
+  if (report.documentoClaveInaccesible === true) return false;
+  if (Array.isArray(report.documentosInaccesibles) && report.documentosInaccesibles.length > 0) return false;
+  if (report.etiquetaEditorial === 'Informe') return false;
+  return true;
+}
+
+/** Comprueba que el informe cuente con al menos una fuente primaria real revisada por una persona humana (Reglas 3a, 3f y documento clave accesible). */
 export function hasVerifiedPrimarySources(report: PublishedReport): boolean {
+  if (!hasAccessibleKeyDocuments(report)) return false;
   const { primarySources } = partitionReportSources(report.sources);
   return primarySources.some((s) => esNombreRevisorHumano(s.revisadaPor));
 }
@@ -213,10 +225,16 @@ export function parsePublishedInforme(row: RawInformeRow): PublishedReport {
   let citas: PublicReportQuote[] = [];
   let cifras: PublicReportFigure[] = [];
   let discoveryAttribution: { name: string; url: string } | null = null;
+  let etiquetaEditorial: PublishedReport['etiquetaEditorial'] = null;
+  let documentoClaveInaccesible = false;
+  let documentosInaccesibles: string[] = [];
 
   try {
     const decoded = JSON.parse(row.analisis) as {
       formato?: unknown;
+      etiqueta_editorial?: unknown;
+      documento_clave_inaccesible?: unknown;
+      documentos_inaccesibles?: unknown;
       genero?: unknown;
       genero_pieza?: unknown;
       bajada?: unknown;
@@ -238,6 +256,21 @@ export function parsePublishedInforme(row: RawInformeRow): PublishedReport {
     if (decoded && typeof decoded === 'object' && !Array.isArray(decoded)) {
       if (decoded.formato === 'informe' || decoded.formato === 'nota_breve') {
         formato = decoded.formato;
+      }
+      if (
+        decoded.etiqueta_editorial === 'Informe verificado'
+        || decoded.etiqueta_editorial === 'Informe'
+        || decoded.etiqueta_editorial === 'Nota breve'
+      ) {
+        etiquetaEditorial = decoded.etiqueta_editorial;
+      }
+      if (typeof decoded.documento_clave_inaccesible === 'boolean') {
+        documentoClaveInaccesible = decoded.documento_clave_inaccesible;
+      }
+      if (Array.isArray(decoded.documentos_inaccesibles)) {
+        documentosInaccesibles = decoded.documentos_inaccesibles.filter(
+          (d): d is string => typeof d === 'string' && d.trim().length > 0,
+        );
       }
       genero = genero ?? validGenero(decoded.genero) ?? validGenero(decoded.notas_editor?.genero);
       generoPieza = generoPieza ?? validGeneroPieza(decoded.genero_pieza) ?? validGeneroPieza(decoded.notas_editor?.genero_pieza);
@@ -372,6 +405,9 @@ export function parsePublishedInforme(row: RawInformeRow): PublishedReport {
     tablaContraste,
     criteriosAplicados,
     criteriosExcluidos,
+    etiquetaEditorial,
+    documentoClaveInaccesible,
+    documentosInaccesibles,
     reportText,
     comparisonText,
     editor,

@@ -10,6 +10,7 @@ import {
   formatShortDate,
   generoPiezaLabel,
   getPublishedInformeBySlug,
+  hasAccessibleKeyDocuments,
   hasVerifiedHumanReview,
   hasVerifiedPrimarySources,
   partitionReportSources,
@@ -181,6 +182,8 @@ export default async function ReportPage({ params }: Props) {
             <p className="method-one-liner">
               {primaryVerified && humanReviewed ? (
                 <>Auditoría basada en fuentes primarias verificadas y revisión editorial humana conforme a nuestra <Link href="/metodologia">Metodología</Link>.</>
+              ) : !hasAccessibleKeyDocuments(published) ? (
+                <>Un documento o anexo clave no pudo abrirse durante la verificación; por criterio editorial esta pieza no lleva el rótulo «Informe verificado». Consultá nuestra <Link href="/metodologia">Metodología</Link>.</>
               ) : (
                 <>Pieza publicada sin cumplimiento completo de fuente primaria y firma humana verificada. Consultá nuestra <Link href="/metodologia">Metodología</Link>.</>
               )}

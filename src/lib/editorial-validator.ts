@@ -15,6 +15,7 @@ export interface Borrador {
   genero?: Genero;
   titulo: string;
   bajada: string;
+  resumen?: string;
   meta_descripcion?: string;
   parrafos: string[]; // en el orden de los bloques definidos en REGLAS
   tabla_contraste?: FilaContrasteValidar[];
@@ -34,6 +35,11 @@ export interface NotasParaValidar {
   evidenciasRespaldadas?: string[];
   personasVerificadas?: PersonaVerificadaInput[];
   citas: { texto: string; url: string }[]; // citas cargadas por el editor (<= 15 palabras)
+  citasPieza?: { texto: string; url: string }[]; // frases exactas de la pieza (<= 15 palabras) para acusaciones de error
+  exigeCitaPiezaPorAcusacion?: boolean;
+  soloCitasTercerosNoAsumidas?: boolean;
+  hallazgoErrorComprobado?: boolean;
+  reparosNomenclaturaSinTaxonomia?: string[];
   textoNotas: string; // observaciones + criticas + cifras + "qué falta" + fechas de fuentes + actores, todo en un solo texto
 }
 
@@ -282,6 +288,71 @@ export function extraerApertura(primerParrafo: string): string {
   return normalizar((primerParrafo ?? '').split(/\s+/).slice(0, 12).join(' '));
 }
 
+const TITULAR_ERROR_RE = /\b(descuido|error(?:es)?|equivocaci[oó]n|errata|desliz|fallo)\b/i;
+const PROBABLE_HEDGING_RE =
+  /\b(probable(?:mente)?\s+(?:inversi[oó]n|error|descuido|confusi[oó]n|errata)|posible\s+(?:error|descuido|confusi[oó]n)|presunt[oa]\s+error|habr[ií]a\s+confundido)\b/i;
+
+function detectarContradiccionesInternas(b: Borrador, todo: string): string[] {
+  const errores: string[] = [];
+  const tituloNorm = normalizar(b.titulo);
+  const bajadaNorm = normalizar(b.bajada);
+  const resumenNorm = normalizar(b.resumen ?? '');
+  const cuerpoNorm = normalizar(b.parrafos.join(' '));
+  const encabezadoNorm = `${tituloNorm} ${bajadaNorm}`.trim();
+
+  // 1. Polaridad consistente vs acusación directa en titular/bajada o frente a resumen.
+  const diceConsistenteEncabezado =
+    /\bcobertura\s+(?:fiel|consistente)\b|\bcoincide\s+(?:con\s+fidelidad|plenamente)\b/.test(encabezadoNorm);
+  const acusaErrorEncabezado = /\b(descuido|error\s+factual|dato\s+falso|equivocaci[oó]n)\b/.test(encabezadoNorm);
+  const aclaraTercero = /\b(cita\s+ajena|cita\s+de\s+tercero|testimonio\s+externo|fuente\s+privada)\b/.test(bajadaNorm);
+  if (diceConsistenteEncabezado && acusaErrorEncabezado && !aclaraTercero) {
+    errores.push(
+      'Contradicción interna entre titular y bajada: no puede presentarse como "cobertura fiel/consistente" mientras acusa un "descuido" o "error" editorial sin distinguir cita ajena.',
+    );
+  }
+  if (resumenNorm) {
+    const resConsistente = /\b(sin\s+hallazgos|cobertura\s+consistente|sin\s+errores\s+del\s+medio)\b/.test(resumenNorm);
+    const resAcusaError = /\b(error\s+factual|error\s+grave|confunde\s+pesos\s+con\s+d[oó]lares)\b/.test(resumenNorm);
+    if (resConsistente && TITULAR_ERROR_RE.test(b.titulo)) {
+      errores.push('Contradicción interna: el resumen describe cobertura consistente/sin errores pero el titular acusa error o descuido.');
+    }
+    if (resAcusaError && /\bcobertura\s+(?:fiel|consistente)\b/.test(tituloNorm)) {
+      errores.push('Contradicción interna: el titular declara cobertura fiel/consistente pero el resumen reporta un error grave.');
+    }
+  }
+
+  // 2. Titular o bajada niega cobertura ("no distingue X" / "omite mencionar X") pero el cuerpo admite que sí la incluye.
+  const negadoMatch =
+    /\b(?:no\s+distingue|omite\s+mencionar|silencia)\s+(?:su\s+|el\s+|la\s+)?([a-záéíóúñ\s]{5,45})/i.exec(`${b.titulo}. ${b.bajada}`);
+  if (negadoMatch) {
+    const temaNegado = normalizar(negadoMatch[1] ?? '');
+    const nucleo = temaNegado
+      .split(' ')
+      .filter((w) => w.length >= 5 && !['sobre', 'entre', 'desde', 'hasta', 'donde'].includes(w));
+    const admiteEnCuerpo = /\b(?:el\s+cuerpo\s+(?:menciona|indica|explica|aclara)|la\s+nota\s+aclara|el\s+art[ií]culo\s+explica)\b/i.test(
+      b.parrafos.join(' '),
+    );
+    if (admiteEnCuerpo && nucleo.some((stem) => cuerpoNorm.includes(stem))) {
+      errores.push(
+        `Contradicción entre resumen/bajada y cuerpo: se afirma que la nota "${negadoMatch[0].trim()}" mientras el cuerpo reconoce que la cobertura sí lo aborda.`,
+      );
+    }
+  }
+
+  // 3. Llamar "decreto" a una "resolución" dentro del mismo borrador cuando el informe solo audita resoluciones (sin decreto primario sustantivo).
+  const citaResolucionPrincipal = /\bresoluci[oó]n(?:es)?\s+\d+(?:\/\d+)?\b/i.test(todo);
+  const mencionaDecretoProcedimientoOnly = /\bdecreto\s+1759\/72\b/i.test(todo) && !/\bdecreto\s+(?!1759\/72\b)\d+\/\d+/i.test(todo);
+  if (
+    citaResolucionPrincipal
+    && (mencionaDecretoProcedimientoOnly || !/\bdecreto\s+\d+\/\d+/i.test(todo))
+    && /\bletra\s+del\s+decreto\b|\bdicho\s+decreto\b|\beste\s+decreto\b/i.test(todo)
+  ) {
+    errores.push('Contradicción de nomenclatura normativa: el texto analiza una resolución y luego la llama "decreto".');
+  }
+
+  return errores;
+}
+
 export interface Resultado {
   ok: boolean;
   errores: string[];
@@ -395,11 +466,65 @@ export function validarBorrador(
   }
 
   // Citas: máximo 15 palabras y deben existir en las notas del editor.
-  const citasPermitidas = notas.citas.map((c) => normalizar(c.texto));
-  for (const c of extraerCitas(todo)) {
+  const citasPermitidas = [
+    ...notas.citas.map((c) => normalizar(c.texto)),
+    ...(notas.citasPieza ?? []).map((c) => normalizar(c.texto)),
+  ];
+  const citasEnTexto = extraerCitas(todo);
+  for (const c of citasEnTexto) {
     if (contarPalabras(c) > 15) errores.push(`Cita de ${contarPalabras(c)} palabras (máximo 15): «${c.slice(0, 40)}…»`);
     if (!citasPermitidas.some((p) => normalizar(c) === p)) errores.push(`Cita no cargada por el editor: «${c.slice(0, 40)}»`);
   }
+
+  // Regla nueva: Toda acusación de error exige transcribir la frase exacta de la pieza (<=15 palabras).
+  const citasPiezaNorm = (notas.citasPieza ?? []).map((c) => normalizar(c.texto)).filter(Boolean);
+  if (notas.exigeCitaPiezaPorAcusacion) {
+    const tieneCitaPiezaTranscrita =
+      citasPiezaNorm.length > 0
+      && citasEnTexto.some((c) => citasPiezaNorm.includes(normalizar(c)) && contarPalabras(c) <= 15);
+    if (!tieneCitaPiezaTranscrita) {
+      errores.push(
+        'Sin cita textual exacta de la pieza (<=15 palabras), no se admite acusación de error contra el medio.',
+      );
+    }
+  }
+
+  // Regla nueva: No se imputa al medio un error de una cita de un tercero, salvo que el medio la haga suya.
+  if (notas.soloCitasTercerosNoAsumidas) {
+    const encabezado = `${b.titulo}\n${b.bajada}`;
+    const atribuyeAlMedio =
+      TITULAR_ERROR_RE.test(b.titulo)
+      || /\b(?:el\s+(?:diario|medio)|la\s+cobertura)\s+(?:comete|incurre|confunde|invierte|erra)\b/i.test(encabezado);
+    if (atribuyeAlMedio) {
+      errores.push(
+        'Regla de cita de tercero: no se imputa al medio un error de una cita ajena salvo que el medio la haga suya.',
+      );
+    }
+  }
+
+  // Regla nueva: Reparo de forma o nomenclatura sin comprobación de taxonomía del emisor.
+  if ((notas.reparosNomenclaturaSinTaxonomia?.length ?? 0) > 0) {
+    errores.push(
+      `Reparo de nomenclatura sin taxonomía oficial verificada del emisor: ${notas.reparosNomenclaturaSinTaxonomia!.join('; ')}.`,
+    );
+  }
+
+  // Regla nueva: Titulares con "descuido" o "error" solo si el hallazgo está comprobado, no es "probable".
+  const titMatch = TITULAR_ERROR_RE.exec(b.titulo);
+  if (titMatch) {
+    if (notas.hallazgoErrorComprobado === false) {
+      errores.push(
+        `Titular con "${titMatch[1]}" rechazado: solo se admite cuando hay un error comprobado.`,
+      );
+    } else if (PROBABLE_HEDGING_RE.test(`${b.bajada}\n${b.parrafos.join('\n')}`)) {
+      errores.push(
+        `Titular con "${titMatch[1]}" rechazado: el análisis califica el hallazgo como "probable" o presunción en lugar de comprobado.`,
+      );
+    }
+  }
+
+  // Regla nueva: El resumen, titular, bajada y cuerpo no pueden contradecirse.
+  errores.push(...detectarContradiccionesInternas(b, todo));
 
   // Cifras: toda cifra del texto y de la tabla de contraste debe figurar en las notas.
   const corpusNotas = normalizar(notas.textoNotas);

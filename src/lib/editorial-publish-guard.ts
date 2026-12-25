@@ -1,3 +1,4 @@
+import { evaluatePublicationCadence } from './editorial-cadence';
 import {
   evaluatePublicationConcentration,
   type PublishedOutletWindowRecord,
@@ -59,9 +60,14 @@ export interface PublishGuardDbPayload {
     dato_correcto: unknown;
     fuente_donde_se_comprueba: unknown;
     es_error_factual_verificable?: unknown;
+    es_cita_de_tercero?: unknown;
+    medio_la_hace_suya?: unknown;
+    es_reparo_nomenclatura?: unknown;
+    taxonomia_emisor_verificada?: unknown;
   }>;
   recentOutlets: readonly PublishedOutletWindowRecord[];
   aperturasPrevias: string[];
+  now?: Date;
 }
 
 export type PublishGuardResult =
@@ -103,6 +109,10 @@ export function evaluateInformeForPublication(payload: PublishGuardDbPayload): P
       dato_correcto: c.dato_correcto,
       fuente_donde_se_comprueba: c.fuente_donde_se_comprueba,
       es_error_factual_verificable: Boolean(c.es_error_factual_verificable),
+      es_cita_de_tercero: Boolean(c.es_cita_de_tercero),
+      medio_la_hace_suya: Boolean(c.medio_la_hace_suya),
+      es_reparo_nomenclatura: Boolean(c.es_reparo_nomenclatura),
+      taxonomia_emisor_verificada: Boolean(c.taxonomia_emisor_verificada),
     })),
     editor: notas.editor ?? '',
     fuentes: fuentes.map((f) => ({
@@ -148,6 +158,7 @@ export function evaluateInformeForPublication(payload: PublishGuardDbPayload): P
     .map((f) => f.organismo_o_medio);
   const concResult = evaluatePublicationConcentration(recentOutlets, coverageOutlets, {
     excludeId: informe.id,
+    now: payload.now,
   });
   if (!concResult.allowed) {
     return {
@@ -157,6 +168,14 @@ export function evaluateInformeForPublication(payload: PublishGuardDbPayload): P
           `Regla 3g (Concentración > 40%): ${b.medio} alcanzaría el ${Math.round(b.projectedShare * 1000) / 10}% de los informes de los últimos 30 días (${b.currentCount + 1}/${concResult.projectedTotal}). Equilibrá con otros medios antes de publicar.`,
       ),
     };
+  }
+
+  const cadence = evaluatePublicationCadence(
+    recentOutlets.filter((r) => r.id !== informe.id).map((r) => r.publishedAt),
+    { now: payload.now },
+  );
+  if (!cadence.allowed) {
+    return { ok: false, validationErrors: cadence.blockedReasons };
   }
 
   let decodedAnalisis: {
@@ -220,6 +239,10 @@ export function evaluateInformeForPublication(payload: PublishGuardDbPayload): P
         ...notasParsed.data.citas,
         ...notasParsed.data.criticas.map((c) => ({ texto: c.cita_texto, url: c.cita_url })),
       ],
+      hallazgoErrorComprobado: notasParsed.data.criticas.some((c) => c.es_error_factual_verificable),
+      reparosNomenclaturaSinTaxonomia: notasParsed.data.criticas
+        .filter((c) => c.es_reparo_nomenclatura && !c.taxonomia_emisor_verificada)
+        .map((c) => c.que_afirma_nota),
       textoNotas: construirTextoNotas(notasParsed.data),
     },
     aperturasPrevias,

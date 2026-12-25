@@ -281,22 +281,53 @@ export const FuenteSchema = z.object({
   revisada_en: z.string().trim().min(10).nullable(),
 });
 
-export const CriticaInformeSchema = z.object({
-  que_afirma_nota: z.string().trim().min(5, 'Indicá qué afirma la nota analizada (mín. 5 caracteres)').max(500),
-  cita_texto: z
-    .string()
-    .trim()
-    .min(3, 'Toda crítica exige una cita breve del artículo (mín. 3 caracteres)')
-    .refine((t) => contarPalabrasSimple(t) <= 15, 'La cita de qué afirma la nota admite hasta 15 palabras'),
-  cita_url: httpsUrlSchema,
-  dato_correcto: z.string().trim().min(5, 'Indicá cuál es el dato correcto verificado (mín. 5 caracteres)').max(500),
-  fuente_donde_se_comprueba: z
-    .string()
-    .trim()
-    .min(5, 'Indicá la fuente donde se comprueba el dato correcto (mín. 5 caracteres)')
-    .max(500),
-  es_error_factual_verificable: z.boolean().optional().default(false),
-});
+const FAKE_QUOTE_PLACEHOLDERS: readonly RegExp[] = [
+  /^cita registrada en evidencia primaria$/i,
+  /^afirmaci[oó]n verificada en documento$/i,
+  /^sin cita(?: literal)?$/i,
+];
+
+export const CriticaInformeSchema = z
+  .object({
+    que_afirma_nota: z.string().trim().min(5, 'Indicá qué afirma la nota analizada (mín. 5 caracteres)').max(500),
+    cita_texto: z
+      .string()
+      .trim()
+      .min(3, 'Toda crítica exige una cita breve del artículo (mín. 3 caracteres)')
+      .refine((t) => contarPalabrasSimple(t) <= 15, 'La cita de qué afirma la nota admite hasta 15 palabras')
+      .refine(
+        (t) => !FAKE_QUOTE_PLACEHOLDERS.some((re) => re.test(t.trim())),
+        'Toda acusación exige transcribir la frase exacta de la pieza (<=15 palabras), no una etiqueta genérica',
+      ),
+    cita_url: httpsUrlSchema,
+    dato_correcto: z.string().trim().min(5, 'Indicá cuál es el dato correcto verificado (mín. 5 caracteres)').max(500),
+    fuente_donde_se_comprueba: z
+      .string()
+      .trim()
+      .min(5, 'Indicá la fuente donde se comprueba el dato correcto (mín. 5 caracteres)')
+      .max(500),
+    es_error_factual_verificable: z.boolean().optional().default(false),
+    es_cita_de_tercero: z.boolean().optional(),
+    medio_la_hace_suya: z.boolean().optional(),
+    es_reparo_nomenclatura: z.boolean().optional(),
+    taxonomia_emisor_verificada: z.boolean().optional(),
+  })
+  .superRefine((c, ctx) => {
+    if (c.es_cita_de_tercero && !c.medio_la_hace_suya && c.es_error_factual_verificable) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['es_cita_de_tercero'],
+        message: 'No se imputa al medio un error de una cita de un tercero salvo que el medio la haga suya.',
+      });
+    }
+    if (c.es_reparo_nomenclatura && !c.taxonomia_emisor_verificada) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['taxonomia_emisor_verificada'],
+        message: 'Un reparo de forma o nomenclatura exige comprobar previamente la taxonomía oficial del emisor.',
+      });
+    }
+  });
 
 export const PersonaVerificadaSchema = z.object({
   nombre: z.string().trim().min(3, 'Indicá nombre y apellido de la persona').max(120),
