@@ -12,6 +12,7 @@ import {
   getPublishedInformeBySlug,
   hasAccessibleKeyDocuments,
   hasVerifiedHumanReview,
+  hasVerifiedOmissions,
   hasVerifiedPrimarySources,
   partitionReportSources,
   readingMinutes,
@@ -69,6 +70,8 @@ export default async function ReportPage({ params }: Props) {
     const path = `/informes/${published.slug}`;
     const description = buildMetaDescription(published.bajada, published.reportText, 155);
     const { primarySources, coverageSources } = partitionReportSources(published.sources);
+    const primaryCoverage = coverageSources[0] ?? null;
+    const showOmissionsSection = hasVerifiedOmissions(published);
     const primaryVerified = hasVerifiedPrimarySources(published);
     const humanReviewed = hasVerifiedHumanReview(published);
     const formatoLabel = published.formato === 'nota_breve'
@@ -98,9 +101,16 @@ export default async function ReportPage({ params }: Props) {
             <span>{formatReportDate(published.publishedAt)}</span>
             <span>{sourceCountLabel}</span>
           </div>
-          {published.titularAnalizado && (
+          {(published.titularAnalizado || primaryCoverage) && (
             <p className="article-analyzed-title">
-              Pieza auditada ({generoLabel ?? 'cobertura'}): <span>{published.titularAnalizado}</span>
+              Pieza auditada ({primaryCoverage ? `${primaryCoverage.outlet}${primaryCoverage.fechaDocumento ? ` · ${formatShortDate(primaryCoverage.fechaDocumento)}` : ''}` : (generoLabel ?? 'cobertura')}):{' '}
+              {primaryCoverage ? (
+                <a href={primaryCoverage.url} target="_blank" rel="noreferrer noopener" className="source-link">
+                  {published.titularAnalizado || primaryCoverage.tituloCorto || primaryCoverage.url}
+                </a>
+              ) : (
+                <span>{published.titularAnalizado}</span>
+              )}
             </p>
           )}
         </header>
@@ -131,6 +141,21 @@ export default async function ReportPage({ params }: Props) {
                 </table>
               </div>
             </section>
+          )}
+
+          {showOmissionsSection && (
+            <aside className="article-callout" aria-label="Qué quedó afuera">
+              <p className="template-label">QUÉ QUEDÓ AFUERA</p>
+              {published.omisionesVerificadas && published.omisionesVerificadas.length > 0 ? (
+                <ul>
+                  {published.omisionesVerificadas.map((item, idx) => (
+                    <li key={idx}>{item}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p>{published.queFalta}</p>
+              )}
+            </aside>
           )}
 
           {published.comparisonText && (

@@ -57,6 +57,7 @@ export interface PublishedReport {
   approvedAt: string | null;
   publishedAt: string;
   queFalta: string;
+  omisionesVerificadas?: string[];
   sources: PublicReportSource[];
   citas: PublicReportQuote[];
   cifras: PublicReportFigure[];
@@ -221,6 +222,7 @@ export function parsePublishedInforme(row: RawInformeRow): PublishedReport {
   let comparisonText = '';
   let editor = '';
   let queFalta = '';
+  let omisionesVerificadas: string[] | undefined;
   let sources: PublicReportSource[] = [];
   let citas: PublicReportQuote[] = [];
   let cifras: PublicReportFigure[] = [];
@@ -235,6 +237,7 @@ export function parsePublishedInforme(row: RawInformeRow): PublishedReport {
       etiqueta_editorial?: unknown;
       documento_clave_inaccesible?: unknown;
       documentos_inaccesibles?: unknown;
+      omisiones_verificadas?: unknown;
       genero?: unknown;
       genero_pieza?: unknown;
       bajada?: unknown;
@@ -272,6 +275,11 @@ export function parsePublishedInforme(row: RawInformeRow): PublishedReport {
           (d): d is string => typeof d === 'string' && d.trim().length > 0,
         );
       }
+      if (Array.isArray(decoded.omisiones_verificadas)) {
+        omisionesVerificadas = decoded.omisiones_verificadas
+          .filter((o): o is string => typeof o === 'string' && o.trim().length > 0)
+          .map((o) => o.trim());
+      }
       genero = genero ?? validGenero(decoded.genero) ?? validGenero(decoded.notas_editor?.genero);
       generoPieza = generoPieza ?? validGeneroPieza(decoded.genero_pieza) ?? validGeneroPieza(decoded.notas_editor?.genero_pieza);
       if (!bajada && typeof decoded.bajada === 'string') {
@@ -290,7 +298,24 @@ export function parsePublishedInforme(row: RawInformeRow): PublishedReport {
       }
       if (Array.isArray(decoded.tabla_contraste)) {
         tablaContraste = decoded.tabla_contraste
-          .map((item) => normalizeTablaContrasteRow(item))
+          .map((item) => {
+            const legacy = normalizeTablaContrasteRow(item);
+            if (legacy) return legacy;
+            if (item && typeof item === 'object' && !Array.isArray(item)) {
+              const obj = item as Record<string, unknown>;
+              const af = typeof obj.afirmacion === 'string' ? obj.afirmacion.trim() : '';
+              const doc = typeof obj.documento === 'string' ? obj.documento.trim() : '';
+              const est = typeof obj.estado === 'string' ? obj.estado.trim() : '';
+              if (af && doc) {
+                return {
+                  dimension: est || 'Contraste',
+                  lo_que_dice_el_medio: af,
+                  evidencia: doc,
+                };
+              }
+            }
+            return null;
+          })
           .filter((item): item is TablaContrasteFila => item !== null);
       }
       if (Array.isArray(decoded.criterios_aplicados)) {
@@ -414,12 +439,25 @@ export function parsePublishedInforme(row: RawInformeRow): PublishedReport {
     approvedAt: typeof row.aprobado_en === 'string' ? row.aprobado_en : null,
     publishedAt: row.publicado_en ?? row.creado_en,
     queFalta,
+    ...(omisionesVerificadas !== undefined ? { omisionesVerificadas } : {}),
     sources,
     citas,
     cifras,
     discoveryAttribution,
     wordCount,
   };
+}
+
+const NO_OMISSIONS_PLACEHOLDER_RE =
+  /^(?:sin\s+omisiones(?:\s+verificadas)?|no\s+(?:se\s+detectaron|hay|constan)\s+omisiones|ninguna\s+omisi[oó]n|contraste\s+documental\s+enlazado)\.?$/i;
+
+/** Regla estricta: la sección "Qué quedó afuera" solo se muestra cuando existen omisiones verificadas. */
+export function hasVerifiedOmissions(report: Pick<PublishedReport, 'queFalta' | 'omisionesVerificadas'>): boolean {
+  if (Array.isArray(report.omisionesVerificadas)) {
+    return report.omisionesVerificadas.some((o) => o.trim().length > 0 && !NO_OMISSIONS_PLACEHOLDER_RE.test(o.trim()));
+  }
+  const clean = (report.queFalta ?? '').trim();
+  return clean.length > 0 && !NO_OMISSIONS_PLACEHOLDER_RE.test(clean);
 }
 
 export function reportExcerpt(reportText: string, maxLength = 240): string {

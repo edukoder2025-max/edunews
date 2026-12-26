@@ -143,6 +143,9 @@ export interface ControlesResult {
 export interface ControlesOptions {
   publicadoSegunMedio: string;
   vistoPorSistema?: string;
+  urlPieza?: string;
+  titularPieza?: string;
+  verificarPiezaTextualmente?: boolean;
   afirmaciones?: readonly AnalistaAfirmacion[];
   fetcher?: typeof fetch;
   lookupHost?: Parameters<typeof assertSafePublicHttpsUrl>[1] extends infer T ? T extends { lookupHost?: infer L } ? L : never : never;
@@ -224,11 +227,28 @@ export async function ejecutarControlesPostVerificacion(
       ...verificacion.hallazgos
         .map((h) => h.taxonomia_emisor_verificada?.fuente_url)
         .filter((u): u is string => typeof u === 'string' && u.length > 0),
+      ...(options.verificarPiezaTextualmente && options.urlPieza ? [options.urlPieza] : []),
     ]),
   );
 
   for (const url of uniqueUrls) {
     sourceCache.set(url, await fetchSourceSnapshotTransient(url, options));
+  }
+
+  // Regla adicional: comprobar textualmente titular y citas de la pieza auditada contra la versión vista.
+  const pieceSnap =
+    options.verificarPiezaTextualmente && options.urlPieza
+      ? sourceCache.get(options.urlPieza)
+      : undefined;
+  const pieceTextNorm =
+    pieceSnap?.ok && pieceSnap.text.length >= 150 ? normalizeMatchText(pieceSnap.text) : '';
+  if (pieceTextNorm && options.titularPieza) {
+    const titNorm = normalizeMatchText(options.titularPieza);
+    if (titNorm && !pieceTextNorm.includes(titNorm)) {
+      erroresControl.push(
+        `Titular de la pieza auditada no coincide textualmente con la versión vista en ${options.urlPieza}: corregir o retirar.`,
+      );
+    }
   }
 
   // Control 1, 4, 5 y anacronismo (Regla 4.1) sobre fuentes.
@@ -392,6 +412,20 @@ export async function ejecutarControlesPostVerificacion(
           'Regla nueva: toda acusación de error exige transcribir la frase exacta de la pieza (<=15 palabras).',
       };
     }
+    if (pieceTextNorm && pieceQuote) {
+      const qNorm = normalizeMatchText(pieceQuote);
+      if (qNorm && !pieceTextNorm.includes(qNorm)) {
+        erroresControl.push(
+          `Cita de la pieza no coincide textualmente con la versión vista (${options.urlPieza}): "${pieceQuote}".`,
+        );
+        return {
+          ...h,
+          validado_en_codigo: false,
+          motivo_invalidacion:
+            'Regla de cotejo textual: la cita de la pieza no coincide textualmente con la versión vista; corregir o retirar.',
+        };
+      }
+    }
     if (h.es_cita_de_tercero === true && h.medio_la_hace_suya !== true && h.tipo === 'error_factual') {
       return {
         ...h,
@@ -452,8 +486,11 @@ export async function ejecutarControlesPostVerificacion(
   });
 
   const validos = hallazgos.filter((h) => h.validado_en_codigo);
-  const tieneMediaOAlta = validos.some((h) => h.gravedad === 'alta' || h.gravedad === 'media');
-  const tieneConsistenteInteresante = validos.some((h) => h.tipo === 'consistente');
+  // Regla estricta: si el análisis solo confirma cifras (consistente) sin ninguna discrepancia relevante,
+  // no es un informe: se archiva como sin_hallazgos.
+  const tieneDiscrepanciaRelevante = validos.some(
+    (h) => h.tipo !== 'consistente' && (h.gravedad === 'alta' || h.gravedad === 'media'),
+  );
 
   const docsInaccesibles = Array.from(new Set(verificacion.documentos_inaccesibles ?? []));
   for (const f of fuentes) {
@@ -467,9 +504,9 @@ export async function ejecutarControlesPostVerificacion(
     ? 'Informe'
     : 'Informe verificado';
 
-  const sinHallazgos = !tieneMediaOAlta && !tieneConsistenteInteresante;
+  const sinHallazgos = !tieneDiscrepanciaRelevante;
   const motivoSinHallazgos = sinHallazgos
-    ? 'Tras los controles de citas, cifras y fuentes primarias no quedó ningún hallazgo válido de gravedad media/alta ni contraste consistente relevante.'
+    ? 'El análisis solo confirma cifras sin discrepancia relevante (error factual, omisión relevante o encuadre discutible de gravedad media/alta): se archiva como sin_hallazgos.'
     : null;
 
   return {

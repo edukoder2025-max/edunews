@@ -106,10 +106,38 @@ export function createSupabasePipelineRepository(): PipelineRepository {
     async publishToInformes({ ejecucionId, slug, aprobadorNombre, borrador, snapshot, nota }) {
       const now = new Date().toISOString();
       const { execution, controles } = snapshot;
-      const fuentes = controles?.fuentes ?? [];
+      const rawFuentes = controles?.fuentes ?? [];
       const hallazgos = (controles?.hallazgos ?? []).filter((h) => h.validado_en_codigo);
       const libro = (controles?.libro ?? []).filter((l) => l.validado_en_codigo);
       const cifras = (controles?.cifras ?? []).filter((c) => c.validado_en_codigo);
+
+      // Garantiza que la pieza auditada siempre figure en la ficha de fuentes con URL, medio, fecha y titular exacto.
+      const hasCoverageInFuentes = rawFuentes.some(
+        (f) => f.clase === 'cobertura_analizada' && (f.url === execution.url_canonica || f.url === execution.url_pieza),
+      );
+      const fuentes = hasCoverageInFuentes
+        ? rawFuentes
+        : [
+            ...rawFuentes,
+            {
+              url: execution.url_canonica,
+              clase: 'cobertura_analizada' as const,
+              organismo: execution.medio,
+              fecha_documento: execution.publicado_segun_medio,
+              http_status: 200,
+              dominio_plausible: true,
+              visto_por_sistema: execution.visto_por_sistema,
+              publicado_segun_medio: execution.publicado_segun_medio,
+              publicado_verificado: null,
+            },
+          ];
+
+      // La sección "Qué quedó afuera" solo se nutre de omisiones verificadas reales.
+      const omisionesVerificadas = hallazgos
+        .filter((h) => h.tipo === 'omision_relevante')
+        .map((h) => h.dato_correcto.trim())
+        .filter(Boolean);
+      const queFaltaVerificado = omisionesVerificadas.join(' · ').slice(0, 500);
 
       const analisisJson = JSON.stringify(
         {
@@ -131,6 +159,7 @@ export function createSupabasePipelineRepository(): PipelineRepository {
           ...(Array.isArray((execution.encuadre as Record<string, unknown> | null)?.tabla_contraste)
             ? { tabla_contraste: (execution.encuadre as Record<string, unknown>).tabla_contraste }
             : {}),
+          omisiones_verificadas: omisionesVerificadas,
           parrafos: borrador.parrafos,
           report_text: borrador.parrafos.join('\n\n'),
           comparison_text: '',
@@ -139,12 +168,15 @@ export function createSupabasePipelineRepository(): PipelineRepository {
             genero_pieza: execution.genero ?? 'noticia_dura',
             titular_analizado: execution.titular_pieza,
             observaciones: execution.observaciones_editor.slice(0, 8),
-            que_falta: hallazgos.map((h) => h.dato_correcto).join(' · ').slice(0, 500) || 'Contraste documental enlazado.',
+            que_falta: queFaltaVerificado,
           },
           fuentes: fuentes.map((f) => ({
             url: f.url,
             clase: f.clase,
-            titulo_corto: `${f.organismo} (${f.fecha_documento})`,
+            titulo_corto:
+              f.clase === 'cobertura_analizada' && execution.titular_pieza
+                ? execution.titular_pieza
+                : `${f.organismo} (${f.fecha_documento})`,
             organismo_o_medio: f.organismo,
             fecha_documento: f.fecha_documento,
             revisada_por:
@@ -213,7 +245,10 @@ export function createSupabasePipelineRepository(): PipelineRepository {
             informe_id: informeId,
             url: f.url,
             clase: f.clase,
-            titulo_corto: `${f.organismo} (${f.fecha_documento})`,
+            titulo_corto:
+              f.clase === 'cobertura_analizada' && execution.titular_pieza
+                ? execution.titular_pieza
+                : `${f.organismo} (${f.fecha_documento})`,
             organismo_o_medio: f.organismo,
             fecha_documento: f.fecha_documento,
             revisada_por: aprobadorNombre,
@@ -235,7 +270,7 @@ export function createSupabasePipelineRepository(): PipelineRepository {
                   'Fuentes primarias controladas en código.',
                   'Aprobación humana registrada en Etapa 5.',
                 ].slice(0, 3),
-          que_falta: hallazgos.map((h) => h.dato_correcto).join(' · ').slice(0, 500) || 'Contraste documental enlazado.',
+          que_falta: queFaltaVerificado || 'Sin omisiones verificadas.',
           editor: aprobadorNombre,
         });
 

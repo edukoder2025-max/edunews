@@ -568,6 +568,25 @@ export function validarBorrador(
     ...b.parrafos,
     ...(b.tabla_contraste ?? []).map((f) => `${f.lo_que_dice_el_medio ?? f.medio ?? f.afirmacion ?? ''} ${f.evidencia ?? f.documento ?? ''}`),
   ];
+
+  // Regla adicional: Para juzgar "lideraron las bajas" usar incidencias (p.p.), no variaciones porcentuales; declarar la unidad.
+  const LIDERO_BAJAS_RE = /\b(lider(?:aron|[oó]|an)\s+(?:las?\s+)?(?:bajas?|ca[ií]das?|subas?|alzas?)|encabez(?:aron|[oó]|an)\s+(?:las?\s+)?(?:bajas?|ca[ií]das?|subas?))\b/i;
+  const DECLARA_INCIDENCIA_RE = /\b(incidencia(?:s)?|puntos?\s+porcentuales?|p\.?\s*p\.?)\b/i;
+  for (const bloque of [b.titulo, b.bajada, ...b.parrafos]) {
+    if (LIDERO_BAJAS_RE.test(bloque) && /%|por\s+ciento|porcentual/i.test(bloque) && !DECLARA_INCIDENCIA_RE.test(bloque)) {
+      errores.push(
+        'Regla de incidencias: para juzgar "lideraron las bajas" usá incidencias (puntos porcentuales / p.p.), no variaciones porcentuales simples, y declará la unidad.',
+      );
+      break;
+    }
+  }
+
+  // Regla adicional: Prohibido atribuir causas (estacionales, metodológicas) sin cita de la fuente.
+  const CAUSA_SIN_FUENTE_RE =
+    /\b(?:por\s+(?:factores?|motivos?|razones?|efectos?|cuestiones?)\s+(?:estacionales?|metodol[oó]gic[oa]s?)|(?:efecto|factor|componente|ajuste|cambio|motivo|raz[oó]n)\s+(?:estacional(?:es)?|metodol[oó]gic[oa]s?)|debido\s+a\s+(?:la\s+)?(?:estacionalidad|cambios?\s+metodol[oó]gicos?)|obedece\s+a\s+(?:factores?\s+)?(?:estacionales?|metodol[oó]gic[oa]s?)|se\s+explica\s+por\s+(?:la\s+)?(?:estacionalidad|factores?\s+estacionales?|cambios?\s+metodol[oó]gicos?))\b/i;
+  const ATRIBUCION_FUENTE_CAUSA_RE =
+    /\b(?:seg[uú]n|cit[oa](?:do|da)?\s+por|explica(?:do)?\s+(?:el|la|en\s+el|en\s+la)|se[ñn]ala\s+(?:el|la)|indica\s+(?:el|la)|informe\s+(?:del|de\s+la|t[eé]cnico)|nota\s+t[eé]cnica|comunicado\s+(?:del|de\s+la)|fuente\s+oficial|documento\s+oficial)\b/i;
+
   for (const unidad of unidadesTexto) {
     for (const oracion of unidad.split(/[.!?;]+|\n+/)) {
       const oracionNorm = normalizar(oracion);
@@ -575,6 +594,18 @@ export function validarBorrador(
       for (const frase of FRASES_RELLENO_EVALUATIVO) {
         if (oracionNorm.includes(frase) && !tieneEvidenciaEnOracion(oracion, citasPermitidas, corpusNotas, evidenciasNorm)) {
           errores.push(`Texto de relleno evaluativo sin evidencia asociada: "${frase}".`);
+          break;
+        }
+      }
+      if (CAUSA_SIN_FUENTE_RE.test(oracion)) {
+        const tieneCitaTextual = extraerCitas(oracion).some((c) => citasPermitidas.includes(normalizar(c)));
+        const tieneAtribucionConFuente =
+          ATRIBUCION_FUENTE_CAUSA_RE.test(oracion)
+          && tieneEvidenciaEnOracion(oracion, citasPermitidas, corpusNotas, evidenciasNorm);
+        if (!tieneCitaTextual && !tieneAtribucionConFuente) {
+          errores.push(
+            'Atribución causal sin fuente: prohibido atribuir causas (estacionales, metodológicas, etc.) sin cita expresa de la fuente.',
+          );
           break;
         }
       }

@@ -7,6 +7,7 @@ import {
   buildMetaDescription,
   formatReportDate,
   hasVerifiedHumanReview,
+  hasVerifiedOmissions,
   hasVerifiedPrimarySources,
   listPublishedInformes,
   partitionReportSources,
@@ -180,9 +181,19 @@ export default async function HomePage() {
         </div>
         <div className="compare-divider" aria-hidden="true"><span>↔</span></div>
         <div className="compare-side compare-side-accent">
-          <span className="compare-label">QUÉ QUEDÓ AFUERA</span>
-          <h3>{lead ? lead.title : 'Qué enfatiza y qué omite la cobertura'}</h3>
-          <p>{lead?.queFalta || lead?.bajada || lead?.comparisonText || 'Examinamos si los titulares y narrativas respetan los límites del documento o extrapolan conclusiones no acreditadas.'}</p>
+          {lead && hasVerifiedOmissions(lead) ? (
+            <>
+              <span className="compare-label">QUÉ QUEDÓ AFUERA</span>
+              <h3>{lead.title}</h3>
+              <p>{lead.omisionesVerificadas?.length ? lead.omisionesVerificadas.join(' · ') : lead.queFalta}</p>
+            </>
+          ) : (
+            <>
+              <span className="compare-label">CONTRASTE DOCUMENTAL</span>
+              <h3>{lead ? lead.title : 'Qué enfatiza y qué respalda el documento'}</h3>
+              <p>{lead?.bajada || lead?.comparisonText || 'Examinamos si los titulares y narrativas respetan los límites del documento o extrapolan conclusiones no acreditadas.'}</p>
+            </>
+          )}
         </div>
       </div>
       <p className="small-note">El Irónico no copia ni parafrasea notas de terceros; contrasta afirmaciones con fuentes primarias atribuibles.</p>

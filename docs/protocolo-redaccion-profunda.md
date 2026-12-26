@@ -138,12 +138,18 @@ El reporte semanal debe incluir:
 
 ---
 
-## REGLAS DE ORO
+## REGLAS DE ORO Y REGLAS ADICIONALES ESTRICTAS
 
 - Una afirmación, una fuente comprobada.
 - No hay hallazgo sin las tres cosas: qué dijo la pieza, cuál es el dato correcto, dónde se comprueba.
 - Lo que no se puede verificar se dice.
 - Preferible no publicar a publicar con un error.
+- **Pieza auditada obligatoria en ficha de fuentes y cotejo textual:** no se audita una pieza sin enlazarla en la ficha de fuentes (`URL`, `medio`, `fecha`, `titular exacto`). El titular y toda cita de la pieza se comprueban textualmente; si no coinciden con la versión vista, se corrige o se retira.
+- **Hecho oficial vs. inferencia:** antes de llamar `"inferencia"` a algo, consultar la fuente oficial específica; si el organismo ya lo documentó (por ejemplo, el PIB para una recesión técnica), es un **hecho**, no una inferencia.
+- **Incidencias para "lideraron las bajas":** para juzgar `"lideraron las bajas"` (o aportes sectoriales), usar **incidencias** (p.p.), no variaciones porcentuales simples; declarar siempre la unidad.
+- **Cero atribución causal sin fuente:** prohibido atribuir causas (estacionales, metodológicas, técnicas) sin cita expresa de la fuente.
+- **Confirmar cifras sin discrepancia relevante → `sin_hallazgos`:** si el informe solo confirma cifras sin ninguna discrepancia relevante, no es un informe: se archiva como `sin_hallazgos`.
+- **Sección "Qué quedó afuera" condicionada:** la sección `"Qué quedó afuera"` solo se muestra cuando existen omisiones verificadas.
 
 ---
 
@@ -152,7 +158,9 @@ El reporte semanal debe incluir:
 | Regla del protocolo | Módulo que la hace cumplir |
 | --- | --- |
 | Ritmo (1/día fase inicial, hasta 2/día 12:00/18:00 ART con ≥ 4 h), cuarentena ≥ 3 h y regla de bajada automática | `src/lib/editorial-cadence.ts`, `src/lib/pipeline/orchestrator.ts`, `src/lib/editorial-publish-guard.ts` |
-| Longitud (600–900 / 300–400 pal.), titulares sin `falla`/`yerra`/`descuido`/`error` sin 10 pruebas + criterio explícito, límite semanal `"X acierta, pero…"` | `src/lib/editorial-validator.ts` |
+| Longitud (600–900 / 300–400 pal.), titulares sin `falla`/`yerra`/`descuido`/`error`, límite semanal `"X acierta, pero…"`, incidencias en `"lideraron las bajas"` y prohibición de causas sin fuente | `src/lib/editorial-validator.ts` |
+| Enlace obligatorio de pieza auditada (`cobertura_analizada` con URL, medio, fecha y titular exacto), cotejo textual de titular/citas y archivo `sin_hallazgos` si solo confirma cifras | `src/lib/pipeline/controles.ts`, `src/lib/pipeline/worker-submit.ts`, `src/lib/editorial-publish-guard.ts`, `src/lib/pipeline/supabase-repo.ts` |
 | Esquemas de 10 pruebas de robustez, manifiesto Capa 1, tabla corta `afirmación \| documento \| estado` y ficha de aprobación de 5 puntos | `src/lib/pipeline/schemas.ts`, `src/lib/pipeline/worker-submit.ts` |
+| Sección `"Qué quedó afuera"` visible solo con omisiones verificadas y ficha de fuentes completa | `src/lib/public-reports.ts`, `src/app/page.tsx`, `src/app/informes/[fecha]/page.tsx` |
 | Vista móvil/web de Ficha de Aprobación (5 puntos), cuarentena de 3 h y tabla corta en `/admin` → **Listos** | `src/components/admin-pipeline-workspace.tsx` |
 | Métricas semanales + alerta de sesgo `> 50 %` + estado de regla de bajada | `src/lib/editorial-operations.ts` |

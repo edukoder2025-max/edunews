@@ -153,9 +153,26 @@ export function evaluateInformeForPublication(payload: PublishGuardDbPayload): P
     };
   }
 
-  const coverageOutlets = notasParsed.data.fuentes
-    .filter((f) => f.clase === 'cobertura_analizada')
-    .map((f) => f.organismo_o_medio);
+  const coverageSourceEntries = notasParsed.data.fuentes.filter((f) => f.clase === 'cobertura_analizada');
+  if (
+    coverageSourceEntries.length === 0
+    || !coverageSourceEntries.some(
+      (f) =>
+        Boolean(f.url?.trim())
+        && Boolean(f.organismo_o_medio?.trim())
+        && /^\d{4}-\d{2}-\d{2}$/.test(f.fecha_documento ?? '')
+        && Boolean(f.titulo_corto?.trim()),
+    )
+  ) {
+    return {
+      ok: false,
+      validationErrors: [
+        'Regla de ficha de fuentes: no se audita una pieza sin enlazarla como cobertura_analizada con URL, medio, fecha (YYYY-MM-DD) y titular exacto.',
+      ],
+    };
+  }
+
+  const coverageOutlets = coverageSourceEntries.map((f) => f.organismo_o_medio);
   const concResult = evaluatePublicationConcentration(recentOutlets, coverageOutlets, {
     excludeId: informe.id,
     now: payload.now,

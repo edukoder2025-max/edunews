@@ -227,10 +227,13 @@ export async function validateAndApplyWorkerResult(
     return { ok: true, dryRun: false, outcomeState: 'sin_base', execution: updated, errors: [], warnings: [motivo] };
   }
 
-  // Controles duros en código (HTTP 200, dominio plausible, cita literal en RAM, cifras, bloqueo a medios como primaria).
+  // Controles duros en código (HTTP 200, dominio plausible, cita literal en RAM, cifras, bloqueo a medios como primaria, cotejo textual de pieza).
   const controles = await ejecutarControlesPostVerificacion(payload.verificacion, {
     publicadoSegunMedio: ex.publicado_segun_medio,
     vistoPorSistema: ex.visto_por_sistema,
+    urlPieza: ex.url_canonica,
+    titularPieza: payload.titular_pieza,
+    verificarPiezaTextualmente: Boolean(payload.protocolo_redaccion_profunda),
     afirmaciones: payload.afirmaciones,
     fetcher: deps.fetcher,
     skipDnsLookup: deps.skipDnsLookup,
@@ -300,13 +303,27 @@ export async function validateAndApplyWorkerResult(
     );
   }
 
-  // Protocolo de Redacción Profunda: si está activado, exige 10 pruebas, ficha de 5 puntos y chequeo de manifiesto Capa 1.
+  // Protocolo de Redacción Profunda: si está activado, exige cobertura_analizada en fuentes, cotejo textual, 10 pruebas, ficha de 5 puntos y manifiesto Capa 1.
   const pruebasEntries = payload.pruebas_robustez ? Object.entries(payload.pruebas_robustez) : [];
   const failedPruebas = pruebasEntries.filter(([, item]) => item.resultado === 'falla').map(([k]) => k);
   const pruebasRobustezSuperadas =
     pruebasEntries.length === 0 ? true : failedPruebas.length === 0;
 
   if (payload.protocolo_redaccion_profunda) {
+    const hasCoberturaEnlazada = payload.verificacion.fuentes.some(
+      (f) => f.clase === 'cobertura_analizada' && (f.url === ex.url_canonica || f.url === ex.url_pieza),
+    );
+    if (!hasCoberturaEnlazada) {
+      errors.push(
+        'Regla de ficha de fuentes: no se audita una pieza sin enlazarla en verificacion.fuentes como cobertura_analizada (URL, medio, fecha y titular exacto).',
+      );
+    }
+    const titularMismatchErr = controles.erroresControl.find((e) =>
+      e.startsWith('Titular de la pieza auditada no coincide textualmente'),
+    );
+    if (titularMismatchErr) {
+      errors.push(titularMismatchErr);
+    }
     if (!payload.pruebas_robustez) {
       errors.push('Protocolo Fase 3: falta el registro completo de las 10 pruebas de robustez (pruebas_robustez).');
     } else if (failedPruebas.length > 0) {

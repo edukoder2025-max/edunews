@@ -20,6 +20,13 @@ Este documento define cómo Antigravity opera las **6 tareas editoriales y de co
    - **Regla de bajada automática:** si en 7 días hay `> 1` corrección o cualquier error de gravedad `alta` en una pieza publicada, el ritmo baja a **1 por día** hasta cumplir 7 días sin correcciones con confirmación humana.
 7. **Exhaustividad documental y de datos (regla adicional)**: en **Tarea 1** y **Tarea 2**, recopilar con precisión todos los datos verificables centrales de cada nota (cifras, fechas y hechos comprobables) y localizar todos los documentos primarios posibles que mencione o involucre el artículo (norma principal, anexos, resoluciones complementarias, cuadros o informes técnicos originales), contrastando el texto al pie de la letra.
 8. **Vigencia temporal y contraste posterior (regla adicional)**: según la fecha de publicación de la nota (`publicado_segun_medio`), indagar activamente en **Tarea 1** y **Tarea 2** si entre esa fecha y el día actual salió otro artículo más reciente (del mismo medio o de otros medios curados) o un documento primario posterior (fe de erratas, modificatoria, nueva resolución o actualización estadística) que actualice o contradiga las cifras o afirmaciones de la nota original. Si existe una contraposición posterior, documentarla con fecha exacta y separar explícitamente lo vigente al momento de la nota analizada (sin cometer anacronismo) de la actualización o contradicción posterior.
+9. **Reglas adicionales de rigor editorial (estrictas)**:
+   - No se audita ninguna pieza sin enlazarla en la ficha de fuentes (`cobertura_analizada` con URL, medio, fecha y titular exacto); el titular y toda cita de la pieza se comprueban textualmente contra la versión vista (si no coinciden, se corrige o se retira).
+   - Antes de llamar `"inferencia"` a algo, consultar la fuente oficial específica: si el organismo ya lo documentó (p. ej. el PIB para una recesión técnica), es un **hecho**.
+   - Para juzgar `"lideraron las bajas"`, usar **incidencias** (p.p.), no variaciones porcentuales, y declarar la unidad.
+   - Prohibido atribuir causas (estacionales, metodológicas, etc.) sin cita expresa de la fuente.
+   - Si el informe solo confirma cifras sin ninguna discrepancia relevante, no es un informe: se archiva como `sin_hallazgos`.
+   - La sección `"Qué quedó afuera"` solo se muestra cuando existen omisiones verificadas.
 
 ## 2. Flujo de estados y comandos CLI (`scripts/antigravity-queue.ts`)
 
