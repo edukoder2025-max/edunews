@@ -1690,6 +1690,37 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
               const hasValidHallazgo = hallazgos.some((h) => h.validado_en_codigo);
               const hasPrimaria200 = fuentes.some((f) => f.clase === 'fuente_primaria' && f.http_status === 200);
               const auditOk = latestAudit?.veredicto === 'aprobado';
+              const enc = (ex.encuadre && typeof ex.encuadre === 'object' ? ex.encuadre : {}) as Record<string, unknown>;
+              const ficha = (enc.ficha_aprobacion && typeof enc.ficha_aprobacion === 'object'
+                ? enc.ficha_aprobacion
+                : null) as {
+                hallazgo_y_prueba?: string;
+                tres_sensibles?: Array<{ dato_o_cita: string; fuente_url: string; ubicacion: string }>;
+                resumen_10_pruebas?: string;
+                mejor_objecion_y_respuesta?: string;
+                no_verificado?: string;
+              } | null;
+              const pruebasRobustez = (enc.pruebas_robustez && typeof enc.pruebas_robustez === 'object'
+                ? enc.pruebas_robustez
+                : null) as Record<string, { resultado: string; evidencia: string }> | null;
+              const tablaContraste = Array.isArray(enc.tabla_contraste)
+                ? (enc.tabla_contraste as Array<{ afirmacion: string; documento: string; estado: string }>)
+                : [];
+              const borradorFinalizadoEn =
+                typeof enc.borrador_finalizado_en === 'string' ? enc.borrador_finalizado_en : null;
+              const cuarentenaVenceEn =
+                typeof enc.cuarentena_vence_en === 'string' ? enc.cuarentena_vence_en : null;
+              const cuarentenaCumplida = cuarentenaVenceEn
+                ? Date.now() >= Date.parse(cuarentenaVenceEn)
+                : true;
+              const hasFichaCompleta = Boolean(
+                ficha?.hallazgo_y_prueba
+                && Array.isArray(ficha.tres_sensibles)
+                && ficha.tres_sensibles.length > 0
+                && ficha.resumen_10_pruebas
+                && ficha.mejor_objecion_y_respuesta
+                && ficha.no_verificado,
+              );
               const canApprove = Boolean(latestDraft && auditOk && hasValidLibro && hasValidHallazgo && hasPrimaria200);
 
               return (
@@ -1732,9 +1763,72 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
                     <span className={`admin-pill ${auditOk ? 'approved' : 'rejected'}`}>
                       {auditOk ? '✓' : '✗'} Auditoría &gt;= 8
                     </span>
+                    {ficha && (
+                      <span className={`admin-pill ${hasFichaCompleta ? 'approved' : 'rejected'}`}>
+                        {hasFichaCompleta ? '✓' : '✗'} Ficha 5 puntos
+                      </span>
+                    )}
+                    {cuarentenaVenceEn && (
+                      <span className={`admin-pill ${cuarentenaCumplida ? 'approved' : 'pending'}`}>
+                        {cuarentenaCumplida
+                          ? '✓ Cuarentena 3 h cumplida'
+                          : `⏳ Cuarentena 3 h hasta ${cuarentenaVenceEn.slice(11, 16)} UTC`}
+                      </span>
+                    )}
                   </div>
 
                   {ex.motivo_cierre && <p className="admin-error">{ex.motivo_cierre}</p>}
+
+                  {ficha && (
+                    <div className="pipeline-audit-box" style={{ marginTop: 12 }}>
+                      <div className="pipeline-audit-head">
+                        <strong>Ficha de aprobación (Fase 7 · 5 puntos)</strong>
+                        {borradorFinalizadoEn && (
+                          <small>
+                            Borrador listo: <code>{borradorFinalizadoEn.slice(0, 16).replace('T', ' ')} UTC</code> · Reabrí pieza y documento antes de publicar
+                          </small>
+                        )}
+                      </div>
+                      <ol style={{ margin: '8px 0 0 18px', display: 'grid', gap: 8 }}>
+                        <li>
+                          <strong>Hallazgo y prueba:</strong> {ficha.hallazgo_y_prueba}
+                        </li>
+                        <li>
+                          <strong>Cifras / citas más sensibles:</strong>
+                          <ul style={{ margin: '4px 0 0 16px' }}>
+                            {(ficha.tres_sensibles ?? []).map((item, idx) => (
+                              <li key={idx}>
+                                {item.dato_o_cita} — <small>{item.ubicacion}</small>{' '}
+                                (<a href={item.fuente_url} target="_blank" rel="noreferrer noopener">fuente</a>)
+                              </li>
+                            ))}
+                          </ul>
+                        </li>
+                        <li>
+                          <strong>Resultado de las 10 pruebas de robustez:</strong> {ficha.resumen_10_pruebas}
+                          {pruebasRobustez && (
+                            <div className="hybrid-chip-row" style={{ marginTop: 6 }}>
+                              {Object.entries(pruebasRobustez).map(([k, v]) => (
+                                <span
+                                  key={k}
+                                  title={v.evidencia}
+                                  className={`admin-pill ${v.resultado === 'pasa' ? 'approved' : v.resultado === 'falla' ? 'rejected' : 'pending'}`}
+                                >
+                                  {k}: {v.resultado}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </li>
+                        <li>
+                          <strong>Mejor objeción y respuesta:</strong> {ficha.mejor_objecion_y_respuesta}
+                        </li>
+                        <li>
+                          <strong>Lo que NO se pudo verificar:</strong> {ficha.no_verificado}
+                        </li>
+                      </ol>
+                    </div>
+                  )}
 
                   {latestAudit && (
                     <div className="pipeline-audit-box">
@@ -1831,6 +1925,28 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
                           <p className="source-meta">
                             <strong>Meta descripción ({ex.meta_descripcion.length}/155):</strong> {ex.meta_descripcion}
                           </p>
+                        )}
+                        {tablaContraste.length > 0 && (
+                          <table style={{ width: '100%', borderCollapse: 'collapse', margin: '12px 0', fontSize: '0.9rem' }}>
+                            <thead>
+                              <tr>
+                                <th style={{ textAlign: 'left', borderBottom: '1px solid #ccc', padding: '6px' }}>Afirmación</th>
+                                <th style={{ textAlign: 'left', borderBottom: '1px solid #ccc', padding: '6px' }}>Documento</th>
+                                <th style={{ textAlign: 'left', borderBottom: '1px solid #ccc', padding: '6px' }}>Estado</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {tablaContraste.map((row, rIdx) => (
+                                <tr key={rIdx}>
+                                  <td style={{ borderBottom: '1px solid #eee', padding: '6px' }}>{row.afirmacion}</td>
+                                  <td style={{ borderBottom: '1px solid #eee', padding: '6px' }}>{row.documento}</td>
+                                  <td style={{ borderBottom: '1px solid #eee', padding: '6px' }}>
+                                    <code>{row.estado}</code>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
                         )}
                         {latestDraft.parrafos.map((p, i) => <p key={i}>{p}</p>)}
                       </div>

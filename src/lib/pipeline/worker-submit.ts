@@ -15,8 +15,12 @@ import type {
 import {
   AnalistaAfirmacionSchema,
   AuditorOutputSchema,
+  FichaAprobacionSchema,
+  ManifiestoOracionSchema,
   PipelineGeneroSchema,
+  PruebasRobustezSchema,
   RedactorDraftSchema,
+  TablaContrasteCortaRowSchema,
   VerificadorOutputSchema,
   type EstadoPipeline,
 } from './schemas';
@@ -25,6 +29,10 @@ export const WorkerSubmitPayloadSchema = z.object({
   ejecucionId: z.string().min(4).max(80),
   genero: PipelineGeneroSchema,
   titular_pieza: z.string().trim().min(3).max(300),
+  titular_hash: z.string().trim().regex(/^[a-f0-9]{64}$/i, 'titular_hash debe ser SHA-256 hex de 64 caracteres').optional(),
+  version_vista: z.string().trim().min(10).max(40).optional(),
+  criterio_medio_explicito: z.boolean().optional(),
+  protocolo_redaccion_profunda: z.boolean().optional(),
   afirmaciones: z.array(AnalistaAfirmacionSchema).max(12),
   encuadre: z
     .object({
@@ -35,6 +43,10 @@ export const WorkerSubmitPayloadSchema = z.object({
     .optional()
     .default({ voces: [], lenguaje_cargado: [], omisiones_sospechadas: [] }),
   verificacion: VerificadorOutputSchema,
+  pruebas_robustez: PruebasRobustezSchema.optional(),
+  manifiesto_oraciones: z.array(ManifiestoOracionSchema).max(50).optional(),
+  tabla_contraste: z.array(TablaContrasteCortaRowSchema).max(12).optional(),
+  ficha_aprobacion: FichaAprobacionSchema.optional(),
   borrador: RedactorDraftSchema.optional(),
   auditoria: AuditorOutputSchema.optional(),
   modelo_worker: z.string().trim().min(2).max(80).optional().default('antigravity-worker'),
@@ -118,6 +130,18 @@ export async function validateAndApplyWorkerResult(
     voces: payload.encuadre.voces,
     lenguaje_cargado: payload.encuadre.lenguaje_cargado,
     omisiones_sospechadas: payload.encuadre.omisiones_sospechadas,
+    ...(payload.titular_hash ? { titular_hash: payload.titular_hash } : {}),
+    ...(payload.version_vista ? { version_vista: payload.version_vista } : {}),
+    ...(typeof payload.criterio_medio_explicito === 'boolean'
+      ? { criterio_medio_explicito: payload.criterio_medio_explicito }
+      : {}),
+    ...(typeof payload.protocolo_redaccion_profunda === 'boolean'
+      ? { protocolo_redaccion_profunda: payload.protocolo_redaccion_profunda }
+      : {}),
+    ...(payload.pruebas_robustez ? { pruebas_robustez: payload.pruebas_robustez } : {}),
+    ...(payload.manifiesto_oraciones ? { manifiesto_oraciones: payload.manifiesto_oraciones } : {}),
+    ...(payload.tabla_contraste ? { tabla_contraste: payload.tabla_contraste } : {}),
+    ...(payload.ficha_aprobacion ? { ficha_aprobacion: payload.ficha_aprobacion } : {}),
   };
 
   // Regla de género estricta idéntica a Etapa 1.
@@ -276,6 +300,47 @@ export async function validateAndApplyWorkerResult(
     );
   }
 
+  // Protocolo de Redacción Profunda: si está activado, exige 10 pruebas, ficha de 5 puntos y chequeo de manifiesto Capa 1.
+  const pruebasEntries = payload.pruebas_robustez ? Object.entries(payload.pruebas_robustez) : [];
+  const failedPruebas = pruebasEntries.filter(([, item]) => item.resultado === 'falla').map(([k]) => k);
+  const pruebasRobustezSuperadas =
+    pruebasEntries.length === 0 ? true : failedPruebas.length === 0;
+
+  if (payload.protocolo_redaccion_profunda) {
+    if (!payload.pruebas_robustez) {
+      errors.push('Protocolo Fase 3: falta el registro completo de las 10 pruebas de robustez (pruebas_robustez).');
+    } else if (failedPruebas.length > 0) {
+      errors.push(
+        `Protocolo Fase 3: el hallazgo falló prueba(s) de robustez (${failedPruebas.join(', ')}); debe retirarse o reformularse antes de pasar a pendiente_humano.`,
+      );
+    }
+    if (!payload.ficha_aprobacion) {
+      errors.push('Protocolo Fase 7: falta la ficha de aprobación de 5 puntos (ficha_aprobacion).');
+    }
+    if (!payload.tabla_contraste || payload.tabla_contraste.length === 0) {
+      errors.push('Protocolo Fase 5: falta la tabla corta afirmación | documento | estado (tabla_contraste).');
+    }
+    if (!payload.manifiesto_oraciones || payload.manifiesto_oraciones.length === 0) {
+      errors.push('Protocolo Fase 5 Capa 1: falta el manifiesto de oraciones con fuente y ubicación (manifiesto_oraciones).');
+    }
+  }
+
+  if (payload.manifiesto_oraciones && payload.manifiesto_oraciones.length > 0) {
+    const allowedUrls = new Set<string>([
+      ex.url_canonica,
+      ex.url_pieza,
+      ...controles.fuentes.map((f) => f.url),
+    ]);
+    for (const item of payload.manifiesto_oraciones) {
+      if (!allowedUrls.has(item.fuente_url)) {
+        errors.push(
+          `Manifiesto Capa 1: la fuente "${item.fuente_url}" no figura entre las fuentes verificadas de la ejecución.`,
+        );
+        break;
+      }
+    }
+  }
+
   const aperturasPrevias = await deps.repo.listRecentAperturas(30);
   const draftCheck = validarBorrador(
     {
@@ -285,6 +350,7 @@ export async function validateAndApplyWorkerResult(
       resumen: payload.auditoria.resumen_para_dueno,
       meta_descripcion: payload.borrador.meta_descripcion,
       parrafos: payload.borrador.parrafos,
+      ...(payload.tabla_contraste ? { tabla_contraste: payload.tabla_contraste } : {}),
     },
     {
       mediosAnalizados: [ex.medio],
@@ -294,6 +360,8 @@ export async function validateAndApplyWorkerResult(
       exigeCitaPiezaPorAcusacion: valData.exigeCitaPiezaPorAcusacion,
       soloCitasTercerosNoAsumidas: valData.soloCitasTercerosNoAsumidas,
       hallazgoErrorComprobado: valData.hallazgoErrorComprobado,
+      criterioMedioExplicito: payload.criterio_medio_explicito,
+      pruebasRobustezSuperadas,
       textoNotas: valData.corpusNotas,
     },
     aperturasPrevias,
@@ -332,6 +400,10 @@ export async function validateAndApplyWorkerResult(
       warnings: controles.erroresControl,
     };
   }
+
+  const nowDate = (deps.now ?? (() => new Date()))();
+  mergedEncuadre.borrador_finalizado_en = nowDate.toISOString();
+  mergedEncuadre.cuarentena_vence_en = new Date(nowDate.getTime() + 3 * 3_600_000).toISOString();
 
   await deps.repo.saveAfirmaciones(ex.id, payload.afirmaciones, {
     modelo: payload.modelo_worker,

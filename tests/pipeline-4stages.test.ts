@@ -62,10 +62,10 @@ const HAPPY_DRAFT = {
   titulo: 'Titular omite que el presupuesto rige por todo el ejercicio fiscal',
   bajada: 'El documento oficial del Ministerio de Economía detalla que la partida cubre doce meses y no un trimestre.',
   parrafos: [
-    'La cobertura publicada por LA NACION el 2026-12-18 destaca un monto global elevado sin aclarar nunca su horizonte temporal real de aplicación. Aunque el artículo atribuye urgencia financiera inmediata al anuncio oficial, la lectura literal completa de los anexos técnicos oficiales muestra una asignación anual ordinaria distribuida en etapas trimestrales regulares ya previstas desde el decreto inicial.',
-    'De acuerdo con el decreto publicado en Boletín Oficial el 2026-12-18, la norma establece literalmente «presupuesto anual prorrogado sin ampliación extraordinaria adicional» en su artículo cuarto reglamentario vigente para el año fiscal. Asimismo, el anexo técnico oficial consigna una cifra total de 1200 millones destinada al ejercicio completo de doce meses consecutivos sin refuerzos extraordinarios ni partidas adicionales extraordinarias, lo que delimita con exactitud el alcance financiero real de la partida presupuestaria aprobada formalmente para todo el organismo estatal durante este período administrativo.',
-    'La nota periodística analizada deja completamente afuera la desagregación mensual contenida en el cuadro tarifario oficial vigente publicado en el portal estatal y omite que el decreto prorroga el crédito anual ordinario sin ampliación extraordinaria. Tampoco distingue entre créditos presupuestarios inicialmente comprometidos por decreto y erogaciones efectivamente devengadas durante el período analizado, dato técnico indispensable para evaluar el verdadero impacto fiscal de cada anuncio administrativo oficial.',
-    'Titular con la suma anual completa como si fuera un desembolso inmediato multiplica la sensación de urgencia financiera, pero basta abrir el artículo cuarto oficial para que el drama quede reducido al calendario fiscal.',
+    'La cobertura publicada por LA NACION el 2026-12-18 destaca un monto global elevado sin aclarar nunca su horizonte temporal real de aplicación. Aunque el artículo atribuye urgencia financiera inmediata al anuncio oficial en el titular y los primeros párrafos, la lectura literal completa de los anexos técnicos oficiales muestra una asignación anual ordinaria distribuida en etapas trimestrales regulares ya previstas desde el decreto inicial de ejecución presupuestaria vigente para el organismo nacional durante todo el ciclo fiscal ordinario correspondiente al ejercicio estatal.',
+    'De acuerdo con el decreto publicado en Boletín Oficial el 2026-12-18, la norma establece literalmente «presupuesto anual prorrogado sin ampliación extraordinaria adicional» en su artículo cuarto reglamentario vigente para el año fiscal. Asimismo, el anexo técnico oficial consigna una cifra total de 1200 millones destinada al ejercicio completo de doce meses consecutivos sin refuerzos extraordinarios ni partidas adicionales, lo que delimita con exactitud el alcance financiero real de la partida presupuestaria aprobada formalmente para todo el organismo estatal durante este período administrativo anual completo y verificable en los cuadros públicos vigentes del presupuesto nacional.',
+    'La nota periodística analizada deja completamente afuera la desagregación mensual contenida en el cuadro tarifario oficial vigente publicado en el portal estatal y omite que el decreto prorroga el crédito anual ordinario sin ampliación extraordinaria. Tampoco distingue entre créditos presupuestarios inicialmente comprometidos por decreto y erogaciones efectivamente devengadas durante el período analizado, dato técnico indispensable para evaluar el verdadero impacto fiscal, contable y administrativo de cada anuncio oficial informado a los lectores en la jornada y contrastado frente al boletín.',
+    'Titular con la suma anual completa como si fuera un desembolso inmediato multiplica la sensación de urgencia financiera en el lector común, pero basta abrir el artículo cuarto y los anexos técnicos del documento oficial para que el drama quede reducido al calendario fiscal ordinario del año completo.',
   ],
 };
 
@@ -925,7 +925,7 @@ describe('Pipeline de 4 etapas (100% mockeado, sin red real)', () => {
       },
     );
     assert.ok(val.errores.some((e) => e.includes('tono respetuoso')));
-    assert.ok(contarPalabras(HAPPY_DRAFT.parrafos.join(' ')) >= 230);
+    assert.ok(contarPalabras(HAPPY_DRAFT.parrafos.join(' ')) >= 300);
 
     // Rechazo humano en Etapa 5 acumula nota y reinicia Redactor con éxito.
     const { repo } = createInMemoryRepo();
@@ -1426,7 +1426,7 @@ describe('Pipeline de 4 etapas (100% mockeado, sin red real)', () => {
 
     const pubRes = await approveExecutionAndPublish(
       { ejecucionId, aprobadorNombre: 'Lucas Sarmiento', nota: 'Publicación híbrida aprobada' },
-      { repo, env: BASE_ENV },
+      { repo, env: BASE_ENV, now: () => new Date(Date.now() + 4 * 3_600_000) },
     );
     assert.equal(pubRes.ok, true);
     assert.equal(publishedInformes.length, 1);

@@ -337,32 +337,81 @@ test('Reglas 5 y 6: resumen/titular/bajada/cuerpo no pueden contradecirse ni tit
   assert.ok(probableHeadline.errores.some((e) => /probable/i.test(e)));
 });
 
-test('Regla 7: máximo 3 publicaciones por semana separadas al menos 24 horas (nunca varias en minutos)', async () => {
-  const now = new Date('2026-12-25T12:00:00Z');
+test('Regla 7 / Protocolo: ritmo inicial 1/día, objetivo 2/día (>=4 h), cuarentena 3 h y bajada automática', async () => {
+  const now = new Date('2026-12-25T21:00:00Z'); // 18:00 ART
 
-  // Publicar minutos después de la anterior falla
-  const minutesAfter = evaluatePublicationCadence(['2026-12-25T11:55:00Z'], { now });
+  // Publicar minutos después de la anterior falla (< 4 h)
+  const minutesAfter = evaluatePublicationCadence(['2026-12-25T20:55:00Z'], { now, phase: 'objetivo' });
   assert.equal(minutesAfter.allowed, false);
-  assert.match(minutesAfter.blockedReasons[0] ?? '', /24 horas/);
+  assert.match(minutesAfter.blockedReasons[0] ?? '', /4 horas/);
 
-  // 4ta publicación dentro de los 7 días (aunque hayan pasado >24h desde la última) falla
-  const fourthInWeek = evaluatePublicationCadence(
-    ['2026-12-24T10:00:00Z', '2026-12-22T10:00:00Z', '2026-12-20T10:00:00Z'],
-    { now },
+  // Fase inicial (2 semanas): máximo 1 por día ART aunque hayan pasado >= 4 h
+  const secondInInitial = evaluatePublicationCadence(['2026-12-25T15:00:00Z'], { now, phase: 'inicial' });
+  assert.equal(secondInInitial.allowed, false);
+  assert.equal(secondInInitial.effectiveMaxPerDay, 1);
+  assert.match(secondInInitial.blockedReasons[0] ?? '', /fase inicial/i);
+
+  // Fase objetivo: 2da publicación del día separada por 6 h (12:00 ART -> 18:00 ART) pasa
+  const secondInTarget = evaluatePublicationCadence(['2026-12-25T15:00:00Z'], { now, phase: 'objetivo' });
+  assert.equal(secondInTarget.allowed, true);
+  assert.equal(secondInTarget.effectiveMaxPerDay, 2);
+  assert.deepEqual(secondInTarget.recommendedSlotsArt, ['12:00', '18:00']);
+
+  // 3ra publicación del mismo día ART en fase objetivo falla
+  const thirdInTarget = evaluatePublicationCadence(
+    ['2026-12-25T15:00:00Z', '2026-12-25T10:00:00Z'],
+    { now, phase: 'objetivo' },
   );
-  assert.equal(fourthInWeek.allowed, false);
-  assert.equal(fourthInWeek.publishedInLast7Days, 3);
-  assert.match(fourthInWeek.blockedReasons[0] ?? '', /máximo 3 por semana/i);
+  assert.equal(thirdInTarget.allowed, false);
+  assert.match(thirdInTarget.blockedReasons.join(' '), /cupo diario/i);
 
-  // 2 publicaciones en la semana separadas > 24h permiten una 3ra
-  const allowedThird = evaluatePublicationCadence(
-    ['2026-12-24T10:00:00Z', '2026-12-22T10:00:00Z', '2026-12-10T10:00:00Z'],
-    { now },
-  );
-  assert.equal(allowedThird.allowed, true);
-  assert.equal(allowedThird.publishedInLast7Days, 2);
+  // Regla de bajada automática: >1 corrección en 7 días baja a 1/día incluso en fase objetivo
+  const downgradedByCorrections = evaluatePublicationCadence(['2026-12-25T15:00:00Z'], {
+    now,
+    phase: 'objetivo',
+    recentCorrections7d: 2,
+  });
+  assert.equal(downgradedByCorrections.allowed, false);
+  assert.equal(downgradedByCorrections.downgradeActive, true);
+  assert.equal(downgradedByCorrections.effectiveMaxPerDay, 1);
 
-  // evaluateInformeForPublication también bloquea si hay otra publicación hace 5 minutos
+  // Regla de bajada automática: error gravedad alta en 7 días baja a 1/día
+  const downgradedByHigh = evaluatePublicationCadence(['2026-12-25T15:00:00Z'], {
+    now,
+    phase: 'objetivo',
+    hasHighSeverityPublishedError7d: true,
+  });
+  assert.equal(downgradedByHigh.allowed, false);
+  assert.equal(downgradedByHigh.downgradeActive, true);
+  assert.equal(downgradedByHigh.effectiveMaxPerDay, 1);
+
+  // Bajada previa sin confirmación humana explícita sigue en 1/día
+  const waitingConfirm = evaluatePublicationCadence(['2026-12-25T15:00:00Z'], {
+    now,
+    phase: 'objetivo',
+    wasDowngraded: true,
+    downgradeConfirmedCleared: false,
+  });
+  assert.equal(waitingConfirm.allowed, false);
+  assert.equal(waitingConfirm.downgradeActive, true);
+
+  // Cuarentena mínima de 3 horas entre borrador final y publicación
+  const quarantineBlocked = evaluatePublicationCadence([], {
+    now,
+    draftReadyAt: '2026-12-25T19:00:00Z', // hace solo 2 horas
+  });
+  assert.equal(quarantineBlocked.allowed, false);
+  assert.equal(quarantineBlocked.quarantinePassed, false);
+  assert.match(quarantineBlocked.blockedReasons[0] ?? '', /cuarentena mínima/i);
+
+  const quarantineOk = evaluatePublicationCadence([], {
+    now,
+    draftReadyAt: '2026-12-25T17:30:00Z', // hace 3.5 horas
+  });
+  assert.equal(quarantineOk.allowed, true);
+  assert.equal(quarantineOk.quarantinePassed, true);
+
+  // evaluateInformeForPublication bloquea si hay otra publicación hace 5 minutos
   const pubGuard = evaluateInformeForPublication({
     informe: { id: 'inf-new', titulo: 'T', formato: 'nota_breve', genero: 'noticia_dura', genero_pieza: 'noticia_dura', bajada: 'B', analisis: '{}' },
     notas: {
@@ -406,7 +455,7 @@ test('Regla 7: máximo 3 publicaciones por semana separadas al menos 24 horas (n
       },
     ],
     recentOutlets: [
-      { id: 'inf-prev-1', publishedAt: '2026-12-25T11:55:00Z', outlets: ['Perfil'] },
+      { id: 'inf-prev-1', publishedAt: '2026-12-25T20:55:00Z', outlets: ['Perfil'] },
       { id: 'inf-prev-2', publishedAt: '2026-12-10T10:00:00Z', outlets: ['Infobae'] },
       { id: 'inf-prev-3', publishedAt: '2026-12-08T10:00:00Z', outlets: ['Ámbito'] },
     ],
@@ -415,71 +464,169 @@ test('Regla 7: máximo 3 publicaciones por semana separadas al menos 24 horas (n
   });
   assert.equal(pubGuard.ok, false);
   if (!pubGuard.ok) {
-    assert.ok(pubGuard.validationErrors.some((e) => /24 horas/i.test(e)));
+    assert.ok(pubGuard.validationErrors.some((e) => /4 horas/i.test(e)));
   }
 
-  // approveExecutionAndPublish bloquea por cadencia <24h aunque todo lo demás esté completo
+  // approveExecutionAndPublish bloquea sin ficha de 5 puntos y por cuarentena < 3 h
+  const makeSnapshot = (encuadre: Record<string, unknown>) => ({
+    execution: {
+      id: 'ex-1',
+      slug_informe: 'informe-test-cadence',
+      estado: 'pendiente_humano' as const,
+      etapa: 5,
+      ciclos: 1,
+      url_pieza: 'https://www.lanacion.com.ar/economia/nota/',
+      url_canonica: 'https://www.lanacion.com.ar/economia/nota/',
+      url_hash: 'h',
+      medio: 'LA NACION',
+      medio_slug: 'la-nacion',
+      publicado_segun_medio: '2026-12-24',
+      visto_por_sistema: '2026-12-24T12:00:00Z',
+      observaciones_editor: ['Obs 1'],
+      citas_editor: [],
+      fuentes_editor: [],
+      genero: 'noticia_dura' as const,
+      titular_pieza: 'Titular',
+      encuadre,
+      lectura_automatica: false,
+      robots_permitido: true,
+      tokens_por_clave: {},
+      errores: [],
+      motivo_cierre: null,
+      pausa_clave_rol: null,
+      pausa_motivo: null,
+      informe_id: null,
+      aprobado_por: null,
+      aprobado_en: null,
+      creado_en: '2026-12-24T12:00:00Z',
+      actualizado_en: '2026-12-24T12:00:00Z',
+    },
+    afirmaciones: [],
+    controles: {
+      libro: [{ afirmacion_id: 'A1', evidencia: { fuente_url: 'https://www.indec.gob.ar/doc', ubicacion: 'Cuadro 1', cita_corta: null, dato: 'Dato' }, estado: 'documentado' as const, nota: '', validado_en_codigo: true, motivo_invalidacion: null }],
+      cifras: [],
+      fuentes: [{ url: 'https://www.indec.gob.ar/doc', clase: 'fuente_primaria' as const, organismo: 'INDEC', fecha_documento: '2026-12-24', http_status: 200, dominio_plausible: true, visto_por_sistema: '2026-12-24T12:00:00Z', publicado_segun_medio: '2026-12-24', publicado_verificado: null }],
+      hallazgos: [{ tipo: 'consistente' as const, afirmacion_id: 'A1', dato_correcto: 'Coincide', fuente_url: 'https://www.indec.gob.ar/doc', gravedad: 'media' as const, validado_en_codigo: true, motivo_invalidacion: null }],
+      documentoClaveInaccesible: false,
+      documentosInaccesibles: [],
+      etiquetaRecomendada: 'Informe verificado' as const,
+      sinHallazgos: false,
+      motivoSinHallazgos: null,
+      erroresControl: [],
+    },
+    borradores: [{ id: 'b1', version: 1, formato: 'nota_breve' as const, titulo: 'T', bajada: 'B', parrafos: validNotaParrafos, modelo: 'm', prompt_version: 'v', creado_en: '2026-12-24T12:00:00Z' }],
+    auditorias: [{ id: 'a1', borrador_id: 'b1', ciclo: 1, veredicto: 'aprobado' as const, puntajes: { fidelidad: 9, neutralidad: 9, cautela: 9, aporte: 9, fuentes: 9, claridad: 9 }, problemas: [], objeciones_fuertes: [], instrucciones_correccion: [], resumen_para_dueno: 'OK', modelo: 'm', prompt_version: 'v', creado_en: '2026-12-24T12:00:00Z' }],
+    notas_humanas: [],
+  });
+
+  // Sin ficha de aprobación bajo protocolo -> bloqueado
+  const repoSinFicha: Partial<PipelineRepository> = {
+    async listRecentPublishedOutlets() { return []; },
+    async getExecutionFull() { return makeSnapshot({ protocolo_redaccion_profunda: true }); },
+  };
+  const blockedNoFicha = await approveExecutionAndPublish(
+    { ejecucionId: 'ex-1', aprobadorNombre: 'Israel Sarmiento' },
+    { repo: repoSinFicha as PipelineRepository, now: () => now },
+  );
+  assert.equal(blockedNoFicha.ok, false);
+  assert.match(blockedNoFicha.error ?? '', /ficha de aprobación de 5 puntos/i);
+
+  // Con borrador reciente (< 3 h cuarentena) -> bloqueado
+  const repoCuarentena: Partial<PipelineRepository> = {
+    async listRecentPublishedOutlets() { return []; },
+    async getExecutionFull() {
+      return makeSnapshot({
+        borrador_finalizado_en: '2026-12-25T19:30:00Z',
+      });
+    },
+  };
+  const blockedQuarantine = await approveExecutionAndPublish(
+    { ejecucionId: 'ex-1', aprobadorNombre: 'Israel Sarmiento' },
+    { repo: repoCuarentena as PipelineRepository, now: () => now },
+  );
+  assert.equal(blockedQuarantine.ok, false);
+  assert.match(blockedQuarantine.error ?? '', /cuarentena mínima/i);
+
+  // Con otra publicación hace 5 minutos -> bloqueado por 4 horas
   const fakeRepo: Partial<PipelineRepository> = {
     async listRecentPublishedOutlets() {
-      return [{ id: 'pub-1', publishedAt: '2026-12-25T11:50:00Z', outlets: ['Clarín'] }];
+      return [{ id: 'pub-1', publishedAt: '2026-12-25T20:55:00Z', outlets: ['Clarín'] }];
     },
-    async getExecutionFull() {
-      return {
-        execution: {
-          id: 'ex-1',
-          slug_informe: 'informe-test-cadence',
-          estado: 'pendiente_humano',
-          etapa: 5,
-          ciclos: 1,
-          url_pieza: 'https://www.lanacion.com.ar/economia/nota/',
-          url_canonica: 'https://www.lanacion.com.ar/economia/nota/',
-          url_hash: 'h',
-          medio: 'LA NACION',
-          medio_slug: 'la-nacion',
-          publicado_segun_medio: '2026-12-24',
-          visto_por_sistema: '2026-12-24T12:00:00Z',
-          observaciones_editor: ['Obs 1'],
-          citas_editor: [],
-          fuentes_editor: [],
-          genero: 'noticia_dura',
-          titular_pieza: 'Titular',
-          encuadre: {},
-          lectura_automatica: false,
-          robots_permitido: true,
-          tokens_por_clave: {},
-          errores: [],
-          motivo_cierre: null,
-          pausa_clave_rol: null,
-          pausa_motivo: null,
-          informe_id: null,
-          aprobado_por: null,
-          aprobado_en: null,
-          creado_en: '2026-12-24T12:00:00Z',
-          actualizado_en: '2026-12-24T12:00:00Z',
-        },
-        afirmaciones: [],
-        controles: {
-          libro: [{ afirmacion_id: 'A1', evidencia: { fuente_url: 'https://www.indec.gob.ar/doc', ubicacion: 'Cuadro 1', cita_corta: null, dato: 'Dato' }, estado: 'documentado', nota: '', validado_en_codigo: true, motivo_invalidacion: null }],
-          cifras: [],
-          fuentes: [{ url: 'https://www.indec.gob.ar/doc', clase: 'fuente_primaria', organismo: 'INDEC', fecha_documento: '2026-12-24', http_status: 200, dominio_plausible: true, visto_por_sistema: '2026-12-24T12:00:00Z', publicado_segun_medio: '2026-12-24', publicado_verificado: null }],
-          hallazgos: [{ tipo: 'consistente', afirmacion_id: 'A1', dato_correcto: 'Coincide', fuente_url: 'https://www.indec.gob.ar/doc', gravedad: 'media', validado_en_codigo: true, motivo_invalidacion: null }],
-          documentoClaveInaccesible: false,
-          documentosInaccesibles: [],
-          etiquetaRecomendada: 'Informe verificado',
-          sinHallazgos: false,
-          motivoSinHallazgos: null,
-          erroresControl: [],
-        },
-        borradores: [{ id: 'b1', version: 1, formato: 'nota_breve', titulo: 'T', bajada: 'B', parrafos: validNotaParrafos, modelo: 'm', prompt_version: 'v', creado_en: '2026-12-24T12:00:00Z' }],
-        auditorias: [{ id: 'a1', borrador_id: 'b1', ciclo: 1, veredicto: 'aprobado', puntajes: { fidelidad: 9, neutralidad: 9, cautela: 9, aporte: 9, fuentes: 9, claridad: 9 }, problemas: [], objeciones_fuertes: [], instrucciones_correccion: [], resumen_para_dueno: 'OK', modelo: 'm', prompt_version: 'v', creado_en: '2026-12-24T12:00:00Z' }],
-        notas_humanas: [],
-      };
-    },
+    async getExecutionFull() { return makeSnapshot({}); },
   };
   const pubBlocked = await approveExecutionAndPublish(
     { ejecucionId: 'ex-1', aprobadorNombre: 'Israel Sarmiento' },
     { repo: fakeRepo as PipelineRepository, now: () => now },
   );
   assert.equal(pubBlocked.ok, false);
-  assert.match(pubBlocked.error ?? '', /24 horas/);
+  assert.match(pubBlocked.error ?? '', /4 horas/);
 });
+
+test('Protocolo Fase 5 Capa 4: bloquea falla/yerra sin criterio explícito y patrón "X acierta, pero…" repetido', () => {
+  // Longitud oficial del protocolo: informe 600-900, nota_breve 300-400
+  assert.deepEqual(REGLAS.informe.total, { min: 600, max: 900 });
+  assert.deepEqual(REGLAS.nota_breve.total, { min: 300, max: 400 });
+
+  const fallaSinCriterio = validarBorrador(
+    {
+      formato: 'nota_breve',
+      titulo: 'Infobae falla en el conteo de decretos de combustibles',
+      bajada: 'El conteo no coincide con los registros del Boletín Oficial.',
+      parrafos: validNotaParrafos,
+    },
+    {
+      citas: [],
+      hallazgoErrorComprobado: true,
+      criterioMedioExplicito: false,
+      textoNotas: 'Boletín Oficial combustibles',
+    },
+  );
+  assert.equal(fallaSinCriterio.ok, false);
+  assert.ok(fallaSinCriterio.errores.some((e) => /no coincide con X/i.test(e)));
+
+  const yerraSinPruebas = validarBorrador(
+    {
+      formato: 'nota_breve',
+      titulo: 'Ámbito yerra en el cálculo de reservas brutas',
+      bajada: 'Diferencia frente al informe monetario del BCRA.',
+      parrafos: validNotaParrafos,
+    },
+    {
+      citas: [],
+      hallazgoErrorComprobado: true,
+      pruebasRobustezSuperadas: false,
+      textoNotas: 'BCRA reservas brutas',
+    },
+  );
+  assert.equal(yerraSinPruebas.ok, false);
+  assert.ok(yerraSinPruebas.errores.some((e) => /10 pruebas de robustez/i.test(e)));
+
+  const patronRepetido = validarBorrador(
+    {
+      formato: 'nota_breve',
+      titulo: 'Infobae acierta en la vigencia, pero diverge en el conteo',
+      bajada: 'El Decreto 1525/2026 prorroga los montos fijos.',
+      parrafos: validNotaParrafos,
+    },
+    {
+      citas: [],
+      titularesRecientes7d: ['Clarín acierta en el monto, pero omite el anexo'],
+      textoNotas: 'Decreto 1525/2026',
+    },
+  );
+  assert.equal(patronRepetido.ok, false);
+  assert.ok(patronRepetido.errores.some((e) => /acierta, pero/i.test(e)));
+
+  // "Poder Ejecutivo" no debe disparar falso positivo de persona sin verificar
+  const poderEjecutivoOk = validarBorrador(
+    {
+      formato: 'nota_breve',
+      titulo: 'El Poder Ejecutivo prorrogó montos de combustibles',
+      bajada: 'La norma fue publicada en el Boletín Oficial.',
+      parrafos: validNotaParrafos,
+    },
+    { citas: [], textoNotas: 'Poder Ejecutivo Boletín Oficial' },
+  );
+  assert.equal(poderEjecutivoOk.ok, true);
+});
+

@@ -4,10 +4,13 @@ export type Formato = 'informe' | 'nota_breve';
 export type Genero = 'noticia_dura' | 'reportaje' | 'entrevista' | 'opinion' | 'gacetilla';
 
 export interface FilaContrasteValidar {
-  dimension: string;
+  dimension?: string;
   lo_que_dice_el_medio?: string;
   medio?: string;
-  evidencia: string;
+  evidencia?: string;
+  afirmacion?: string;
+  documento?: string;
+  estado?: string;
 }
 
 export interface Borrador {
@@ -39,6 +42,9 @@ export interface NotasParaValidar {
   exigeCitaPiezaPorAcusacion?: boolean;
   soloCitasTercerosNoAsumidas?: boolean;
   hallazgoErrorComprobado?: boolean;
+  criterioMedioExplicito?: boolean;
+  pruebasRobustezSuperadas?: boolean;
+  titularesRecientes7d?: string[];
   reparosNomenclaturaSinTaxonomia?: string[];
   textoNotas: string; // observaciones + criticas + cifras + "qué falta" + fechas de fuentes + actores, todo en un solo texto
 }
@@ -56,25 +62,25 @@ export const REGLAS: Record<Formato, {
   informe: {
     bloques: ['contexto', 'documentos', 'encuadre', 'omisiones', 'hechos_vs_inferencias', 'limites', 'cierre'],
     porParrafo: [
-      { min: 60, max: 110 },
-      { min: 90, max: 150 },
-      { min: 90, max: 150 },
-      { min: 80, max: 140 },
-      { min: 50, max: 110 },
-      { min: 40, max: 90 },
-      { min: 30, max: 80 },
+      { min: 70, max: 140 },
+      { min: 100, max: 180 },
+      { min: 100, max: 180 },
+      { min: 90, max: 160 },
+      { min: 70, max: 130 },
+      { min: 55, max: 110 },
+      { min: 45, max: 95 },
     ],
-    total: { min: 450, max: 800 },
+    total: { min: 600, max: 900 },
   },
   nota_breve: {
     bloques: ['observacion', 'documentos', 'falta', 'cierre'],
     porParrafo: [
-      { min: 50, max: 90 },
-      { min: 70, max: 120 },
-      { min: 50, max: 100 },
-      { min: 25, max: 60 },
+      { min: 65, max: 110 },
+      { min: 85, max: 135 },
+      { min: 65, max: 110 },
+      { min: 40, max: 80 },
     ],
-    total: { min: 230, max: 380 },
+    total: { min: 300, max: 400 },
   },
 };
 
@@ -209,6 +215,7 @@ const NO_ES_PERSONA_INICIO = new Set([
   'noviembre', 'diciembre', 'sin', 'sobre', 'durante', 'entre', 'desde', 'hacia', 'segun', 'contra',
   'para', 'aunque', 'mientras', 'cuando', 'porque', 'como', 'pero', 'ademas', 'tambien', 'luego',
   'antes', 'despues', 'no', 'si', 'hay', 'hubo', 'solo', 'casi', 'cobertura', 'editorial', 'legacy',
+  'poder', 'ejecutivo', 'legislativo', 'judicial', 'nacional', 'federal', 'argentina', 'argentino',
 ]);
 
 const ROLE_PERSONA_PREFIJOS =
@@ -288,7 +295,8 @@ export function extraerApertura(primerParrafo: string): string {
   return normalizar((primerParrafo ?? '').split(/\s+/).slice(0, 12).join(' '));
 }
 
-const TITULAR_ERROR_RE = /\b(descuido|error(?:es)?|equivocaci[oó]n|errata|desliz|fallo)\b/i;
+const TITULAR_ERROR_RE = /\b(descuido|error(?:es)?|equivocaci[oó]n|errata|desliz|fallo|falla(?:s)?|yerra(?:n)?)\b/i;
+const TITULAR_ACIERTA_PERO_RE = /\bacierta(?:n)?\b[\s\S]{0,45}\bpero\b/i;
 const PROBABLE_HEDGING_RE =
   /\b(probable(?:mente)?\s+(?:inversi[oó]n|error|descuido|confusi[oó]n|errata)|posible\s+(?:error|descuido|confusi[oó]n)|presunt[oa]\s+error|habr[ií]a\s+confundido)\b/i;
 
@@ -396,17 +404,19 @@ export function validarBorrador(
   }
 
   const tablaTexto = Array.isArray(b.tabla_contraste)
-    ? b.tabla_contraste.map((f) => `${f.dimension} ${f.lo_que_dice_el_medio ?? f.medio ?? ''} ${f.evidencia}`).join('\n')
+    ? b.tabla_contraste
+        .map((f) => `${f.dimension ?? ''} ${f.lo_que_dice_el_medio ?? f.medio ?? f.afirmacion ?? ''} ${f.evidencia ?? f.documento ?? ''} ${f.estado ?? ''}`)
+        .join('\n')
     : '';
   const todo = [b.titulo, b.bajada, ...b.parrafos, tablaTexto].filter(Boolean).join('\n');
 
   const mediosNorm = (notas.mediosAnalizados ?? []).map(normalizar).filter(Boolean);
   for (const fila of b.tabla_contraste ?? []) {
-    const diceText = (fila.lo_que_dice_el_medio ?? fila.medio ?? '').trim();
+    const diceText = (fila.lo_que_dice_el_medio ?? fila.medio ?? fila.afirmacion ?? '').trim();
     const diceNorm = normalizar(diceText);
     if (!diceNorm || (mediosNorm.length > 0 && mediosNorm.includes(diceNorm)) || contarPalabras(diceText) < 3) {
       errores.push(
-        `En tabla_contraste ("${fila.dimension}"), "lo_que_dice_el_medio" no puede limitarse al nombre del medio; sintetizá qué afirma o enfoca la pieza.`,
+        `En tabla_contraste ("${fila.dimension ?? fila.afirmacion ?? 'fila'}"), "lo_que_dice_el_medio" no puede limitarse al nombre del medio; sintetizá qué afirma o enfoca la pieza.`,
       );
       break;
     }
@@ -509,18 +519,36 @@ export function validarBorrador(
     );
   }
 
-  // Regla nueva: Titulares con "descuido" o "error" solo si el hallazgo está comprobado, no es "probable".
+  // Protocolo Fase 5 Capa 4: Titulares sin "falla", "yerra", "descuido" ni "error" salvo error comprobado por las 10 pruebas y criterio explícito del medio.
   const titMatch = TITULAR_ERROR_RE.exec(b.titulo);
   if (titMatch) {
     if (notas.hallazgoErrorComprobado === false) {
       errores.push(
         `Titular con "${titMatch[1]}" rechazado: solo se admite cuando hay un error comprobado.`,
       );
+    } else if (notas.criterioMedioExplicito === false) {
+      errores.push(
+        `Titular con "${titMatch[1]}" rechazado (Prueba 5 / Capa 4): el medio no declara su criterio de conteo o medición; usá "no coincide con X" en lugar de "${titMatch[1]}".`,
+      );
+    } else if (notas.pruebasRobustezSuperadas === false) {
+      errores.push(
+        `Titular con "${titMatch[1]}" rechazado (Fase 3 / Capa 4): solo se admite si las 10 pruebas de robustez están superadas.`,
+      );
     } else if (PROBABLE_HEDGING_RE.test(`${b.bajada}\n${b.parrafos.join('\n')}`)) {
       errores.push(
         `Titular con "${titMatch[1]}" rechazado: el análisis califica el hallazgo como "probable" o presunción en lugar de comprobado.`,
       );
     }
+  }
+
+  // Protocolo Fase 5 Capa 4: Prohibido el patrón "X acierta, pero…" más de una vez por semana.
+  if (
+    TITULAR_ACIERTA_PERO_RE.test(b.titulo)
+    && (notas.titularesRecientes7d ?? []).some((t) => TITULAR_ACIERTA_PERO_RE.test(t))
+  ) {
+    errores.push(
+      'Patrón de titular repetido ("X acierta, pero…"): prohibido usarlo más de una vez por semana (Protocolo Fase 5 Capa 4).',
+    );
   }
 
   // Regla nueva: El resumen, titular, bajada y cuerpo no pueden contradecirse.
@@ -534,7 +562,12 @@ export function validarBorrador(
 
   // Regla 3d: bloquear frases de relleno evaluativo cuando no tengan evidencia asociada en esa oración o fila.
   const evidenciasNorm = (notas.evidenciasRespaldadas ?? []).map(normalizar).filter((s) => s.length >= 4);
-  const unidadesTexto = [b.titulo, b.bajada, ...b.parrafos, ...(b.tabla_contraste ?? []).map((f) => `${f.lo_que_dice_el_medio ?? f.medio ?? ''} ${f.evidencia}`)];
+  const unidadesTexto = [
+    b.titulo,
+    b.bajada,
+    ...b.parrafos,
+    ...(b.tabla_contraste ?? []).map((f) => `${f.lo_que_dice_el_medio ?? f.medio ?? f.afirmacion ?? ''} ${f.evidencia ?? f.documento ?? ''}`),
+  ];
   for (const unidad of unidadesTexto) {
     for (const oracion of unidad.split(/[.!?;]+|\n+/)) {
       const oracionNorm = normalizar(oracion);
@@ -571,7 +604,11 @@ export function validarBorrador(
     b.titulo,
     b.bajada,
     ...b.parrafos,
-    ...(b.tabla_contraste ?? []).flatMap((f) => [f.dimension, f.lo_que_dice_el_medio ?? f.medio ?? '', f.evidencia]),
+    ...(b.tabla_contraste ?? []).flatMap((f) => [
+      f.dimension ?? '',
+      f.lo_que_dice_el_medio ?? f.medio ?? f.afirmacion ?? '',
+      f.evidencia ?? f.documento ?? '',
+    ]),
   ].filter(Boolean);
   for (const candidato of extraerNombresPersonasCandidatas(fragmentosPersona)) {
     const normCand = normalizar(candidato);

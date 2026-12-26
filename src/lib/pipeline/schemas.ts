@@ -306,3 +306,57 @@ export const AuditorOutputSchema = z.object({
 
 export type AuditorOutput = z.infer<typeof AuditorOutputSchema>;
 export type PuntajesAuditoria = z.infer<typeof PuntajesAuditoriaSchema>;
+
+// PROTOCOLO DE REDACCIÓN PROFUNDA (Fases 3, 5 y 7)
+export const PruebaRobustezResultadoSchema = z.enum(['pasa', 'matiz', 'falla', 'no_aplica']);
+
+export const PruebaRobustezItemSchema = z.object({
+  resultado: PruebaRobustezResultadoSchema,
+  evidencia: z.string().trim().min(3).max(400),
+});
+
+export const PruebasRobustezSchema = z.object({
+  calendario: PruebaRobustezItemSchema,
+  aritmetica: PruebaRobustezItemSchema,
+  anacronismo: PruebaRobustezItemSchema,
+  unidades: PruebaRobustezItemSchema,
+  criterio_medio: PruebaRobustezItemSchema,
+  origen: PruebaRobustezItemSchema,
+  convencion: PruebaRobustezItemSchema,
+  revisiones: PruebaRobustezItemSchema,
+  explicacion_inocente: PruebaRobustezItemSchema,
+  relevancia: PruebaRobustezItemSchema,
+});
+
+export const ManifiestoOracionSchema = z.object({
+  oracion: z.string().trim().min(5).max(500),
+  fuente_url: HttpsUrlSchema,
+  ubicacion: z.string().trim().min(2).max(200),
+});
+
+export const TablaContrasteCortaRowSchema = z.object({
+  afirmacion: z.string().trim().min(4).max(240),
+  documento: z.string().trim().min(4).max(240),
+  estado: z.enum(['documentado', 'atribuido', 'inferido', 'no_verificado', 'contradice', 'matiz']),
+});
+
+export const FichaAprobacionSensibleSchema = z.object({
+  dato_o_cita: z.string().trim().min(3).max(260),
+  fuente_url: HttpsUrlSchema,
+  ubicacion: z.string().trim().min(2).max(200),
+});
+
+export const FichaAprobacionSchema = z.object({
+  hallazgo_y_prueba: z.string().trim().min(10).max(500),
+  tres_sensibles: z.array(FichaAprobacionSensibleSchema).min(1).max(5),
+  resumen_10_pruebas: z.string().trim().min(10).max(700),
+  mejor_objecion_y_respuesta: z.string().trim().min(10).max(600),
+  no_verificado: z.string().trim().min(4).max(500),
+});
+
+export type PruebaRobustezItem = z.infer<typeof PruebaRobustezItemSchema>;
+export type PruebasRobustez = z.infer<typeof PruebasRobustezSchema>;
+export type ManifiestoOracion = z.infer<typeof ManifiestoOracionSchema>;
+export type TablaContrasteCortaRow = z.infer<typeof TablaContrasteCortaRowSchema>;
+export type FichaAprobacion = z.infer<typeof FichaAprobacionSchema>;
+

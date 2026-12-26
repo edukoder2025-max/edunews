@@ -128,6 +128,9 @@ export function createSupabasePipelineRepository(): PipelineRepository {
           bajada: borrador.bajada,
           ...(execution.meta_descripcion ? { meta_descripcion: execution.meta_descripcion } : {}),
           ...(execution.derecho_a_replica ? { derecho_a_replica: execution.derecho_a_replica } : {}),
+          ...(Array.isArray((execution.encuadre as Record<string, unknown> | null)?.tabla_contraste)
+            ? { tabla_contraste: (execution.encuadre as Record<string, unknown>).tabla_contraste }
+            : {}),
           parrafos: borrador.parrafos,
           report_text: borrador.parrafos.join('\n\n'),
           comparison_text: '',

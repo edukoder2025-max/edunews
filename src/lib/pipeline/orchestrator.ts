@@ -1733,7 +1733,26 @@ export async function approveExecutionAndPublish(
     };
   }
 
-  // Revalidación de concentración >40% y cadencia semanal/diaria en el momento exacto de publicar.
+  // Protocolo Fase 7: si la pieza se preparó bajo Protocolo de Redacción Profunda, exige ficha de aprobación de 5 puntos completa.
+  const encuadreObj = (execution.encuadre && typeof execution.encuadre === 'object'
+    ? execution.encuadre
+    : {}) as Record<string, unknown>;
+  const requiresFicha =
+    encuadreObj.protocolo_redaccion_profunda === true || encuadreObj.ficha_aprobacion !== undefined;
+  if (requiresFicha) {
+    const { FichaAprobacionSchema } = await import('./schemas');
+    const fichaCheck = FichaAprobacionSchema.safeParse(encuadreObj.ficha_aprobacion);
+    if (!fichaCheck.success) {
+      return {
+        ok: false,
+        execution,
+        error:
+          'Bloqueado por Fase 7: falta la ficha de aprobación de 5 puntos completa (hallazgo, 3 cifras/citas sensibles, 10 pruebas, mejor objeción y lo no verificado).',
+      };
+    }
+  }
+
+  // Revalidación de concentración >40%, cuarentena mínima de 3 h y cadencia diaria/separación >= 4 h al momento exacto de publicar.
   const recentOutlets = await deps.repo.listRecentPublishedOutlets(30);
   const { evaluatePublicationConcentration } = await import('../editorial-concentration');
   const conc = evaluatePublicationConcentration(recentOutlets, [execution.medio]);
@@ -1744,9 +1763,16 @@ export async function approveExecutionAndPublish(
       error: `Bloqueado al publicar: ${execution.medio} supera el 40% de concentración en los últimos 30 días.`,
     };
   }
+  const draftReadyAt =
+    typeof encuadreObj.borrador_finalizado_en === 'string' && encuadreObj.borrador_finalizado_en.trim()
+      ? encuadreObj.borrador_finalizado_en
+      : null;
   const cadence = evaluatePublicationCadence(
     recentOutlets.map((r) => r.publishedAt),
-    { now: (deps.now ?? (() => new Date()))() },
+    {
+      now: (deps.now ?? (() => new Date()))(),
+      ...(draftReadyAt ? { draftReadyAt } : {}),
+    },
   );
   if (!cadence.allowed) {
     return {

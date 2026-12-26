@@ -993,7 +993,7 @@ export function EditorialDraftForm({
                   onChange={() => changeFormato('informe')}
                 />
                 <strong>Informe verificado</strong>
-                <small>7 párrafos · 500–750 pal. (límite {REGLAS.informe.total.min}–{REGLAS.informe.total.max}) · Exige fuente primaria externa revisada + cobertura analizada.</small>
+                <small>7 párrafos · {REGLAS.informe.total.min}–{REGLAS.informe.total.max} pal. · Exige fuente primaria externa revisada + cobertura analizada.</small>
               </label>
               <label className={`format-option ${formato === 'nota_breve' ? 'selected' : ''}`}>
                 <input
@@ -1004,7 +1004,7 @@ export function EditorialDraftForm({
                   onChange={() => changeFormato('nota_breve')}
                 />
                 <strong>Nota breve</strong>
-                <small>4 párrafos · 250–350 pal. (límite {REGLAS.nota_breve.total.min}–{REGLAS.nota_breve.total.max}) · Sin excepciones: exige al menos una fuente primaria externa revisada por una persona.</small>
+                <small>4 párrafos · {REGLAS.nota_breve.total.min}–{REGLAS.nota_breve.total.max} pal. · Sin excepciones: exige al menos una fuente primaria externa revisada por una persona.</small>
               </label>
             </div>
           </fieldset>

@@ -396,6 +396,17 @@ export async function scanPublishedCorrections(
   };
 }
 
+export interface BalanceProtocolMetrics {
+  informesPublicados: number;
+  correccionesVentana: number;
+  correccionesUltimos7Dias: number;
+  hallazgosGravedadAlta: number;
+  informesFallaronRobustez: number;
+  tiempoMedioRevisionHoras: number | null;
+  reglaBajadaActiva: boolean;
+  motivoReglaBajada: string | null;
+}
+
 export interface BalanceReport {
   generatedAt: string;
   windowDays: number;
@@ -409,6 +420,7 @@ export interface BalanceReport {
     porcentajeConHallazgos: number;
     alertaSesgoSeleccion: boolean;
   };
+  metricasProtocolo: BalanceProtocolMetrics;
   sugerenciaProximaSemana: string[];
 }
 
@@ -419,20 +431,51 @@ export async function evaluateWeeklyBalance(
   const days = options?.days ?? 28;
   const now = options?.now ?? new Date();
   const cutoff = new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString();
+  const cutoff7d = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
 
   const recentPublished: PublishedOutletWindowRecord[] = await listRecentPublishedOutletsFromClient(db, days);
   const concentrationPublished = computeOutletDistribution(recentPublished, { now, windowDays: days });
 
-  const [{ data: infRows }, { data: execRows }, { data: halRows }] = await Promise.all([
+  const [{ data: infRows }, { data: execRows }, { data: halRows }, revRes] = await Promise.all([
     db.from('informes').select('id,slug,titulo,publicado_en').eq('estado', 'published').gte('publicado_en', cutoff),
-    db.from('pipeline_ejecuciones').select('id,medio,titular_pieza,estado,creado_en').gte('creado_en', cutoff),
+    db
+      .from('pipeline_ejecuciones')
+      .select('id,medio,titular_pieza,estado,creado_en,aprobado_en,encuadre')
+      .gte('creado_en', cutoff),
     db.from('pipeline_hallazgos').select('ejecucion_id,tipo,gravedad,validado_en_codigo').gte('creado_en', cutoff),
+    db
+      .from('revisiones')
+      .select('decision,creado_en')
+      .gte('creado_en', cutoff)
+      .in('decision', ['unpublish', 'changes_requested']),
   ]);
 
   const candidatasPorMedio: Record<string, number> = {};
+  let informesFallaronRobustez = 0;
+  const reviewDurationsHours: number[] = [];
   for (const e of execRows ?? []) {
     const m = String(e.medio ?? 'Sin medio');
     candidatasPorMedio[m] = (candidatasPorMedio[m] ?? 0) + 1;
+
+    const estado = String(e.estado ?? '');
+    const enc = (e.encuadre && typeof e.encuadre === 'object' ? e.encuadre : {}) as Record<string, unknown>;
+    const pruebas = enc.pruebas_robustez && typeof enc.pruebas_robustez === 'object'
+      ? (enc.pruebas_robustez as Record<string, { resultado?: string }>)
+      : null;
+    const anyFailedTest = pruebas
+      ? Object.values(pruebas).some((p) => p?.resultado === 'falla')
+      : false;
+    if (estado === 'sin_hallazgos' || anyFailedTest) {
+      informesFallaronRobustez += 1;
+    }
+
+    if (typeof e.creado_en === 'string' && typeof e.aprobado_en === 'string') {
+      const startMs = Date.parse(e.creado_en);
+      const endMs = Date.parse(e.aprobado_en);
+      if (!Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs >= startMs) {
+        reviewDurationsHours.push((endMs - startMs) / 3_600_000);
+      }
+    }
   }
 
   const distribucionPorTema: Record<string, number> = {};
@@ -454,7 +497,23 @@ export async function evaluateWeeklyBalance(
 
   const totalValidatedFindings = consistentes + conHallazgos;
   const pctHallazgos = totalValidatedFindings > 0 ? Math.round((conHallazgos / totalValidatedFindings) * 100) : 0;
-  const alertaSesgoSeleccion = totalValidatedFindings >= 3 && pctHallazgos >= 85;
+  // Protocolo de Redacción Profunda: si más de la mitad (> 50 %) de los informes son críticos, avisa posible sesgo de selección.
+  const alertaSesgoSeleccion = totalValidatedFindings >= 2 && pctHallazgos > 50;
+
+  const revRows = Array.isArray(revRes?.data) ? revRes.data : [];
+  const correccionesVentana = revRows.length;
+  const correccionesUltimos7Dias = revRows.filter(
+    (r) => typeof r.creado_en === 'string' && r.creado_en >= cutoff7d,
+  ).length;
+  const tiempoMedioRevisionHoras =
+    reviewDurationsHours.length > 0
+      ? Math.round((reviewDurationsHours.reduce((a, b) => a + b, 0) / reviewDurationsHours.length) * 10) / 10
+      : null;
+
+  const reglaBajadaActiva = correccionesUltimos7Dias > 1;
+  const motivoReglaBajada = reglaBajadaActiva
+    ? `Se registraron ${correccionesUltimos7Dias} correcciones en los últimos 7 días (> 1): ritmo bajado automáticamente a 1 por día hasta cumplir 7 días sin correcciones y confirmación humana.`
+    : null;
 
   const sugerencias: string[] = [];
   if (concentrationPublished.blockedOutlets.length > 0) {
@@ -464,8 +523,11 @@ export async function evaluateWeeklyBalance(
   }
   if (alertaSesgoSeleccion) {
     sugerencias.push(
-      'Casi todos los análisis recientes son críticos (>= 85 % con hallazgos): incorporar al menos 1 verificación de cobertura "consistente" para evitar sesgo de selección.',
+      `Más de la mitad de los análisis recientes son críticos (${pctHallazgos} % > 50 %): posible sesgo de selección. Incorporar coberturas consistentes con fuentes primarias.`,
     );
+  }
+  if (reglaBajadaActiva && motivoReglaBajada) {
+    sugerencias.push(motivoReglaBajada);
   }
   const missingTopics = ['Política', 'Economía', 'Salud', 'Sociedad y Otros'].filter(
     (t) => (distribucionPorTema[t] ?? 0) === 0,
@@ -473,7 +535,9 @@ export async function evaluateWeeklyBalance(
   if (missingTopics.length > 0) {
     sugerencias.push(`Temas sin cobertura reciente: priorizar 1 pieza de ${missingTopics.slice(0, 2).join(' o ')}.`);
   }
-  sugerencias.push('Recordatorio de ritmo (Sección 9): publicar como máximo 2 o 3 piezas por semana repartidas en días distintos.');
+  sugerencias.push(
+    'Recordatorio de ritmo (Protocolo de Redacción Profunda): fase inicial 1/día; objetivo hasta 2/día a las 12:00 y 18:00 ART con >= 4 h de separación y cuarentena mínima de 3 h.',
+  );
 
   return {
     generatedAt: now.toISOString(),
@@ -487,6 +551,16 @@ export async function evaluateWeeklyBalance(
       conHallazgos,
       porcentajeConHallazgos: pctHallazgos,
       alertaSesgoSeleccion,
+    },
+    metricasProtocolo: {
+      informesPublicados: (infRows ?? []).length,
+      correccionesVentana,
+      correccionesUltimos7Dias,
+      hallazgosGravedadAlta: gravCounts.alta,
+      informesFallaronRobustez,
+      tiempoMedioRevisionHoras,
+      reglaBajadaActiva,
+      motivoReglaBajada,
     },
     sugerenciaProximaSemana: sugerencias,
   };
