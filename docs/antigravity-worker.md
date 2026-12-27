@@ -1,6 +1,6 @@
 # Protocolo Worker Híbrido de Antigravity — El Irónico (Instrucciones Maestras)
 
-Este documento define cómo Antigravity opera las **6 tareas editoriales y de control** sobre `elironico.com` respetando los límites innegociables de las Instrucciones Maestras y el **[Protocolo de Redacción Profunda](./protocolo-redaccion-profunda.md)** (**en caso de conflicto, prevalece la regla más estricta**).
+Este documento define cómo Antigravity opera las **6 tareas editoriales y de control** sobre `elironico.com` respetando los límites innegociables de las Instrucciones Maestras, el **[Protocolo de Redacción Profunda](./protocolo-redaccion-profunda.md)** y el **[Protocolo Maestro de Investigación Profunda](./protocolo-maestro-investigacion-profunda.md)** (**en caso de conflicto, prevalece la regla más estricta**).
 
 ## 1. Principios innegociables y jerarquía de fuentes
 

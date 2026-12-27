@@ -1,6 +1,6 @@
 # Protocolo de Redacción Profunda — El Irónico
 
-> Complementa las Instrucciones Maestras (`docs/antigravity-worker.md`). **En caso de conflicto, prevalece siempre la regla más estricta.**
+> Complementa las Instrucciones Maestras (`docs/antigravity-worker.md`) y queda integrado bajo el **[Protocolo Maestro de Investigación Profunda](./protocolo-maestro-investigacion-profunda.md)** (17 secciones, 14 pruebas de robustez y ficha de aprobación de 7 puntos). **En caso de conflicto, prevalece siempre la regla más estricta.**
 
 ---
 

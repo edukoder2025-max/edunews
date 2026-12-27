@@ -43,7 +43,7 @@ export async function POST(
   try {
     const repo = createSupabasePipelineRepository();
     const result = await approveExecutionAndPublish(
-      { ejecucionId: id, aprobadorNombre, nota },
+      { ejecucionId: id, aprobadorNombre, nota, enforceArtPublishHours: true },
       {
         repo,
         env: process.env,

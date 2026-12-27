@@ -1696,13 +1696,28 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
                 : null) as {
                 hallazgo_y_prueba?: string;
                 tres_sensibles?: Array<{ dato_o_cita: string; fuente_url: string; ubicacion: string }>;
+                resumen_14_pruebas?: string;
                 resumen_10_pruebas?: string;
                 mejor_objecion_y_respuesta?: string;
                 no_verificado?: string;
+                confianza_global?: { nivel: 'alto' | 'medio' | 'bajo'; motivo: string };
+                riesgo_reputacional_y_legal?: string;
               } | null;
               const pruebasRobustez = (enc.pruebas_robustez && typeof enc.pruebas_robustez === 'object'
                 ? enc.pruebas_robustez
                 : null) as Record<string, { resultado: string; evidencia: string }> | null;
+              const replicacionCiega = (enc.replicacion_ciega && typeof enc.replicacion_ciega === 'object'
+                ? enc.replicacion_ciega
+                : null) as { ejecutada?: boolean; coincidencia_total?: boolean; discrepancias_resueltas?: string } | null;
+              const hipotesisRivales = Array.isArray(enc.hipotesis_rivales)
+                ? (enc.hipotesis_rivales as Array<{ hipotesis: string; evidencia_descarte: string; descartada: boolean }>)
+                : [];
+              const pruebaSimetria = (enc.prueba_simetria && typeof enc.prueba_simetria === 'object'
+                ? enc.prueba_simetria
+                : null) as { aplicada?: boolean; nota?: string } | null;
+              const tesisFalsable = (enc.tesis_falsable && typeof enc.tesis_falsable === 'object'
+                ? enc.tesis_falsable
+                : null) as { tesis?: string; dato_que_la_refutaria?: string } | null;
               const tablaContraste = Array.isArray(enc.tabla_contraste)
                 ? (enc.tabla_contraste as Array<{ afirmacion: string; documento: string; estado: string }>)
                 : [];
@@ -1713,13 +1728,15 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
               const cuarentenaCumplida = cuarentenaVenceEn
                 ? Date.now() >= Date.parse(cuarentenaVenceEn)
                 : true;
+              const isFicha7 = Boolean(ficha?.confianza_global && ficha?.riesgo_reputacional_y_legal);
               const hasFichaCompleta = Boolean(
                 ficha?.hallazgo_y_prueba
                 && Array.isArray(ficha.tres_sensibles)
                 && ficha.tres_sensibles.length > 0
-                && ficha.resumen_10_pruebas
+                && (ficha.resumen_14_pruebas || ficha.resumen_10_pruebas)
                 && ficha.mejor_objecion_y_respuesta
-                && ficha.no_verificado,
+                && ficha.no_verificado
+                && (enc.protocolo_maestro !== true || isFicha7),
               );
               const canApprove = Boolean(latestDraft && auditOk && hasValidLibro && hasValidHallazgo && hasPrimaria200);
 
@@ -1765,7 +1782,12 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
                     </span>
                     {ficha && (
                       <span className={`admin-pill ${hasFichaCompleta ? 'approved' : 'rejected'}`}>
-                        {hasFichaCompleta ? '✓' : '✗'} Ficha 5 puntos
+                        {hasFichaCompleta ? '✓' : '✗'} Ficha {isFicha7 ? '7 puntos' : '5 puntos'}
+                      </span>
+                    )}
+                    {ficha?.confianza_global && (
+                      <span className={`admin-pill ${ficha.confianza_global.nivel === 'alto' ? 'approved' : ficha.confianza_global.nivel === 'bajo' ? 'rejected' : 'pending'}`}>
+                        Confianza: {ficha.confianza_global.nivel}
                       </span>
                     )}
                     {cuarentenaVenceEn && (
@@ -1782,7 +1804,7 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
                   {ficha && (
                     <div className="pipeline-audit-box" style={{ marginTop: 12 }}>
                       <div className="pipeline-audit-head">
-                        <strong>Ficha de aprobación (Fase 7 · 5 puntos)</strong>
+                        <strong>Ficha de aprobación (Fase 12 · {isFicha7 ? '7 puntos' : '5 puntos'})</strong>
                         {borradorFinalizadoEn && (
                           <small>
                             Borrador listo: <code>{borradorFinalizadoEn.slice(0, 16).replace('T', ' ')} UTC</code> · Reabrí pieza y documento antes de publicar
@@ -1805,7 +1827,7 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
                           </ul>
                         </li>
                         <li>
-                          <strong>Resultado de las 10 pruebas de robustez:</strong> {ficha.resumen_10_pruebas}
+                          <strong>Resultado de las pruebas de robustez:</strong> {ficha.resumen_14_pruebas || ficha.resumen_10_pruebas}
                           {pruebasRobustez && (
                             <div className="hybrid-chip-row" style={{ marginTop: 6 }}>
                               {Object.entries(pruebasRobustez).map(([k, v]) => (
@@ -1826,7 +1848,40 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
                         <li>
                           <strong>Lo que NO se pudo verificar:</strong> {ficha.no_verificado}
                         </li>
+                        {ficha.confianza_global && (
+                          <li>
+                            <strong>Nivel de confianza global ({ficha.confianza_global.nivel}):</strong> {ficha.confianza_global.motivo}
+                          </li>
+                        )}
+                        {ficha.riesgo_reputacional_y_legal && (
+                          <li>
+                            <strong>Riesgo reputacional y legal:</strong> {ficha.riesgo_reputacional_y_legal}
+                          </li>
+                        )}
                       </ol>
+                      {(replicacionCiega || hipotesisRivales.length > 0 || pruebaSimetria || tesisFalsable) && (
+                        <details className="pipeline-details" style={{ marginTop: 10 }}>
+                          <summary>Expediente Fase 7 (replicación ciega, hipótesis rivales, simetría y tesis falsable)</summary>
+                          {tesisFalsable?.tesis && (
+                            <p><strong>Tesis falsable:</strong> {tesisFalsable.tesis} <em>(Refutable si: {tesisFalsable.dato_que_la_refutaria})</em></p>
+                          )}
+                          {replicacionCiega && (
+                            <p><strong>Replicación ciega:</strong> {replicacionCiega.coincidencia_total ? 'Coincidencia total' : 'Con discrepancias'} — {replicacionCiega.discrepancias_resueltas}</p>
+                          )}
+                          {pruebaSimetria?.nota && (
+                            <p><strong>Prueba de simetría:</strong> {pruebaSimetria.nota}</p>
+                          )}
+                          {hipotesisRivales.length > 0 && (
+                            <ul>
+                              {hipotesisRivales.map((hr, idx) => (
+                                <li key={idx}>
+                                  <strong>{hr.descartada ? 'Descartada' : 'Abierta'}:</strong> {hr.hipotesis} — {hr.evidencia_descarte}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </details>
+                      )}
                     </div>
                   )}
 

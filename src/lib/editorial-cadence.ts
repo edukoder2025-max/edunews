@@ -19,6 +19,8 @@ export const DOWNGRADE_WINDOW_DAYS = 7;
 export const DOWNGRADE_CORRECTIONS_THRESHOLD = 1;
 export const CADENCE_WEEK_WINDOW_DAYS = 7;
 export const ART_UTC_OFFSET_MINUTES = -180;
+export const OVERNIGHT_ART_START_HOUR = 0;
+export const OVERNIGHT_ART_END_HOUR = 8; // 00:00–07:59 ART: nunca se publica de madrugada.
 
 /** @deprecated Mantenido solo por compatibilidad con lectores previos; el protocolo vigente regula por día y separación de 4 h. */
 export const MAX_PUBLICATIONS_PER_WEEK = 14;
@@ -37,6 +39,7 @@ export interface CadenceEvaluationOptions {
   hasHighSeverityPublishedError7d?: boolean;
   wasDowngraded?: boolean;
   downgradeConfirmedCleared?: boolean;
+  enforceArtPublishHours?: boolean;
   timeZoneOffsetMinutes?: number;
 }
 
@@ -51,9 +54,34 @@ export interface CadenceEvaluationResult {
   hoursSinceLastPublication: number | null;
   quarantineElapsedHours: number | null;
   quarantinePassed: boolean;
+  artHour: number;
+  isOvernightArt: boolean;
   recommendedSlotsArt: readonly string[];
   nextAllowedAt: string | null;
   blockedReasons: string[];
+}
+
+function localHour(epochMs: number, offsetMinutes: number): number {
+  return new Date(epochMs + offsetMinutes * 60_000).getUTCHours();
+}
+
+export function isOvernightHourArt(date: Date, offsetMinutes = ART_UTC_OFFSET_MINUTES): boolean {
+  const hour = localHour(date.getTime(), offsetMinutes);
+  return hour >= OVERNIGHT_ART_START_HOUR && hour < OVERNIGHT_ART_END_HOUR;
+}
+
+function nextDaytimeStartUtcMs(epochMs: number, offsetMinutes: number): number {
+  const shifted = new Date(epochMs + offsetMinutes * 60_000);
+  const startShifted = Date.UTC(
+    shifted.getUTCFullYear(),
+    shifted.getUTCMonth(),
+    shifted.getUTCDate(),
+    OVERNIGHT_ART_END_HOUR,
+    0,
+    0,
+    0,
+  );
+  return startShifted - offsetMinutes * 60_000;
 }
 
 function calendarDayKey(epochMs: number, offsetMinutes: number): string {
@@ -109,8 +137,10 @@ export function evaluatePublicationCadence(
       'Regla de bajada automática pendiente de confirmación humana: el tope permanece en 1 por día hasta confirmar el cierre de 7 días sin correcciones.';
   }
 
+  // Fase 13: sube a 2/día solo si no hubo correcciones en 7 días.
+  const canUseTarget2PerDay = phase === 'objetivo' && recentCorrections7d === 0 && !downgradeActive;
   const baseMaxPerDay =
-    options?.maxPerDay ?? (phase === 'objetivo' ? TARGET_MAX_PER_DAY : INITIAL_PHASE_MAX_PER_DAY);
+    options?.maxPerDay ?? (canUseTarget2PerDay ? TARGET_MAX_PER_DAY : INITIAL_PHASE_MAX_PER_DAY);
   const effectiveMaxPerDay = downgradeActive ? Math.min(baseMaxPerDay, 1) : baseMaxPerDay;
 
   const validTimestampsMs = publishedTimestamps
@@ -130,8 +160,20 @@ export function evaluatePublicationCadence(
   const hoursSinceLastPublication =
     latestMs !== null ? Math.round(((nowMs - latestMs) / 3_600_000) * 100) / 100 : null;
 
+  const artHour = localHour(nowMs, offsetMinutes);
+  const isOvernightArt = artHour >= OVERNIGHT_ART_START_HOUR && artHour < OVERNIGHT_ART_END_HOUR;
+
   const blockedReasons: string[] = [];
   let nextAllowedAtMs: number | null = null;
+
+  // 0. Bloqueo de madrugada ART (Fase 13: nunca se publica de madrugada, 00:00–07:59 ART).
+  if (options?.enforceArtPublishHours === true && isOvernightArt) {
+    const morningMs = nextDaytimeStartUtcMs(nowMs, offsetMinutes);
+    nextAllowedAtMs = Math.max(nextAllowedAtMs ?? 0, morningMs);
+    blockedReasons.push(
+      `Regla horaria (Fase 13): nunca se publica de madrugada (son las ${String(artHour).padStart(2, '0')}:xx ART; ventanas fijas recomendadas: 12:00 y 18:00 ART).`,
+    );
+  }
 
   // 1. Separación mínima entre publicaciones (>= 4 horas; nunca dos en simultáneo ni en lote).
   if (latestMs !== null && nowMs - latestMs < minHoursBetween * 3_600_000) {
@@ -145,7 +187,7 @@ export function evaluatePublicationCadence(
     );
   }
 
-  // 2. Cupo diario en ART (1/día en fase inicial o bajo bajada automática; hasta 2/día en fase objetivo).
+  // 2. Cupo diario en ART (1/día en fase inicial o bajo bajada automática; hasta 2/día en fase objetivo sin correcciones).
   if (publishedTodayArt >= effectiveMaxPerDay) {
     const nextDayMs = nextLocalMidnightUtcMs(nowMs, offsetMinutes);
     nextAllowedAtMs = Math.max(nextAllowedAtMs ?? 0, nextDayMs);
@@ -153,7 +195,9 @@ export function evaluatePublicationCadence(
       ? 'bajada automática activa (máximo 1 por día)'
       : phase === 'inicial'
         ? 'fase inicial de 2 semanas (máximo 1 por día)'
-        : `máximo ${effectiveMaxPerDay} por día en horarios 12:00 y 18:00 ART`;
+        : recentCorrections7d > 0
+          ? 'hubo correcciones en los últimos 7 días (máximo 1 por día hasta cumplir 7 días limpios)'
+          : `máximo ${effectiveMaxPerDay} por día en horarios 12:00 y 18:00 ART`;
     blockedReasons.push(
       `Regla de cupo diario: ya hay ${publishedTodayArt} publicación(es) hoy en horario ART (${motivoTope}).`,
     );
@@ -202,6 +246,8 @@ export function evaluatePublicationCadence(
     hoursSinceLastPublication,
     quarantineElapsedHours,
     quarantinePassed,
+    artHour,
+    isOvernightArt,
     recommendedSlotsArt: FIXED_SLOTS_ART,
     nextAllowedAt: nextAllowedAtMs !== null ? new Date(nextAllowedAtMs).toISOString() : null,
     blockedReasons,

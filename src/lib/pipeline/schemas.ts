@@ -307,7 +307,7 @@ export const AuditorOutputSchema = z.object({
 export type AuditorOutput = z.infer<typeof AuditorOutputSchema>;
 export type PuntajesAuditoria = z.infer<typeof PuntajesAuditoriaSchema>;
 
-// PROTOCOLO DE REDACCIÓN PROFUNDA (Fases 3, 5 y 7)
+// PROTOCOLO MAESTRO DE INVESTIGACIÓN PROFUNDA (Fases 2, 6, 7, 10, 11, 12, 15 y 16)
 export const PruebaRobustezResultadoSchema = z.enum(['pasa', 'matiz', 'falla', 'no_aplica']);
 
 export const PruebaRobustezItemSchema = z.object({
@@ -315,6 +315,7 @@ export const PruebaRobustezItemSchema = z.object({
   evidencia: z.string().trim().min(3).max(400),
 });
 
+/** 14 pruebas de robustez del Protocolo Maestro (compatibles con cargas previas de 10 pruebas). */
 export const PruebasRobustezSchema = z.object({
   calendario: PruebaRobustezItemSchema,
   aritmetica: PruebaRobustezItemSchema,
@@ -324,8 +325,88 @@ export const PruebasRobustezSchema = z.object({
   origen: PruebaRobustezItemSchema,
   convencion: PruebaRobustezItemSchema,
   revisiones: PruebaRobustezItemSchema,
-  explicacion_inocente: PruebaRobustezItemSchema,
-  relevancia: PruebaRobustezItemSchema,
+  version: PruebaRobustezItemSchema.optional(),
+  definiciones: PruebaRobustezItemSchema.optional(),
+  materialidad: PruebaRobustezItemSchema.optional(),
+  disponibilidad: PruebaRobustezItemSchema.optional(),
+  causas: PruebaRobustezItemSchema.optional(),
+  reproducibilidad: PruebaRobustezItemSchema.optional(),
+  // Claves legadas de 10 pruebas mantenidas por compatibilidad
+  explicacion_inocente: PruebaRobustezItemSchema.optional(),
+  relevancia: PruebaRobustezItemSchema.optional(),
+});
+
+export const PruebasRobustez14Schema = z.object({
+  calendario: PruebaRobustezItemSchema,
+  aritmetica: PruebaRobustezItemSchema,
+  anacronismo: PruebaRobustezItemSchema,
+  unidades: PruebaRobustezItemSchema,
+  criterio_medio: PruebaRobustezItemSchema,
+  origen: PruebaRobustezItemSchema,
+  convencion: PruebaRobustezItemSchema,
+  revisiones: PruebaRobustezItemSchema,
+  version: PruebaRobustezItemSchema,
+  definiciones: PruebaRobustezItemSchema,
+  materialidad: PruebaRobustezItemSchema,
+  disponibilidad: PruebaRobustezItemSchema,
+  causas: PruebaRobustezItemSchema,
+  reproducibilidad: PruebaRobustezItemSchema,
+});
+
+export const CapturaPiezaSchema = z.object({
+  url_canonica: HttpsUrlSchema,
+  medio: z.string().trim().min(2).max(120),
+  autor_o_seccion: z.string().trim().max(180).optional(),
+  fecha_publicacion: z.string().trim().min(10).max(40),
+  fecha_actualizacion: z.string().trim().max(40).nullable().optional(),
+  visto_en: z.string().trim().min(10).max(40),
+  contenido_hash: z.string().trim().regex(/^[a-f0-9]{64}$/i, 'contenido_hash debe ser SHA-256 hex'),
+  titular_html: z.string().trim().min(3).max(300).optional(),
+  titular_url_o_social: z.string().trim().max(300).optional(),
+  difiere_titular: z.boolean().optional(),
+  es_republicacion: z.boolean().optional(),
+  url_original: HttpsUrlSchema.nullable().optional(),
+  enlaces_fuente_en_pieza: z.array(z.object({ url: HttpsUrlSchema, funciona: z.boolean() })).max(20).optional(),
+});
+
+export const ReplicacionCiegaSchema = z.object({
+  ejecutada: z.boolean(),
+  coincidencia_total: z.boolean(),
+  discrepancias_resueltas: z.string().trim().min(3).max(500),
+});
+
+export const HipotesisRivalSchema = z.object({
+  hipotesis: z.string().trim().min(5).max(300),
+  evidencia_descarte: z.string().trim().min(5).max(400),
+  descartada: z.boolean(),
+});
+
+export const PruebaSimetriaSchema = z.object({
+  aplicada: z.boolean(),
+  nota: z.string().trim().min(5).max(400),
+});
+
+export const TesisFalsableSchema = z.object({
+  tesis: z.string().trim().min(10).max(350),
+  dato_que_la_refutaria: z.string().trim().min(10).max(350),
+});
+
+export const RevisionesCuatroLentesSchema = z.object({
+  editor_hostil: z.string().trim().min(5).max(500),
+  lector_no_experto: z.string().trim().min(5).max(400),
+  editor_medio_auditado: z.string().trim().min(5).max(500),
+  chequeo_etico_legal: z.string().trim().min(5).max(400),
+});
+
+export const ScriptVerificacionSchema = z.object({
+  nombre: z.string().trim().min(2).max(120),
+  formula_o_comando: z.string().trim().min(3).max(500),
+  salida_resumen: z.string().trim().min(2).max(500),
+});
+
+export const CondicionesParadaSchema = z.object({
+  activada: z.boolean(),
+  motivos: z.array(z.string().trim().min(3).max(260)).max(10).default([]),
 });
 
 export const ManifiestoOracionSchema = z.object({
@@ -346,17 +427,50 @@ export const FichaAprobacionSensibleSchema = z.object({
   ubicacion: z.string().trim().min(2).max(200),
 });
 
+export const ConfianzaGlobalSchema = z.object({
+  nivel: z.enum(['alto', 'medio', 'bajo']),
+  motivo: z.string().trim().min(5).max(400),
+});
+
+/** Ficha de aprobación de 7 puntos (Fase 12). Mantiene compatibilidad con fichas previas de 5 puntos. */
 export const FichaAprobacionSchema = z.object({
   hallazgo_y_prueba: z.string().trim().min(10).max(500),
   tres_sensibles: z.array(FichaAprobacionSensibleSchema).min(1).max(5),
-  resumen_10_pruebas: z.string().trim().min(10).max(700),
+  resumen_14_pruebas: z.string().trim().min(10).max(800).optional(),
+  resumen_10_pruebas: z.string().trim().min(10).max(700).optional(),
   mejor_objecion_y_respuesta: z.string().trim().min(10).max(600),
   no_verificado: z.string().trim().min(4).max(500),
+  confianza_global: ConfianzaGlobalSchema.optional(),
+  riesgo_reputacional_y_legal: z.string().trim().min(5).max(500).optional(),
+}).refine(
+  (f) => Boolean(f.resumen_14_pruebas || f.resumen_10_pruebas),
+  'Debe incluir resumen_14_pruebas (o resumen_10_pruebas legado).',
+);
+
+/** Ficha estricta de 7 puntos obligatoria bajo protocolo_maestro=true. */
+export const FichaAprobacion7Schema = z.object({
+  hallazgo_y_prueba: z.string().trim().min(10).max(500),
+  tres_sensibles: z.array(FichaAprobacionSensibleSchema).min(1).max(5),
+  resumen_14_pruebas: z.string().trim().min(10).max(800),
+  mejor_objecion_y_respuesta: z.string().trim().min(10).max(600),
+  no_verificado: z.string().trim().min(4).max(500),
+  confianza_global: ConfianzaGlobalSchema,
+  riesgo_reputacional_y_legal: z.string().trim().min(5).max(500),
 });
 
 export type PruebaRobustezItem = z.infer<typeof PruebaRobustezItemSchema>;
 export type PruebasRobustez = z.infer<typeof PruebasRobustezSchema>;
+export type PruebasRobustez14 = z.infer<typeof PruebasRobustez14Schema>;
+export type CapturaPieza = z.infer<typeof CapturaPiezaSchema>;
+export type ReplicacionCiega = z.infer<typeof ReplicacionCiegaSchema>;
+export type HipotesisRival = z.infer<typeof HipotesisRivalSchema>;
+export type PruebaSimetria = z.infer<typeof PruebaSimetriaSchema>;
+export type TesisFalsable = z.infer<typeof TesisFalsableSchema>;
+export type RevisionesCuatroLentes = z.infer<typeof RevisionesCuatroLentesSchema>;
+export type ScriptVerificacion = z.infer<typeof ScriptVerificacionSchema>;
+export type CondicionesParada = z.infer<typeof CondicionesParadaSchema>;
 export type ManifiestoOracion = z.infer<typeof ManifiestoOracionSchema>;
 export type TablaContrasteCortaRow = z.infer<typeof TablaContrasteCortaRowSchema>;
 export type FichaAprobacion = z.infer<typeof FichaAprobacionSchema>;
+export type FichaAprobacion7 = z.infer<typeof FichaAprobacion7Schema>;
 

@@ -15,12 +15,22 @@ import type {
 import {
   AnalistaAfirmacionSchema,
   AuditorOutputSchema,
+  CapturaPiezaSchema,
+  CondicionesParadaSchema,
+  FichaAprobacion7Schema,
   FichaAprobacionSchema,
+  HipotesisRivalSchema,
   ManifiestoOracionSchema,
   PipelineGeneroSchema,
+  PruebasRobustez14Schema,
   PruebasRobustezSchema,
+  PruebaSimetriaSchema,
   RedactorDraftSchema,
+  ReplicacionCiegaSchema,
+  RevisionesCuatroLentesSchema,
+  ScriptVerificacionSchema,
   TablaContrasteCortaRowSchema,
+  TesisFalsableSchema,
   VerificadorOutputSchema,
   type EstadoPipeline,
 } from './schemas';
@@ -33,6 +43,8 @@ export const WorkerSubmitPayloadSchema = z.object({
   version_vista: z.string().trim().min(10).max(40).optional(),
   criterio_medio_explicito: z.boolean().optional(),
   protocolo_redaccion_profunda: z.boolean().optional(),
+  protocolo_maestro: z.boolean().optional(),
+  captura_pieza: CapturaPiezaSchema.optional(),
   afirmaciones: z.array(AnalistaAfirmacionSchema).max(12),
   encuadre: z
     .object({
@@ -44,6 +56,13 @@ export const WorkerSubmitPayloadSchema = z.object({
     .default({ voces: [], lenguaje_cargado: [], omisiones_sospechadas: [] }),
   verificacion: VerificadorOutputSchema,
   pruebas_robustez: PruebasRobustezSchema.optional(),
+  replicacion_ciega: ReplicacionCiegaSchema.optional(),
+  hipotesis_rivales: z.array(HipotesisRivalSchema).max(15).optional(),
+  prueba_simetria: PruebaSimetriaSchema.optional(),
+  tesis_falsable: TesisFalsableSchema.optional(),
+  revisiones_cuatro_lentes: RevisionesCuatroLentesSchema.optional(),
+  scripts_verificacion: z.array(ScriptVerificacionSchema).max(15).optional(),
+  condiciones_parada: CondicionesParadaSchema.optional(),
   manifiesto_oraciones: z.array(ManifiestoOracionSchema).max(50).optional(),
   tabla_contraste: z.array(TablaContrasteCortaRowSchema).max(12).optional(),
   ficha_aprobacion: FichaAprobacionSchema.optional(),
@@ -138,11 +157,40 @@ export async function validateAndApplyWorkerResult(
     ...(typeof payload.protocolo_redaccion_profunda === 'boolean'
       ? { protocolo_redaccion_profunda: payload.protocolo_redaccion_profunda }
       : {}),
+    ...(typeof payload.protocolo_maestro === 'boolean'
+      ? { protocolo_maestro: payload.protocolo_maestro }
+      : {}),
+    ...(payload.captura_pieza ? { captura_pieza: payload.captura_pieza } : {}),
     ...(payload.pruebas_robustez ? { pruebas_robustez: payload.pruebas_robustez } : {}),
+    ...(payload.replicacion_ciega ? { replicacion_ciega: payload.replicacion_ciega } : {}),
+    ...(payload.hipotesis_rivales ? { hipotesis_rivales: payload.hipotesis_rivales } : {}),
+    ...(payload.prueba_simetria ? { prueba_simetria: payload.prueba_simetria } : {}),
+    ...(payload.tesis_falsable ? { tesis_falsable: payload.tesis_falsable } : {}),
+    ...(payload.revisiones_cuatro_lentes ? { revisiones_cuatro_lentes: payload.revisiones_cuatro_lentes } : {}),
+    ...(payload.scripts_verificacion ? { scripts_verificacion: payload.scripts_verificacion } : {}),
+    ...(payload.condiciones_parada ? { condiciones_parada: payload.condiciones_parada } : {}),
     ...(payload.manifiesto_oraciones ? { manifiesto_oraciones: payload.manifiesto_oraciones } : {}),
     ...(payload.tabla_contraste ? { tabla_contraste: payload.tabla_contraste } : {}),
     ...(payload.ficha_aprobacion ? { ficha_aprobacion: payload.ficha_aprobacion } : {}),
   };
+
+  // Fase 15 (Protocolo Maestro): Condiciones de parada -> detente y pasa a necesita_humano.
+  if (payload.condiciones_parada?.activada) {
+    const motivo = `Condición de parada activada (Fase 15): ${payload.condiciones_parada.motivos.join(' · ') || 'Requiere decisión humana antes de continuar.'}`;
+    if (dryRun) {
+      return { ok: true, dryRun: true, outcomeState: 'necesita_humano', execution: ex, errors: [], warnings: [motivo] };
+    }
+    const updated = await deps.repo.updateExecution(ex.id, {
+      estado: 'necesita_humano',
+      genero: payload.genero,
+      titular_pieza: payload.titular_pieza,
+      encuadre: mergedEncuadre,
+      motivo_cierre: motivo,
+      pausa_clave_rol: null,
+      pausa_motivo: motivo,
+    });
+    return { ok: true, dryRun: false, outcomeState: 'necesita_humano', execution: updated, errors: [], warnings: [motivo] };
+  }
 
   // Regla de género estricta idéntica a Etapa 1.
   const syntheticAnalista = {
@@ -228,12 +276,13 @@ export async function validateAndApplyWorkerResult(
   }
 
   // Controles duros en código (HTTP 200, dominio plausible, cita literal en RAM, cifras, bloqueo a medios como primaria, cotejo textual de pieza).
+  const isStrictProtocol = Boolean(payload.protocolo_maestro || payload.protocolo_redaccion_profunda);
   const controles = await ejecutarControlesPostVerificacion(payload.verificacion, {
     publicadoSegunMedio: ex.publicado_segun_medio,
     vistoPorSistema: ex.visto_por_sistema,
     urlPieza: ex.url_canonica,
     titularPieza: payload.titular_pieza,
-    verificarPiezaTextualmente: Boolean(payload.protocolo_redaccion_profunda),
+    verificarPiezaTextualmente: isStrictProtocol,
     afirmaciones: payload.afirmaciones,
     fetcher: deps.fetcher,
     skipDnsLookup: deps.skipDnsLookup,
@@ -303,13 +352,15 @@ export async function validateAndApplyWorkerResult(
     );
   }
 
-  // Protocolo de Redacción Profunda: si está activado, exige cobertura_analizada en fuentes, cotejo textual, 10 pruebas, ficha de 5 puntos y manifiesto Capa 1.
+  // Protocolo Maestro / Protocolo de Redacción Profunda: exige cobertura_analizada, cotejo textual, pruebas de robustez, ficha de aprobación y manifiesto Capa 1.
   const pruebasEntries = payload.pruebas_robustez ? Object.entries(payload.pruebas_robustez) : [];
-  const failedPruebas = pruebasEntries.filter(([, item]) => item.resultado === 'falla').map(([k]) => k);
+  const failedPruebas = pruebasEntries
+    .filter(([, item]) => item?.resultado === 'falla')
+    .map(([k]) => k);
   const pruebasRobustezSuperadas =
     pruebasEntries.length === 0 ? true : failedPruebas.length === 0;
 
-  if (payload.protocolo_redaccion_profunda) {
+  if (isStrictProtocol) {
     const hasCoberturaEnlazada = payload.verificacion.fuentes.some(
       (f) => f.clase === 'cobertura_analizada' && (f.url === ex.url_canonica || f.url === ex.url_pieza),
     );
@@ -325,20 +376,47 @@ export async function validateAndApplyWorkerResult(
       errors.push(titularMismatchErr);
     }
     if (!payload.pruebas_robustez) {
-      errors.push('Protocolo Fase 3: falta el registro completo de las 10 pruebas de robustez (pruebas_robustez).');
+      errors.push('Protocolo Fase 6: falta el registro completo de las pruebas de robustez (pruebas_robustez).');
     } else if (failedPruebas.length > 0) {
       errors.push(
-        `Protocolo Fase 3: el hallazgo falló prueba(s) de robustez (${failedPruebas.join(', ')}); debe retirarse o reformularse antes de pasar a pendiente_humano.`,
+        `Protocolo Fase 6: el hallazgo falló prueba(s) de robustez (${failedPruebas.join(', ')}); debe retirarse o reformularse antes de pasar a pendiente_humano.`,
       );
     }
     if (!payload.ficha_aprobacion) {
-      errors.push('Protocolo Fase 7: falta la ficha de aprobación de 5 puntos (ficha_aprobacion).');
+      errors.push('Protocolo Fase 12: falta la ficha de aprobación (ficha_aprobacion).');
     }
     if (!payload.tabla_contraste || payload.tabla_contraste.length === 0) {
-      errors.push('Protocolo Fase 5: falta la tabla corta afirmación | documento | estado (tabla_contraste).');
+      errors.push('Protocolo Fase 10: falta la tabla corta afirmación | documento | estado (tabla_contraste).');
     }
     if (!payload.manifiesto_oraciones || payload.manifiesto_oraciones.length === 0) {
-      errors.push('Protocolo Fase 5 Capa 1: falta el manifiesto de oraciones con fuente y ubicación (manifiesto_oraciones).');
+      errors.push('Protocolo Fase 10 Capa 1: falta el manifiesto de oraciones con fuente y ubicación (manifiesto_oraciones).');
+    }
+  }
+
+  if (payload.protocolo_maestro) {
+    if (!PruebasRobustez14Schema.safeParse(payload.pruebas_robustez).success) {
+      errors.push('Protocolo Maestro Fase 6: exige las 14 pruebas de robustez completas en pruebas_robustez.');
+    }
+    if (!FichaAprobacion7Schema.safeParse(payload.ficha_aprobacion).success) {
+      errors.push(
+        'Protocolo Maestro Fase 12: exige ficha de aprobación de 7 puntos completa (incluye confianza_global y riesgo_reputacional_y_legal).',
+      );
+    }
+    if (!payload.replicacion_ciega?.ejecutada || !payload.replicacion_ciega.coincidencia_total) {
+      errors.push(
+        'Protocolo Maestro Fase 7a: exige replicación ciega ejecutada con coincidencia_total=true antes de avanzar.',
+      );
+    }
+    if (!payload.hipotesis_rivales || payload.hipotesis_rivales.length < 3) {
+      errors.push(
+        'Protocolo Maestro Fase 7b: exige al menos 3 hipótesis rivales evaluadas con evidencia en hipotesis_rivales.',
+      );
+    }
+    if (!payload.prueba_simetria?.aplicada) {
+      errors.push('Protocolo Maestro Fase 7c: exige prueba de simetría registrada (prueba_simetria).');
+    }
+    if (!payload.tesis_falsable) {
+      errors.push('Protocolo Maestro Fase 7d: exige tesis falsable con dato refutatorio (tesis_falsable).');
     }
   }
 

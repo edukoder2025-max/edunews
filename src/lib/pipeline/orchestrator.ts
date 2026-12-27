@@ -1689,7 +1689,7 @@ export async function rejectExecutionAndRestartRedactor(
 
 /** Etapa 5: Aprobación humana nominal y publicación con revalidación en caliente. */
 export async function approveExecutionAndPublish(
-  params: { ejecucionId: string; aprobadorNombre: string; nota?: string | null },
+  params: { ejecucionId: string; aprobadorNombre: string; nota?: string | null; enforceArtPublishHours?: boolean },
   deps: PipelineRunDeps,
 ): Promise<{ ok: boolean; execution: StoredExecutionRecord | null; publishedUrl?: string; error?: string }> {
   if (!esNombreRevisorHumano(params.aprobadorNombre)) {
@@ -1733,13 +1733,26 @@ export async function approveExecutionAndPublish(
     };
   }
 
-  // Protocolo Fase 7: si la pieza se preparó bajo Protocolo de Redacción Profunda, exige ficha de aprobación de 5 puntos completa.
+  // Protocolo Maestro Fase 12 / Protocolo Fase 7: exige ficha de aprobación completa (7 puntos bajo protocolo_maestro, 5 bajo protocolo_redaccion_profunda).
   const encuadreObj = (execution.encuadre && typeof execution.encuadre === 'object'
     ? execution.encuadre
     : {}) as Record<string, unknown>;
-  const requiresFicha =
-    encuadreObj.protocolo_redaccion_profunda === true || encuadreObj.ficha_aprobacion !== undefined;
-  if (requiresFicha) {
+  const requiresFicha7 = encuadreObj.protocolo_maestro === true;
+  const requiresFicha5 =
+    !requiresFicha7
+    && (encuadreObj.protocolo_redaccion_profunda === true || encuadreObj.ficha_aprobacion !== undefined);
+  if (requiresFicha7) {
+    const { FichaAprobacion7Schema } = await import('./schemas');
+    const fichaCheck = FichaAprobacion7Schema.safeParse(encuadreObj.ficha_aprobacion);
+    if (!fichaCheck.success) {
+      return {
+        ok: false,
+        execution,
+        error:
+          'Bloqueado por Fase 12 (Protocolo Maestro): falta la ficha de aprobación de 7 puntos completa (hallazgo, 3 cifras/citas sensibles, 14 pruebas, mejor objeción, no verificado, confianza global y riesgo reputacional/legal).',
+      };
+    }
+  } else if (requiresFicha5) {
     const { FichaAprobacionSchema } = await import('./schemas');
     const fichaCheck = FichaAprobacionSchema.safeParse(encuadreObj.ficha_aprobacion);
     if (!fichaCheck.success) {
@@ -1747,12 +1760,12 @@ export async function approveExecutionAndPublish(
         ok: false,
         execution,
         error:
-          'Bloqueado por Fase 7: falta la ficha de aprobación de 5 puntos completa (hallazgo, 3 cifras/citas sensibles, 10 pruebas, mejor objeción y lo no verificado).',
+          'Bloqueado por Fase 7: falta la ficha de aprobación de 5 puntos completa (hallazgo, 3 cifras/citas sensibles, pruebas, mejor objeción y lo no verificado).',
       };
     }
   }
 
-  // Revalidación de concentración >40%, cuarentena mínima de 3 h y cadencia diaria/separación >= 4 h al momento exacto de publicar.
+  // Revalidación de concentración >40%, cuarentena mínima de 3 h, horario ART y cadencia diaria/separación >= 4 h.
   const recentOutlets = await deps.repo.listRecentPublishedOutlets(30);
   const { evaluatePublicationConcentration } = await import('../editorial-concentration');
   const conc = evaluatePublicationConcentration(recentOutlets, [execution.medio]);
@@ -1772,6 +1785,7 @@ export async function approveExecutionAndPublish(
     {
       now: (deps.now ?? (() => new Date()))(),
       ...(draftReadyAt ? { draftReadyAt } : {}),
+      ...(params.enforceArtPublishHours ? { enforceArtPublishHours: true } : {}),
     },
   );
   if (!cadence.allowed) {

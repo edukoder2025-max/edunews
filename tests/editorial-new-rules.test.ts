@@ -831,4 +831,137 @@ test('6 reglas estrictas adicionales: ficha de pieza, cotejo textual, incidencia
   );
 });
 
+test('Protocolo Maestro: bloqueo de madrugada ART, 14 pruebas, ficha de 7 puntos y subida a 2/día solo sin correcciones', async () => {
+  const { FichaAprobacion7Schema, PruebasRobustez14Schema } = await import('../src/lib/pipeline/schemas');
+
+  // Nunca de madrugada ART (04:30 UTC = 01:30 ART)
+  const madrugadaArt = evaluatePublicationCadence([], {
+    now: new Date('2026-12-27T04:30:00Z'),
+    enforceArtPublishHours: true,
+  });
+  assert.equal(madrugadaArt.allowed, false);
+  assert.equal(madrugadaArt.isOvernightArt, true);
+  assert.match(madrugadaArt.blockedReasons[0] ?? '', /madrugada/i);
+
+  // Horario fijo 12:00 ART (15:00 UTC) pasa
+  const mediodiaArt = evaluatePublicationCadence([], {
+    now: new Date('2026-12-27T15:00:00Z'),
+    enforceArtPublishHours: true,
+  });
+  assert.equal(mediodiaArt.allowed, true);
+  assert.equal(mediodiaArt.isOvernightArt, false);
+
+  // Fase objetivo solo sube a 2/día si recentCorrections7d === 0
+  const conUnaCorreccion = evaluatePublicationCadence(['2026-12-27T15:00:00Z'], {
+    now: new Date('2026-12-27T21:00:00Z'),
+    phase: 'objetivo',
+    recentCorrections7d: 1,
+  });
+  assert.equal(conUnaCorreccion.allowed, false);
+  assert.equal(conUnaCorreccion.effectiveMaxPerDay, 1);
+
+  // Ficha de 7 puntos rechaza ficha de solo 5 puntos bajo protocolo_maestro
+  const fichaSolo5 = FichaAprobacion7Schema.safeParse({
+    hallazgo_y_prueba: 'Hallazgo probado con documento oficial.',
+    tres_sensibles: [{ dato_o_cita: 'Dato clave', fuente_url: 'https://www.indec.gob.ar/doc', ubicacion: 'Cuadro 1' }],
+    resumen_14_pruebas: '14/14 pruebas superadas con scripts.',
+    mejor_objecion_y_respuesta: 'Objeción y respuesta con evidencia.',
+    no_verificado: 'No aplica.',
+  });
+  assert.equal(fichaSolo5.success, false);
+
+  // 14 pruebas completas pasan PruebasRobustez14Schema
+  const pOk = { resultado: 'pasa' as const, evidencia: 'Verificado con código y fuente primaria.' };
+  const pruebas14 = PruebasRobustez14Schema.safeParse({
+    calendario: pOk,
+    aritmetica: pOk,
+    anacronismo: pOk,
+    unidades: pOk,
+    criterio_medio: pOk,
+    origen: pOk,
+    convencion: pOk,
+    revisiones: pOk,
+    version: pOk,
+    definiciones: pOk,
+    materialidad: pOk,
+    disponibilidad: pOk,
+    causas: pOk,
+    reproducibilidad: pOk,
+  });
+  assert.equal(pruebas14.success, true);
+
+  // approveExecutionAndPublish bloquea bajo protocolo_maestro=true si faltan puntos 6 y 7 de la ficha
+  const repoMaestroSin7: Partial<PipelineRepository> = {
+    async listRecentPublishedOutlets() { return []; },
+    async getExecutionFull() {
+      return {
+        execution: {
+          id: 'ex-m1',
+          slug_informe: 'informe-maestro-test',
+          estado: 'pendiente_humano' as const,
+          etapa: 5,
+          ciclos: 1,
+          url_pieza: 'https://www.lanacion.com.ar/economia/nota/',
+          url_canonica: 'https://www.lanacion.com.ar/economia/nota/',
+          url_hash: 'h',
+          medio: 'LA NACION',
+          medio_slug: 'la-nacion',
+          publicado_segun_medio: '2026-12-24',
+          visto_por_sistema: '2026-12-24T12:00:00Z',
+          observaciones_editor: ['Obs 1'],
+          citas_editor: [],
+          fuentes_editor: [],
+          genero: 'noticia_dura' as const,
+          titular_pieza: 'Titular',
+          encuadre: {
+            protocolo_maestro: true,
+            ficha_aprobacion: {
+              hallazgo_y_prueba: 'Hallazgo probado con documento oficial.',
+              tres_sensibles: [{ dato_o_cita: 'Dato', fuente_url: 'https://www.indec.gob.ar/doc', ubicacion: 'Cuadro 1' }],
+              resumen_14_pruebas: '14 pruebas superadas.',
+              mejor_objecion_y_respuesta: 'Objeción y respuesta.',
+              no_verificado: 'Ninguno.',
+            },
+          },
+          lectura_automatica: false,
+          robots_permitido: true,
+          tokens_por_clave: {},
+          errores: [],
+          motivo_cierre: null,
+          pausa_clave_rol: null,
+          pausa_motivo: null,
+          informe_id: null,
+          aprobado_por: null,
+          aprobado_en: null,
+          creado_en: '2026-12-24T12:00:00Z',
+          actualizado_en: '2026-12-24T12:00:00Z',
+        },
+        afirmaciones: [],
+        controles: {
+          libro: [{ afirmacion_id: 'A1', evidencia: { fuente_url: 'https://www.indec.gob.ar/doc', ubicacion: 'Cuadro 1', cita_corta: null, dato: 'Dato' }, estado: 'documentado' as const, nota: '', validado_en_codigo: true, motivo_invalidacion: null }],
+          cifras: [],
+          fuentes: [{ url: 'https://www.indec.gob.ar/doc', clase: 'fuente_primaria' as const, organismo: 'INDEC', fecha_documento: '2026-12-24', http_status: 200, dominio_plausible: true, visto_por_sistema: '2026-12-24T12:00:00Z', publicado_segun_medio: '2026-12-24', publicado_verificado: null }],
+          hallazgos: [{ tipo: 'error_factual' as const, afirmacion_id: 'A1', cita_pieza: 'dato', dato_correcto: 'Dato real', fuente_url: 'https://www.indec.gob.ar/doc', gravedad: 'media' as const, validado_en_codigo: true, motivo_invalidacion: null }],
+          documentoClaveInaccesible: false,
+          documentosInaccesibles: [],
+          etiquetaRecomendada: 'Informe verificado' as const,
+          sinHallazgos: false,
+          motivoSinHallazgos: null,
+          erroresControl: [],
+        },
+        borradores: [{ id: 'b1', version: 1, formato: 'nota_breve' as const, titulo: 'T', bajada: 'B', parrafos: validNotaParrafos, modelo: 'm', prompt_version: 'v', creado_en: '2026-12-24T12:00:00Z' }],
+        auditorias: [{ id: 'a1', borrador_id: 'b1', ciclo: 1, veredicto: 'aprobado' as const, puntajes: { fidelidad: 9, neutralidad: 9, cautela: 9, aporte: 9, fuentes: 9, claridad: 9 }, problemas: [], objeciones_fuertes: [], instrucciones_correccion: [], resumen_para_dueno: 'OK', modelo: 'm', prompt_version: 'v', creado_en: '2026-12-24T12:00:00Z' }],
+        notas_humanas: [],
+      };
+    },
+  };
+  const blocked7 = await approveExecutionAndPublish(
+    { ejecucionId: 'ex-m1', aprobadorNombre: 'Israel Sarmiento' },
+    { repo: repoMaestroSin7 as PipelineRepository, now: () => new Date('2026-12-27T15:00:00Z') },
+  );
+  assert.equal(blocked7.ok, false);
+  assert.match(blocked7.error ?? '', /7 puntos/i);
+});
+
+
 

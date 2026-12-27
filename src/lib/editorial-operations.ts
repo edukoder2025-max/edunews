@@ -376,13 +376,23 @@ export async function scanPublishedCorrections(
     }
 
     if (cambios.length > 0) {
+      const elapsedHours = !Number.isNaN(pubMs) ? (now.getTime() - pubMs) / 3_600_000 : null;
+      const hitoSeguimiento =
+        elapsedHours === null
+          ? 'seguimiento'
+          : elapsedHours <= 36
+            ? '24h'
+            : elapsedHours <= 96
+              ? '3d'
+              : '15d';
+      const todayIso = now.toISOString().slice(0, 10);
       proposals.push({
         informeId: id,
         slug,
         titulo,
         publicadoEn: pubIso,
         hallazgosCambio: cambios,
-        textoCorreccionesSugerido: `Actualización en revisión para "${titulo}" (/informes/${slug}): se detectaron cambios posteriores en ${cambios.map((c) => `${c.organismoOMedio} (${c.detalle})`).join('; ')}. Pendiente validación humana para publicar nota en /correcciones.`,
+        textoCorreccionesSugerido: `[Hito ${hitoSeguimiento}] Corregido el ${todayIso}: qué estaba mal y qué se cambió (borrador pendiente aprobación humana) — en "${titulo}" (/informes/${slug}) se detectaron cambios posteriores en ${cambios.map((c) => `${c.organismoOMedio} (${c.detalle})`).join('; ')}. Conservar versión anterior, publicar entrada en /correcciones y registrar análisis de causa raíz.`,
       });
     }
   }
