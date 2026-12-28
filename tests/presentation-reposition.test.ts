@@ -295,3 +295,12 @@ test('Metadatos propios y frase de límites en /metodologia', async () => {
   assert.equal(descriptions.size, pages.length);
   assert.equal(ogTitles.size, pages.length);
 });
+
+test('Página /correcciones lee en vivo (force-dynamic) y documenta los informes retirados', async () => {
+  const src = await readFile(join(root, 'src/app/correcciones/page.tsx'), 'utf8');
+  assert.match(src, /export const dynamic = 'force-dynamic';/);
+  assert.match(src, /Correcciones en informes publicados/);
+  assert.match(src, /Informes retirados \(despublicados\)/);
+  assert.match(src, /Comunicación «P» 51247/);
+  assert.match(src, /Clint Eastwood en Perfil/);
+});
