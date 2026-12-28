@@ -159,8 +159,21 @@ export function hasVerifiedHumanReview(report: PublishedReport): boolean {
   return hasVerifiedPrimarySources(report);
 }
 
+export function publicGeneroLabel(genero: GeneroPeriodistico | null | undefined): string | null {
+  switch (genero) {
+    case 'noticia_dura': return 'Noticia';
+    case 'reportaje': return 'Reportaje';
+    case 'entrevista': return 'Entrevista';
+    case 'opinion': return 'Opinión';
+    case 'gacetilla': return 'Gacetilla';
+    default: return null;
+  }
+}
+
 export function generoPiezaLabel(generoPieza: GeneroPieza | null | undefined): string | null {
-  return generoPieza ? GENERO_PIEZA_DEFINICIONES[generoPieza].label : null;
+  if (!generoPieza) return null;
+  if (generoPieza === 'noticia_dura') return 'Noticia';
+  return GENERO_PIEZA_DEFINICIONES[generoPieza].label;
 }
 
 const META_SELF_PRAISE_RE = /\b(an[aá]lisis riguroso|rigurosa auditor[ií]a|auditor[ií]a rigurosa|máxima precisi[oó]n|investigaci[oó]n exhaustiva)\b/gi;
@@ -176,7 +189,7 @@ export function buildMetaDescription(
     .replace(/\s+/g, ' ')
     .trim();
   if (!raw) {
-    return 'Crítica periodística sobre cómo se narran los hechos públicos y qué fuentes los respaldan.';
+    return 'Un lector compara lo que dicen las noticias con los documentos oficiales, con todas las fuentes a la vista.';
   }
   const cleanMax = Math.max(40, Math.min(155, maxLength));
   const ensureSentence = (text: string) => {

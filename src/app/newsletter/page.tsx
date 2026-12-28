@@ -6,7 +6,7 @@ import { PageIntro } from '@/components/SiteChrome';
 
 export const metadata: Metadata = {
   title: 'Newsletter',
-  description: 'Suscribite al boletín de El Irónico para recibir por correo cada nuevo informe publicado.',
+  description: 'Suscribite para recibir un correo cuando haya informes nuevos en El Irónico, con las fuentes consultadas.',
 };
 
 export default function NewsletterPage() {
@@ -15,9 +15,9 @@ export default function NewsletterPage() {
       <BreadcrumbJsonLd items={[{ name: 'Inicio', path: '/' }, { name: 'Newsletter', path: '/newsletter' }]} />
       <div className="page-wrap">
         <PageIntro
-          eyebrow="Newsletter editorial"
-          title="Una lectura para hacer con tiempo."
-          lead="La carta editorial reúne los informes más recientes con enlace directo a las fuentes consultadas. No enviamos correos vacíos ni repetimos informes ya enviados."
+          eyebrow="Newsletter"
+          title="Un correo sin apuro."
+          lead="Un correo cuando hay informes nuevos, con las fuentes consultadas. Sin spam, baja en un clic."
         />
 
         <div className="newsletter-card">
@@ -25,13 +25,13 @@ export default function NewsletterPage() {
         </div>
 
         <div className="prose">
-          <h2>Cómo funciona el envío</h2>
+          <h2>Cómo funciona</h2>
           <ul>
-            <li><b>Frecuencia inteligente:</b> el envío automático revisa una vez por día si hay informes nuevos publicados; si no hay novedades, no envía ningún correo.</li>
-            <li><b>Transparencia y fuentes:</b> cada entrega enlaza directamente al análisis publicado y detalla sus fuentes primarias acreditadas.</li>
-            <li><b>Baja inmediata:</b> cada correo incluye un enlace directo para cancelar la suscripción en un clic.</li>
+            <li><b>Solo cuando hay novedades:</b> mando correo únicamente cuando publico informes nuevos; no envío correos vacíos ni repito notas.</li>
+            <li><b>Fuentes a la vista:</b> cada entrega enlaza directo al informe y a los documentos consultados.</li>
+            <li><b>Baja en un clic:</b> cada correo incluye un enlace directo para cancelar la suscripción.</li>
           </ul>
-          <p>Mientras tanto, podés explorar todo el archivo en <Link href="/informes">Informes</Link> o conocer cómo apoyarnos en <Link href="/apoyar">Apoyar</Link>.</p>
+          <p>Mientras tanto, podés recorrer el archivo en <Link href="/informes">Informes</Link> o ver cómo sostener el proyecto en <Link href="/apoyar">Apoyar</Link>.</p>
         </div>
       </div>
     </>

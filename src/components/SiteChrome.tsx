@@ -15,21 +15,21 @@ export function Header() {
     <header className="site-header">
       <div className="masthead-topstrip">
         <div className="masthead-topstrip-inner">
-          <span>REPÚBLICA ARGENTINA · OBSERVATORIO DE MEDIOS</span>
-          <span>HECHOS · DOCUMENTOS PRIMARIOS · TRAZABILIDAD</span>
+          <span>ARGENTINA · LECTURA CRÍTICA DE NOTICIAS</span>
+          <span>DOCUMENTOS OFICIALES · IA DECLARADA · FUENTES A LA VISTA</span>
           <span>EDICIÓN DIGITAL</span>
         </div>
       </div>
 
       <div className="header-inner">
         <div className="masthead-aside masthead-aside-left" aria-hidden="true">
-          <span className="masthead-aside-label">Criterio editorial</span>
-          <span className="masthead-aside-copy">Sin copia de terceros · Fuente primaria verificada</span>
+          <span className="masthead-aside-label">Cómo se hace</span>
+          <span className="masthead-aside-copy">Hecho por un lector · IA declarada · Fuentes a la vista</span>
         </div>
 
         <Link className="brand" href="/" aria-label="El Irónico, inicio">
           <span className="brand-name">EL IRÓNICO</span>
-          <span className="brand-sub">CRÍTICA PERIODÍSTICA Y CONTRAPESO DOCUMENTAL</span>
+          <span className="brand-sub">Un lector contrasta las noticias con los documentos</span>
         </Link>
 
         <div className="masthead-aside masthead-aside-right">
@@ -67,7 +67,8 @@ export function Footer() {
             Preguntar qué queda afuera.
           </p>
           <span className="footer-note">
-            Publicación independiente de crítica periodística y trazabilidad documental de encuadres mediáticos.
+            Hecho por una persona con ayuda de inteligencia artificial.{' '}
+            <Link href="/metodologia">Cómo lo hago</Link>.
           </span>
         </div>
         <div className="footer-col">
@@ -92,8 +93,8 @@ export function Footer() {
         </div>
       </div>
       <div className="footer-bottom">
-        <small>El Irónico · Crítica periodística y trazabilidad de fuentes.</small>
-        <small>Sin republicación automática ni venta de datos personales.</small>
+        <small>El Irónico · Lectura crítica de las noticias, con las fuentes a la vista.</small>
+        <small>Sin republicación de artículos ajenos ni venta de datos personales.</small>
       </div>
     </footer>
   );

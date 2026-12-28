@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'Apoyar',
-  description: 'Contribuí al sostenimiento editorial de El Irónico mediante la pasarela oficial de Google.',
+  description: 'Cómo podés apoyar El Irónico con un aporte voluntario a través de Google.',
 };
 
 export default function ApoyarPage() {
@@ -20,32 +20,32 @@ export default function ApoyarPage() {
       <BreadcrumbJsonLd items={[{ name: 'Inicio', path: '/' }, { name: 'Apoyar', path: '/apoyar' }]} />
       <div className="page-wrap">
         <PageIntro
-          eyebrow="Sostenimiento independiente"
-          title="Apoyá el análisis con evidencia."
-          lead="El Irónico investiga encuadres mediáticos frente a fuentes primarias verificables. Podés colaborar con una contribución a través de la pasarela oficial de Google Reader Revenue Manager."
+          eyebrow="Apoyo de lectores"
+          title="Bancá este proyecto."
+          lead="El Irónico no tiene pauta oficial ni patrocinios editoriales. Hoy se sostiene con aportes de lectores; si en el futuro hubiera anuncios, estarían marcados y separados del contenido."
         />
 
         <div className="pillars-grid">
           <article className="pillar-card">
             <span className="change-mark">01</span>
-            <h3>Por qué financiar crítica verificable</h3>
-            <p>Contrastar titulares con documentos oficiales, registros públicos y datos trazables requiere tiempo editorial, control previo e infraestructura dedicada.</p>
+            <h3>Para qué sirve tu aporte</h3>
+            <p>Para pagar hosting, dominio y las herramientas —incluida la inteligencia artificial— que uso para leer y contrastar documentos.</p>
           </article>
           <article className="pillar-card">
             <span className="change-mark">02</span>
-            <h3>Independencia editorial</h3>
-            <p>No vendemos cobertura ni aceptamos condicionamientos políticos o corporativos. Ninguna contribución altera la metodología ni el criterio de revisión.</p>
+            <h3>Sin condicionamientos</h3>
+            <p>Aportar no cambia el método ni compra cobertura. Todos los informes siguen abiertos y con las mismas fuentes a la vista.</p>
           </article>
           <article className="pillar-card">
             <span className="change-mark">03</span>
-            <h3>Qué financia tu aporte</h3>
-            <p>Hosting, verificación documental, herramientas de monitoreo de cobertura y mantenimiento del boletín abierto con acceso libre a los informes.</p>
+            <h3>Transparencia si hay anuncios</h3>
+            <p>Hoy la publicidad está desactivada. Si alguna vez activo anuncios, van identificados y separados del texto.</p>
           </article>
         </div>
 
         <section className="support-box" aria-labelledby="support-action-title">
           <div>
-            <p className="template-label">CONTRIBUCIÓN CON GOOGLE</p>
+            <p className="template-label">APORTE CON GOOGLE</p>
             <h2 id="support-action-title">Aportá de forma simple y segura.</h2>
             <p>El pago se procesa directamente a través de la pasarela de Google. El Irónico no solicita ni almacena datos de tu tarjeta.</p>
           </div>
@@ -55,7 +55,7 @@ export default function ApoyarPage() {
         </section>
 
         <p className="small-note">
-          ¿Querés conocer primero cómo trabajamos cada informe? <Link className="text-link" href="/metodologia">Leer metodología completa <span aria-hidden="true">→</span></Link>
+          ¿Querés ver primero cómo trabajo? <Link className="text-link" href="/metodologia">Cómo lo hago <span aria-hidden="true">→</span></Link>
         </p>
       </div>
     </>

@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { ContrastBadge } from '@/components/ContrastBadge';
 import { BreadcrumbJsonLd } from '@/components/StructuredData';
 import { PageIntro } from '@/components/SiteChrome';
 import {
@@ -16,7 +17,7 @@ export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'Informes',
-  description: 'Explorá el archivo de informes y notas breves de crítica periodística publicados en El Irónico.',
+  description: 'Archivo de informes y notas breves donde comparo noticias con documentos oficiales y muestro todas las fuentes.',
 };
 
 export default async function ReportsPage() {
@@ -26,7 +27,7 @@ export default async function ReportsPage() {
   return <>
     <BreadcrumbJsonLd items={[{ name: 'Inicio', path: '/' }, { name: 'Informes', path: '/informes' }]} />
     <div className="page-wrap">
-      <PageIntro eyebrow="Hemeroteca · Archivo editorial" title="Archivo de informes." lead="Cada informe y nota breve contrasta afirmaciones publicadas frente a documentación oficial, citas breves y fuentes enlazadas." />
+      <PageIntro eyebrow="Archivo" title="Archivo de informes." lead="Cada informe y nota breve compara afirmaciones publicadas con documentos oficiales, citas breves y todas las fuentes enlazadas." />
       {featured ? (() => {
         const featuredParts = partitionReportSources(featured.sources);
         const featuredVerified = hasVerifiedPrimarySources(featured) && hasVerifiedHumanReview(featured);
@@ -38,7 +39,10 @@ export default async function ReportsPage() {
         <div className="archive-stack">
           <article className="report-list-card report-featured-card">
             <div className="lead-story-meta">
-              <span className="lead-badge">{featured.formato === 'nota_breve' ? 'Nota breve' : (featuredVerified ? 'Informe verificado' : 'Informe')}</span>
+              <ContrastBadge
+                verified={featuredVerified}
+                fallbackLabel={featured.formato === 'nota_breve' ? 'Nota breve' : 'Informe'}
+              />
               <span>{formatReportDate(featured.publishedAt)} · {readingMinutes(featured.wordCount)} min de lectura · {featuredSourcesLabel}</span>
             </div>
             <h2><Link href={`/informes/${featured.slug}`}>{featured.title}</Link></h2>
@@ -50,15 +54,21 @@ export default async function ReportsPage() {
             <section className="reports-grid" aria-label="Informes anteriores">
               {rest.map((report) => {
                 const parts = partitionReportSources(report.sources);
+                const reportVerified = hasVerifiedPrimarySources(report) && hasVerifiedHumanReview(report);
                 const label = [
                   parts.primarySources.length > 0 ? `${parts.primarySources.length} ${parts.primarySources.length === 1 ? 'fuente primaria' : 'fuentes primarias'}` : null,
                   parts.coverageSources.length > 0 ? `${parts.coverageSources.length} cobertura` : null,
                 ].filter(Boolean).join(' · ') || 'Sin fuentes adjuntas';
                 return (
                 <article className="report-list-card" key={report.id}>
-                  <p className="eyebrow">
-                    {report.formato === 'nota_breve' ? 'Nota breve' : 'Informe'} · {formatReportDate(report.publishedAt)} · {readingMinutes(report.wordCount)} min
-                  </p>
+                  <div className="lead-story-meta">
+                    <ContrastBadge
+                      verified={reportVerified}
+                      compact
+                      fallbackLabel={report.formato === 'nota_breve' ? 'Nota breve · Contraste con documentos' : 'Informe · Contraste con documentos'}
+                    />
+                    <span>{formatReportDate(report.publishedAt)} · {readingMinutes(report.wordCount)} min</span>
+                  </div>
                   <h3><Link href={`/informes/${report.slug}`}>{report.title}</Link></h3>
                   <p>{report.bajada || reportExcerpt(report.reportText)}</p>
                   <div className="report-card-foot">
@@ -77,7 +87,7 @@ export default async function ReportsPage() {
           <b>Aún no hay informes publicados.</b> Todavía no hay piezas disponibles en el archivo público.
         </div>
       )}
-      <p className="small-note"><Link className="text-link" href="/metodologia">Conocer la metodología de análisis <span aria-hidden="true">→</span></Link></p>
+      <p className="small-note"><Link className="text-link" href="/metodologia">Ver cómo lo hago <span aria-hidden="true">→</span></Link></p>
     </div>
   </>;
 }

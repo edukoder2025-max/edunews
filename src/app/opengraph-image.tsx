@@ -1,7 +1,7 @@
 import { ImageResponse } from 'next/og';
 
 export const runtime = 'edge';
-export const alt = 'El Irónico — leer también cómo se cuenta';
+export const alt = 'El Irónico — lectura crítica de las noticias';
 export const size = { width: 1200, height: 630 };
 export const contentType = 'image/png';
 
@@ -17,10 +17,10 @@ export default function OpenGraphImage() {
           <span>Leer también</span>
           <span>cómo se cuenta.</span>
         </div>
-        <div style={{ display: 'flex', fontSize: 25, color: '#6c6860' }}>Crítica periodística y análisis de encuadres</div>
+        <div style={{ display: 'flex', fontSize: 25, color: '#6c6860' }}>Un lector contrasta noticias con documentos oficiales</div>
       </div>
       <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '2px solid #dbd5c8', paddingTop: 20, fontSize: 16, letterSpacing: 3 }}>
-        <span>CRÍTICA PERIODÍSTICA</span>
+        <span>LECTURA DE CONTRASTE · IA DECLARADA</span>
         <span>ELIRONICO.COM</span>
       </div>
     </div>,

@@ -9,10 +9,10 @@ import robots from '../src/app/robots';
 const root = process.cwd();
 const read = (path: string) => readFile(join(root, path), 'utf8');
 
-test('homepage has eight editorial sections, dynamic published reports support, and an active newsletter form', async () => {
+test('homepage has nine editorial sections, dynamic published reports support, and an active newsletter form', async () => {
   const home = await read('src/app/page.tsx');
-  assert.equal((home.match(/<section\b/g) || []).length, 8);
-  for (const label of ['Hero', 'Exaggerated headline', 'Report', 'Latest compare', 'Weekly top five', 'Three latest changes', 'Newsletter', 'How measured']) {
+  assert.equal((home.match(/<section\b/g) || []).length, 9);
+  for (const label of ['Hero', 'Editorial principle', 'Report', 'Latest compare', 'Qué es / Qué no es', 'Five critical questions', 'Transparency pillars', 'Newsletter', 'How I work']) {
     assert.ok(home.includes(label), `missing home block: ${label}`);
   }
   assert.match(home, /listPublishedInformes/);
@@ -133,7 +133,7 @@ test('advertising is hard-disabled with a reserved slot and honest contrast noti
   assert.match(ads, /ADS_ENABLED = false/);
   assert.match(home, /Espacio publicitario reservado/);
   assert.match(css, /\.ad-slot\s*\{[^}]*height:\s*90px/s);
-  assert.match(home, /no copia ni parafrasea/i);
+  assert.match(home, /no copio ni republico/i);
 });
 
 test('admin PWA manifest points to existing PNG icons with matching dimensions', async () => {

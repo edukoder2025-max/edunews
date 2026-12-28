@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { ContrastBadge } from '@/components/ContrastBadge';
 import { NewsletterSubscribeForm } from '@/components/NewsletterSubscribeForm';
 import { BreadcrumbJsonLd } from '@/components/StructuredData';
 import { ADS_ENABLED } from '@/lib/ads';
@@ -19,17 +20,17 @@ export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   description: buildMetaDescription(
-    'Portada de El Irónico con informes recientes que contrastan coberturas mediáticas frente a documentos verificables.',
+    'Un lector compara lo que dicen las noticias con los documentos oficiales. Con ayuda de inteligencia artificial declarada y todas las fuentes enlazadas.',
     '',
   ),
 };
 
 const criticalQuestions = [
-  { title: '¿Quién habla y quién falta?', detail: 'Identificamos qué voces oficiales o sectoriales dominan el relato y qué actores afectados quedaron sin réplica.' },
-  { title: '¿Qué es dato y qué es interpretación?', detail: 'Separamos hechos documentados en registros públicos de adjetivos, conjeturas o encuadres opinativos.' },
-  { title: '¿Qué contexto le falta a la cifra?', detail: 'Exigimos unidad, período, fuente primaria y base comparativa antes de aceptar un número como concluyente.' },
-  { title: '¿Qué quedó fuera del titular?', detail: 'Contrastamos el impacto del título con las salvedades, límites y matices del documento original.' },
-  { title: '¿Cómo se atribuye cada afirmación?', detail: 'Cada punto relevante debe remitir a una fuente verificable, nunca a trascendidos anónimos sin respaldo.' },
+  { title: '¿Quién habla y quién falta?', detail: 'Identifico qué voces oficiales o sectoriales dominan el relato y qué actores afectados quedaron sin réplica.' },
+  { title: '¿Qué es dato y qué es interpretación?', detail: 'Separo hechos documentados en registros públicos de adjetivos, conjeturas o encuadres opinativos.' },
+  { title: '¿Qué contexto le falta a la cifra?', detail: 'Busco unidad, período, fuente primaria y base comparativa antes de aceptar un número como concluyente.' },
+  { title: '¿Qué quedó fuera del titular?', detail: 'Contrasto el impacto del título con las salvedades, límites y matices del documento original.' },
+  { title: '¿Cómo se atribuye cada afirmación?', detail: 'Cada punto relevante tiene que remitir a un documento consultable, nunca a trascendidos anónimos sin respaldo.' },
 ];
 
 export default async function HomePage() {
@@ -46,19 +47,24 @@ export default async function HomePage() {
   return <>
     <BreadcrumbJsonLd items={[{ name: 'Inicio', path: '/' }]} />
     <div className="edition-bar">
-      <span>{lead ? (leadVerified ? 'PRIMERA PLANA · FUENTES PRIMARIAS VERIFICADAS' : 'EDICIÓN DIGITAL · INFORMES PUBLICADOS') : 'EDICIÓN EN PREPARACIÓN · SIN INFORMES PUBLICADOS'}</span>
+      <span>{lead ? (leadVerified ? 'CONTRASTADO CON FUENTES PRIMARIAS · IA DECLARADA' : 'EDICIÓN DIGITAL · INFORMES PUBLICADOS') : 'EDICIÓN EN PREPARACIÓN · SIN INFORMES PUBLICADOS'}</span>
       <span>{reports.length > 0 ? `${reports.length} ${reports.length === 1 ? 'INFORME EN PORTADA' : 'INFORMES EN PORTADA'}` : 'ARCHIVO EDITORIAL'}</span>
     </div>
 
     {/* 1. Hero */}
     <section className="home-hero" aria-labelledby="home-title">
       <div className="hero-copy">
-        <p className="eyebrow">Primera plana · Periodismo de contraste</p>
+        <p className="eyebrow">Lectura de contraste</p>
         <h1 id="home-title">Mirar cómo se <em>cuenta</em> la noticia.</h1>
-        <p className="hero-lead">No alcanza con preguntar qué ocurrió. Examinamos qué documentos sostienen cada afirmación, qué encuadres eligen los medios y qué información clave quedó fuera de cuadro.</p>
+        <p className="hero-lead">Soy un lector, no un periodista. Comparo lo que dicen las noticias con los documentos oficiales —decretos, resoluciones, estadísticas— y muestro todo lo que miré para que lo compruebes vos.</p>
+        <ul className="hero-chips" aria-label="Cómo se hace El Irónico">
+          <li>Hecho por un lector</li>
+          <li>Con ayuda de IA, a la vista</li>
+          <li>Fuentes enlazadas</li>
+        </ul>
         <div className="hero-actions">
           <Link className="button button-dark" href="/informes">Explorar informes <span aria-hidden="true">→</span></Link>
-          <Link className="button button-outline" href="/metodologia">Cómo verificamos</Link>
+          <Link className="button button-outline" href="/metodologia">Cómo lo hago</Link>
         </div>
 
         {frontIndexItems.length > 0 && (
@@ -67,7 +73,7 @@ export default async function HomePage() {
             <ul className="front-briefs-list">
               {frontIndexItems.map((brief) => {
                 const briefParts = partitionReportSources(brief.sources);
-                const outletName = briefParts.coverageSources[0]?.outlet || 'Cobertura auditada';
+                const outletName = briefParts.coverageSources[0]?.outlet || 'Contraste con documentos';
                 return (
                   <li key={brief.id}>
                     <span className="front-brief-kicker">
@@ -85,7 +91,10 @@ export default async function HomePage() {
       {lead ? (
         <article className="lead-story-card" aria-label="Último informe publicado">
           <div className="lead-story-meta">
-            <span className="lead-badge">{lead.formato === 'nota_breve' ? 'Nota breve' : (leadVerified ? 'Informe verificado' : 'Informe')}</span>
+            <ContrastBadge
+              verified={leadVerified}
+              fallbackLabel={lead.formato === 'nota_breve' ? 'Nota breve' : 'Informe'}
+            />
             <span>{formatReportDate(lead.publishedAt)} · {readingMinutes(lead.wordCount)} min</span>
           </div>
           <h2><Link href={`/informes/${lead.slug}`}>{lead.title}</Link></h2>
@@ -93,7 +102,7 @@ export default async function HomePage() {
           <div className="lead-sources-ledger">
             {leadPrimary.length > 0 && (
               <div className="lead-sources">
-                <span>{leadPrimary.length} {leadPrimary.length === 1 ? 'fuente primaria verificada' : 'fuentes primarias verificadas'}:</span>
+                <span>{leadPrimary.length} {leadPrimary.length === 1 ? 'fuente primaria consultada' : 'fuentes primarias consultadas'}:</span>
                 <small>{leadPrimary.map((source) => source.outlet).join(' · ')}</small>
               </div>
             )}
@@ -110,27 +119,27 @@ export default async function HomePage() {
         <aside className="lead-story-card lead-story-empty" aria-label="Estado editorial">
           <div className="lead-story-meta">
             <span className="lead-badge">Archivo en curso</span>
-            <span>Control editorial previo</span>
+            <span>Revisión personal previa</span>
           </div>
-          <h2>Primero, evidencia verificable. Después, portada.</h2>
-          <p className="lead-story-standfirst">Aún no hay informes publicados en esta edición. Cada pieza pasa por verificación documental y control editorial previo antes de mostrarse al público.</p>
-          <Link className="text-link" href="/metodologia">Leer criterios editoriales <span aria-hidden="true">→</span></Link>
+          <h2>Primero, el documento a la vista. Después, portada.</h2>
+          <p className="lead-story-standfirst">Aún no hay informes publicados en esta edición. Cada pieza se contrasta con documentos oficiales y la reviso en persona antes de publicarla.</p>
+          <Link className="text-link" href="/metodologia">Ver cómo lo hago <span aria-hidden="true">→</span></Link>
         </aside>
       )}
     </section>
 
-    {/* 2. Exaggerated headline */}
+    {/* 2. Editorial principle */}
     <section className="statement-block" aria-labelledby="statement-title">
       <p className="eyebrow">Principio editorial</p>
-      <h2 id="statement-title">LA NOTICIA NO TERMINA<br /><span>EN EL TITULAR.</span></h2>
-      <p className="statement-note">Analizamos el encuadre mediático frente a actas, boletines y registros públicos, sin republicar artículos ajenos ni inventar métricas.</p>
+      <h2 id="statement-title">Antes de creerle al titular,<br /><span>mirá el documento.</span></h2>
+      <p className="statement-note">Comparo notas públicas con actas, boletines y registros oficiales. No republico artículos ajenos ni escondo las fuentes.</p>
     </section>
 
     {/* 3. Report */}
     <section className="content-section reports-section" aria-labelledby="report-title">
       <div className="section-heading">
         <div>
-          <p className="eyebrow">{reports.length > 0 ? 'Edición impresa y archivo reciente' : 'Archivo de informes'}</p>
+          <p className="eyebrow">Últimos informes</p>
           <h2 id="report-title">Informes publicados</h2>
         </div>
         <Link className="section-link" href="/informes">Ver archivo completo →</Link>
@@ -140,13 +149,21 @@ export default async function HomePage() {
         <div className="front-reports-grid">
           {(archive.length > 0 ? archive : [lead!]).map((item) => {
             const parts = partitionReportSources(item.sources);
+            const itemVerified = hasVerifiedPrimarySources(item) && hasVerifiedHumanReview(item);
             const partsLabel = [
               parts.primarySources.length > 0 ? `${parts.primarySources.length} ${parts.primarySources.length === 1 ? 'fuente primaria' : 'fuentes primarias'}` : null,
               parts.coverageSources.length > 0 ? `${parts.coverageSources.length} cobertura analizada` : null,
             ].filter(Boolean).join(' · ') || 'Sin fuentes adjuntas';
             return (
               <article className="report-list-card" key={item.id}>
-                <p className="eyebrow">{item.formato === 'nota_breve' ? 'Nota breve' : 'Informe'} · {formatReportDate(item.publishedAt)} · {readingMinutes(item.wordCount)} min</p>
+                <div className="lead-story-meta">
+                  <ContrastBadge
+                    verified={itemVerified}
+                    compact
+                    fallbackLabel={item.formato === 'nota_breve' ? 'Nota breve · Contraste con documentos' : 'Informe · Contraste con documentos'}
+                  />
+                  <span>{formatReportDate(item.publishedAt)} · {readingMinutes(item.wordCount)} min</span>
+                </div>
                 <h3><Link href={`/informes/${item.slug}`}>{item.title}</Link></h3>
                 <p>{item.bajada || reportExcerpt(item.reportText, 190)}</p>
                 <div className="report-card-foot">
@@ -159,7 +176,7 @@ export default async function HomePage() {
         </div>
       ) : (
         <div className="notice-card" role="status">
-          <b>Aún no hay informes publicados.</b> Cuando un análisis supere los controles editoriales y la validación documental, aparecerá listado aquí con sus fuentes originales.
+          <b>Aún no hay informes publicados.</b> Cuando un informe termine de contrastarse con sus documentos y lo apruebe en persona, aparecerá listado aquí con sus fuentes originales.
         </div>
       )}
     </section>
@@ -169,13 +186,13 @@ export default async function HomePage() {
       <div className="section-heading">
         <div>
           <p className="eyebrow">{lead?.comparisonText ? 'Contraste del último informe' : 'Estructura de contraste'}</p>
-          <h2 id="compare-title">Evidencia primaria frente<br />al encuadre público.</h2>
+          <h2 id="compare-title">Documentos oficiales frente<br />al encuadre público.</h2>
         </div>
         <span className="section-index">CONTRASTE</span>
       </div>
       <div className="compare-card">
         <div className="compare-side">
-          <span className="compare-label">FUENTE PRIMARIA VERIFICADA</span>
+          <span className="compare-label">DOCUMENTO CONSULTADO</span>
           <h3>{leadComparePrimary ? leadComparePrimary.outlet : 'Registro oficial o documento base'}</h3>
           <p>{leadComparePrimary ? `Documento consultado: ${leadComparePrimary.tituloCorto || leadComparePrimary.url}. Solo se acreditan los hechos comprobables en la fuente original.` : 'Documentación pública, actas, datos oficiales y resoluciones consultadas directamente antes de redactar.'}</p>
         </div>
@@ -191,15 +208,43 @@ export default async function HomePage() {
             <>
               <span className="compare-label">CONTRASTE DOCUMENTAL</span>
               <h3>{lead ? lead.title : 'Qué enfatiza y qué respalda el documento'}</h3>
-              <p>{lead?.bajada || lead?.comparisonText || 'Examinamos si los titulares y narrativas respetan los límites del documento o extrapolan conclusiones no acreditadas.'}</p>
+              <p>{lead?.bajada || lead?.comparisonText || 'Examino si los titulares y narrativas respetan los límites del documento o extrapolan conclusiones no acreditadas.'}</p>
             </>
           )}
         </div>
       </div>
-      <p className="small-note">El Irónico no copia ni parafrasea notas de terceros; contrasta afirmaciones con fuentes primarias atribuibles.</p>
+      <p className="small-note">No copio ni republico notas de terceros; contrasto afirmaciones con documentos oficiales enlazados.</p>
     </section>
 
-    {/* 5. Weekly top five */}
+    {/* 5. Qué es / Qué no es + Desde dónde miro */}
+    <section className="content-section identity-section" aria-labelledby="identity-title">
+      <div className="section-heading">
+        <div>
+          <p className="eyebrow">Transparencia</p>
+          <h2 id="identity-title">Qué es, qué no es<br />y desde dónde miro.</h2>
+        </div>
+        <Link className="section-link" href="/sobre">Sobre El Irónico →</Link>
+      </div>
+      <div className="identity-grid">
+        <article className="pillar-card">
+          <span className="change-mark">01</span>
+          <h3>Qué es</h3>
+          <p>Una lectura crítica y personal de cómo se cuentan las noticias. Un contraste con documentos oficiales. Un proyecto abierto a correcciones.</p>
+        </article>
+        <article className="pillar-card">
+          <span className="change-mark">02</span>
+          <h3>Qué no es</h3>
+          <p>No es un medio de noticias ni periodismo profesional. No es asesoramiento legal, económico ni médico. No es una verdad cerrada: me puedo equivocar.</p>
+        </article>
+        <article className="pillar-card">
+          <span className="change-mark">03</span>
+          <h3>Desde dónde miro</h3>
+          <p>Tengo una mirada propia y la declaro. Aplico el mismo método a todos los medios y muestro las fuentes para que puedas contradecirme.</p>
+        </article>
+      </div>
+    </section>
+
+    {/* 6. Five critical questions */}
     <section className="content-section top-five" aria-labelledby="top-five-title">
       <div className="section-heading">
         <div>
@@ -219,57 +264,57 @@ export default async function HomePage() {
       </ol>
     </section>
 
-    {/* 6. Three latest changes */}
+    {/* 7. Transparency pillars */}
     <section className="content-section changes-section" aria-labelledby="changes-title">
       <div className="section-heading">
         <div>
           <p className="eyebrow">Estándar de transparencia</p>
           <h2 id="changes-title">Trazabilidad y correcciones<br />a la vista.</h2>
         </div>
-        <Link className="section-link" href="/correcciones">Política de correcciones →</Link>
+        <Link className="section-link" href="/correcciones">Ver Correcciones →</Link>
       </div>
       <div className="pillars-grid">
         <article className="pillar-card">
           <span className="change-mark">01</span>
-          <h3>Fuentes verificables</h3>
-          <p>Cada informe publicado enlaza directamente a las fuentes primarias consultadas y declara explícitamente qué no pudo comprobarse.</p>
+          <h3>Fuentes a la vista</h3>
+          <p>Cada informe publicado enlaza directamente a los documentos oficiales consultados y declara qué no pude comprobar.</p>
         </article>
         <article className="pillar-card">
           <span className="change-mark">02</span>
-          <h3>Control humano obligatorio</h3>
-          <p>Ninguna pieza se publica automáticamente. Todo borrador exige lectura, contraste y aprobación editorial explícita.</p>
+          <h3>Revisión personal antes de publicar</h3>
+          <p>Cada informe lo revisa y lo aprueba una persona antes de publicarse.</p>
         </article>
         <article className="pillar-card">
           <span className="change-mark">03</span>
           <h3>Correcciones visibles</h3>
-          <p>Cuando un informe requiere rectificación o actualización factual, el cambio se documenta de forma transparente.</p>
+          <p>Cuando un informe tiene un error factual, dejo constancia en Correcciones y muestro qué cambió y por qué.</p>
         </article>
       </div>
     </section>
 
-    {/* 7. Newsletter */}
+    {/* 8. Newsletter */}
     <section className="newsletter-band" aria-labelledby="newsletter-title">
       <div>
-        <p className="eyebrow">Newsletter editorial</p>
+        <p className="eyebrow">Newsletter</p>
         <h2 id="newsletter-title">Una lectura que<br />no llega apurada.</h2>
-        <p>Recibí cada informe nuevo con enlace directo a las fuentes consultadas. Solo enviamos correos cuando hay publicaciones nuevas, con baja en un clic.</p>
+        <p>Un correo cuando hay informes nuevos, con las fuentes consultadas. Sin spam, baja en un clic.</p>
       </div>
       <NewsletterSubscribeForm variant="band" />
     </section>
 
-    {/* 8. How measured */}
+    {/* 9. How I work */}
     <section className="content-section measurement-section" aria-labelledby="measurement-title">
       <div className="measurement-intro">
-        <p className="eyebrow">Cómo trabajamos</p>
+        <p className="eyebrow">Cómo trabajo</p>
         <h2 id="measurement-title">Cada lectura<br /><em>deja sus huellas.</em></h2>
-        <p>Una crítica responsable explica qué observa, qué evidencia utilizó y dónde terminan sus conclusiones. No asignamos puntajes arbitrarios ni juzgamos intenciones.</p>
+        <p>Explico qué observo, qué documento consulté y dónde terminan mis conclusiones. Uso inteligencia artificial como ayuda y lo declaro abiertamente.</p>
         <Link className="text-link" href="/metodologia">Leer metodología completa <span aria-hidden="true">→</span></Link>
       </div>
       <div className="measurement-steps">
-        <div><b>01</b><span>Delimitar el tema y consultar la fuente primaria</span></div>
-        <div><b>02</b><span>Separar hechos acreditados, inferencias y límites</span></div>
-        <div><b>03</b><span>Contrastar el encuadre sin reproducir texto ajeno</span></div>
-        <div><b>04</b><span>Revisar en persona antes de publicar o corregir</span></div>
+        <div><b>01</b><span>Elijo una nota con datos que se puedan comprobar.</span></div>
+        <div><b>02</b><span>Busco el documento original y lo leo completo.</span></div>
+        <div><b>03</b><span>La IA me ayuda a leer, calcular y armar un borrador; yo reviso, ajusto y decido.</span></div>
+        <div><b>04</b><span>Publico con las fuentes y las correcciones a la vista.</span></div>
       </div>
       <aside className="ad-slot" aria-label="Espacio publicitario reservado">
         <span>{ADS_ENABLED ? 'Publicidad' : 'Espacio publicitario reservado · anuncios desactivados'}</span>

@@ -35,6 +35,11 @@ import {
 } from '../lib/editorial-validator';
 import { AdminPwa } from './admin-pwa';
 import { AdminPipelineWorkspace } from './admin-pipeline-workspace';
+import {
+  DEFAULT_EDITORIAL_OWNER_NAME,
+  DEFAULT_PUBLIC_CONTACT_EMAIL,
+  INTERNAL_EDITORIAL_NOTICES,
+} from '../lib/seo-config';
 
 type Item = {
   id: string;
@@ -984,7 +989,27 @@ export function AdminWorkspace({ view, itemId }: Props) {
         : searchConsoleConfigured
           ? 'Cuenta de servicio configurada'
           : 'Pendiente de configuración';
-      return <section className="panel admin-settings"><h2>Estado de integraciones</h2><p>Comprobación en vivo de solo lectura sobre la configuración de Preview; los secretos no se muestran ni editan aquí.</p><dl><dt>Autenticación</dt><dd>Sesión verificada; requiere coincidencia exacta con el correo administrador configurado.</dd><dt>Identidad administradora</dt><dd>Se comprueba en servidor contra la identidad verificada y el correo administrador configurado.</dd><dt>Persistencia / auditoría</dt><dd>{persistenceSummary.status}</dd><dt>Publicación</dt><dd>Manual en 1 clic por informe tras superar el validador editorial y de género; sin publicación automática.</dd><dt>Newsletter (Brevo)</dt><dd>{newsletterStatus}</dd><dt>Donaciones (Google)</dt><dd>{donationsStatus}</dd><dt>Google Search Console</dt><dd>{searchConsoleStatus}</dd><dt>RSS / IA automática / push</dt><dd>Desactivados.</dd><dt>Variables requeridas</dt><dd>{secretsConfigured === null ? 'Comprobación pendiente' : requiredVariablesStatus(secretsConfigured)}</dd></dl><p>{persistenceSummary.note}</p><p>{secretsConfigured === null ? REQUIRED_VARIABLES_STATUS_NOTE : requiredVariablesNote(secretsConfigured, persistenceState, runtimeCheck)}</p><div className="admin-actions"><button type="button" className="secondary" disabled={busy} onClick={() => void load()}>Volver a comprobar en vivo</button><button type="button" className="secondary" disabled={busy || newsletterConfigured !== true} onClick={() => void triggerNewsletter('test')}>Enviar correo de prueba</button><button type="button" disabled={busy || newsletterConfigured !== true} onClick={() => void triggerNewsletter('send')}>Enviar boletín ahora</button><button type="button" className="secondary" disabled={busy || searchConsoleConfigured !== true} onClick={() => void runSearchConsole('submit_sitemap')}>Enviar sitemap a Google</button><button type="button" className="secondary" disabled={busy || searchConsoleConfigured !== true} onClick={() => void runSearchConsole('list')}>Ver sitemaps en Google</button></div>{gscSitemaps.length > 0 && <div className="admin-draft-sources" style={{ marginTop: 18 }}><strong>Sitemaps registrados en Google Search Console</strong><ul>{gscSitemaps.map((entry) => <li key={entry.path}>{entry.path}{entry.lastSubmitted ? ` · enviado: ${entry.lastSubmitted}` : ''} · errores: {entry.errors}{gscCanonicalSitemap && entry.path !== gscCanonicalSitemap && <> · <button type="button" className="link-reset" disabled={busy} onClick={() => void runSearchConsole('delete_sitemap', entry.path)}>Quitar</button></>}</li>)}</ul></div>}</section>;
+      return (
+        <>
+          <section className="panel admin-settings"><h2>Estado de integraciones</h2><p>Comprobación en vivo de solo lectura sobre la configuración de Preview; los secretos no se muestran ni editan aquí.</p><dl><dt>Autenticación</dt><dd>Sesión verificada; requiere coincidencia exacta con el correo administrador configurado.</dd><dt>Identidad administradora</dt><dd>Se comprueba en servidor contra la identidad verificada y el correo administrador configurado.</dd><dt>Persistencia / auditoría</dt><dd>{persistenceSummary.status}</dd><dt>Publicación</dt><dd>Manual en 1 clic por informe tras superar el validador editorial y de género; sin publicación automática.</dd><dt>Newsletter (Brevo)</dt><dd>{newsletterStatus}</dd><dt>Donaciones (Google)</dt><dd>{donationsStatus}</dd><dt>Google Search Console</dt><dd>{searchConsoleStatus}</dd><dt>RSS / IA automática / push</dt><dd>Desactivados.</dd><dt>Variables requeridas</dt><dd>{secretsConfigured === null ? 'Comprobación pendiente' : requiredVariablesStatus(secretsConfigured)}</dd></dl><p>{persistenceSummary.note}</p><p>{secretsConfigured === null ? REQUIRED_VARIABLES_STATUS_NOTE : requiredVariablesNote(secretsConfigured, persistenceState, runtimeCheck)}</p><div className="admin-actions"><button type="button" className="secondary" disabled={busy} onClick={() => void load()}>Volver a comprobar en vivo</button><button type="button" className="secondary" disabled={busy || newsletterConfigured !== true} onClick={() => void triggerNewsletter('test')}>Enviar correo de prueba</button><button type="button" disabled={busy || newsletterConfigured !== true} onClick={() => void triggerNewsletter('send')}>Enviar boletín ahora</button><button type="button" className="secondary" disabled={busy || searchConsoleConfigured !== true} onClick={() => void runSearchConsole('submit_sitemap')}>Enviar sitemap a Google</button><button type="button" className="secondary" disabled={busy || searchConsoleConfigured !== true} onClick={() => void runSearchConsole('list')}>Ver sitemaps en Google</button></div>{gscSitemaps.length > 0 && <div className="admin-draft-sources" style={{ marginTop: 18 }}><strong>Sitemaps registrados en Google Search Console</strong><ul>{gscSitemaps.map((entry) => <li key={entry.path}>{entry.path}{entry.lastSubmitted ? ` · enviado: ${entry.lastSubmitted}` : ''} · errores: {entry.errors}{gscCanonicalSitemap && entry.path !== gscCanonicalSitemap && <> · <button type="button" className="link-reset" disabled={busy} onClick={() => void runSearchConsole('delete_sitemap', entry.path)}>Quitar</button></>}</li>)}</ul></div>}</section>
+          <section className="panel admin-settings" style={{ marginTop: 18 }}>
+            <h2>Pendientes del editor (solo visible en /admin)</h2>
+            <p>Estas notas no se muestran en el sitio público. La identidad pública se centraliza en <code>src/lib/seo-config.ts</code>.</p>
+            <dl>
+              <dt>Nombre público configurado</dt>
+              <dd>{DEFAULT_EDITORIAL_OWNER_NAME || '[FALTA CONFIGURAR]'}</dd>
+              <dt>Email público configurado</dt>
+              <dd>{DEFAULT_PUBLIC_CONTACT_EMAIL || '[FALTA CONFIGURAR]'}</dd>
+              {INTERNAL_EDITORIAL_NOTICES.map((notice) => (
+                <div key={notice.id} style={{ display: 'contents' }}>
+                  <dt>{notice.area}</dt>
+                  <dd><strong>{notice.label}</strong> — {notice.detail}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        </>
+      );
     })()}
     <p className="admin-footnote">El contenido de demostración es sintético. El service worker no almacena páginas privadas ni respuestas de API.</p>
   </main>;

@@ -223,7 +223,7 @@ test('Regla 3: reparo de forma o nomenclatura exige comprobar taxonomía oficial
   assert.equal(withTax.hallazgos[0]?.validado_en_codigo, true);
 });
 
-test('Regla 4: si un documento clave no pudo abrirse no se usa "Informe verificado"', async () => {
+test('Regla 4: si un documento clave no pudo abrirse la insignia de contraste permanece desactivada', async () => {
   const reportInacc = parsePublishedInforme({
     id: '11111111-1111-4111-8111-111111111111',
     slug: 'subsidios-sin-anexo',

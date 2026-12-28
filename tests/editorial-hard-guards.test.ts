@@ -304,7 +304,7 @@ test('Punto 6 (3g): superar el 40% de concentración en 30 días avisa y bloquea
   assert.equal(allowed.allowed, true);
 });
 
-test('Punto 6 (4): portada no rotula medios (cobertura_analizada) como fuente primaria verificada, descripciones <= 155 chars y pie condicional', async () => {
+test('Punto 6 (4): portada no rotula medios (cobertura_analizada) como fuente primaria, lógica condicional intacta y descripciones <= 155 chars', async () => {
   const sampleReport = parsePublishedInforme({
     id: '22222222-2222-4222-8222-222222222222',
     slug: 'ejemplo-portada',
@@ -364,6 +364,7 @@ test('Punto 6 (4): portada no rotula medios (cobertura_analizada) como fuente pr
 
   const reportPageSource = await readFile(join(root, 'src/app/informes/[fecha]/page.tsx'), 'utf8');
   assert.match(reportPageSource, /primaryVerified && humanReviewed/);
+  assert.match(reportPageSource, /<ContrastBadge/);
   assert.match(reportPageSource, /robots:\s*\{\s*index:\s*false,\s*follow:\s*false/);
 
   // Meta descriptions <= 155 chars, sin autoelogios y oración completa.
@@ -455,7 +456,6 @@ test('Punto 2 reproducción exacta en servidor: publicar nota breve sin fuente p
 
 test('Punto 4: todas las páginas públicas estáticas tienen descripciones <= 155 caracteres como oración completa y sin autoelogios', async () => {
   const files = [
-    'src/app/layout.tsx',
     'src/app/apoyar/page.tsx',
     'src/app/contacto/page.tsx',
     'src/app/correcciones/page.tsx',
@@ -466,6 +466,10 @@ test('Punto 4: todas las páginas públicas estáticas tienen descripciones <= 1
     'src/app/sobre/page.tsx',
     'src/app/terminos/page.tsx',
   ];
+  const { SITE_META_DESCRIPTION } = await import('../src/lib/seo-config');
+  assert.ok(SITE_META_DESCRIPTION.length <= 155, `layout SITE_META_DESCRIPTION exceeds 155 chars (${SITE_META_DESCRIPTION.length})`);
+  assert.match(SITE_META_DESCRIPTION, /[.!?]$/, 'layout SITE_META_DESCRIPTION must end as complete sentence');
+  assert.doesNotMatch(SITE_META_DESCRIPTION, /an[aá]lisis riguroso/i, 'layout SITE_META_DESCRIPTION must not contain self-praise');
   for (const relPath of files) {
     const src = await readFile(join(root, relPath), 'utf8');
     const matches = [...src.matchAll(/description:\s*'([^']+)'/g)];

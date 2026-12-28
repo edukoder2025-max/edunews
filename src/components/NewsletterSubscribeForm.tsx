@@ -50,7 +50,7 @@ export function NewsletterSubscribeForm({ variant = 'band' }: NewsletterSubscrib
     <form
       className={variant === 'band' ? 'newsletter-form' : 'newsletter-form newsletter-card-form'}
       onSubmit={(event) => void onSubmit(event)}
-      aria-label="Suscripción al newsletter editorial"
+      aria-label="Suscripción al newsletter"
     >
       <label htmlFor={inputId}>Correo electrónico</label>
       <input
@@ -77,7 +77,7 @@ export function NewsletterSubscribeForm({ variant = 'band' }: NewsletterSubscrib
       <button className={variant === 'band' ? 'button button-light' : 'button button-dark'} type="submit" disabled={busy}>
         {busy ? 'Enviando…' : 'Suscribirme'}
       </button>
-      <small>Solo enviamos cuando hay informes nuevos verificados. Baja en un clic en cada correo.</small>
+      <small>Un correo cuando hay informes nuevos, con las fuentes consultadas. Baja en un clic.</small>
       {status && <p className="newsletter-feedback-ok" role="status">{status}</p>}
       {error && <p className="newsletter-feedback-err" role="alert">{error}</p>}
     </form>

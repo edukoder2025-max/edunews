@@ -62,8 +62,8 @@ export function SupportCallout({ publicationId }: { publicationId: string | null
   return (
     <aside className="support-callout" aria-label="Apoyar El Irónico">
       <div className="support-callout-copy">
-        <p className="template-label">SOSTENÉ EL PERIODISMO CRÍTICO</p>
-        <p>Este análisis no tiene pauta oficial ni patrocinios editoriales. Si te resulta útil, podés contribuir mediante Google para sostener la verificación independiente.</p>
+        <p className="template-label">APOYÁ ESTE PROYECTO</p>
+        <p>Sin pauta oficial ni patrocinios editoriales. Si te sirve tener los documentos a mano, podés aportar con Google para sostener el sitio.</p>
       </div>
       <div className="support-callout-actions">
         {publicationId && <GoogleContribution publicationId={publicationId} compact />}

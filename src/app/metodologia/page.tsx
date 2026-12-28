@@ -2,43 +2,79 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { BreadcrumbJsonLd } from '@/components/StructuredData';
 import { PageIntro } from '@/components/SiteChrome';
+import { formatReportDate } from '@/lib/public-reports';
 
 export const metadata: Metadata = {
   title: 'Metodología',
-  description: 'Conocé cómo clasificamos piezas periodísticas, exigimos fuentes primarias y aplicamos revisión humana en El Irónico.',
+  description: 'Cómo comparo noticias con documentos oficiales, qué hace la IA, qué hago yo y qué no garantiza cada etiqueta.',
 };
 
-const steps = [
-  { num: '01', title: 'Validación de lectura y género', body: 'Verificamos que la pieza haya sido leída completa (~150+ palabras útiles, sin paywall ni corte) y la clasificamos en su género y tipo editorial; las piezas de entretenimiento o celebridades solo se auditan ante error factual verificable.' },
-  { num: '02', title: 'Medio analizado vs. fuente primaria', body: 'Nunca confundimos el artículo del medio criticado (cobertura analizada) con una fuente primaria externa. Tanto los informes verificados como las notas breves exigen al menos una fuente primaria externa revisada por una persona real.' },
-  { num: '03', title: 'Nombres concretos, pasajes y cifras', body: 'Nombramos explícitamente a las personas, empresas y organismos involucrados. Toda cita textual tiene hasta 15 palabras con enlace exacto, y toda cifra incluye valor, unidad, período y fuente.' },
-  { num: '04', title: 'Hechos separados de inferencias', body: 'No atribuimos intenciones ocultas ni dictamos condenas morales sin pruebas. Contrastamos qué afirma la cobertura frente a la evidencia y los criterios del género, dejando la ironía únicamente en el cierre sobre el oficio periodístico.' },
-  { num: '05', title: 'Validación y aprobación humana', body: 'Un validador determinista comprueba extensión, género, pasajes, cifras y aperturas no repetidas. La publicación exige además aprobación humana registrada con fecha y firma.' },
-];
+const METHODOLOGY_UPDATED_AT = new Date().toISOString();
 
 export default function MethodPage() {
+  const updatedLabel = formatReportDate(METHODOLOGY_UPDATED_AT);
+
   return <>
     <BreadcrumbJsonLd items={[{ name: 'Inicio', path: '/' }, { name: 'Metodología', path: '/metodologia' }]} />
     <div className="page-wrap">
-      <PageIntro eyebrow="Criterios de trabajo" title="Cómo leemos lo que se publica." lead="La crítica periodística examina decisiones editoriales visibles y las contrasta con evidencia primaria. No adivina intenciones ni reemplaza la cobertura original." />
+      <PageIntro
+        eyebrow="Cómo lo hago"
+        title="Las cartas sobre la mesa."
+        lead="Uso inteligencia artificial como herramienta de trabajo y reviso cada informe en persona antes de publicarlo. Acá explico qué hago, cómo lo hago y qué límites tiene."
+      />
       <div className="method-grid">
-        {steps.map((step) => (
-          <article className="method-card" key={step.num}>
-            <span className="list-number">{step.num}</span>
-            <h2>{step.title}</h2>
-            <p>{step.body}</p>
-          </article>
-        ))}
+        <article className="method-card">
+          <span className="list-number">01</span>
+          <h2>Qué hago</h2>
+          <p>Comparo afirmaciones concretas de las noticias con documentos oficiales y dejo todas las fuentes a la vista para que cualquiera pueda comprobarlas por su cuenta.</p>
+        </article>
+        <article className="method-card">
+          <span className="list-number">02</span>
+          <h2>Qué hace la IA</h2>
+          <p>Me ayuda a leer y resumir documentos oficiales, rehacer cálculos, sugerir posibles hallazgos y preparar borradores de trabajo.</p>
+        </article>
+        <article className="method-card">
+          <span className="list-number">03</span>
+          <h2>Qué hago yo</h2>
+          <p>Elijo la nota, compruebo las fuentes originales, decido qué se afirma, redacto la versión final, apruebo y publico. Ningún informe sale sin mi aprobación previa.</p>
+        </article>
+        <article className="method-card">
+          <span className="list-number">04</span>
+          <h2>Cómo elijo las notas y por qué trato igual a todos los medios</h2>
+          <p>Priorizo notas con cifras, fechas, normas o datos que se puedan comprobar en un documento. Aplico el mismo método a todos los medios y limito la concentración para que ninguno supere el 40 % de los informes publicados en los últimos 30 días.</p>
+        </article>
       </div>
+
       <div className="prose">
-        <h2>Nuestros dos formatos editoriales</h2>
+        <h2 id="que-significa">Qué significan las etiquetas y qué NO garantizan</h2>
         <ul>
-          <li><strong>Informe (7 párrafos, objetivo 500–750 palabras):</strong> contexto, qué dicen los documentos, cómo lo encuadra la cobertura, qué queda afuera, hechos e inferencias, preguntas abiertas y límites, y cierre editorial firmado. Exige al menos una fuente primaria revisada y una cobertura analizada.</li>
-          <li><strong>Nota breve (4 párrafos, objetivo 250–350 palabras):</strong> observación, qué dicen los documentos, qué falta y cierre breve firmado. Exige al menos una fuente primaria revisada.</li>
+          <li>
+            <strong>«Contrastado con fuentes primarias»:</strong> cada dato central se comparó con un documento oficial y una persona revisó el informe. No garantiza que no haya errores: si encontrás uno, avisame.
+          </li>
+          <li>
+            <strong>Fuente primaria:</strong> norma, anexo, fallo judicial, estadística o dato oficial original.
+          </li>
+          <li>
+            <strong>Fuente declarativa:</strong> comunicado o declaración oficial; expresa la versión de una autoridad, pero no reemplaza al documento original.
+          </li>
+          <li>
+            <strong>Cobertura analizada:</strong> la nota del medio que se comenta; nunca cuenta como fuente primaria.
+          </li>
+          <li>
+            <strong>Contexto:</strong> referencia complementaria para ubicar el tema.
+          </li>
         </ul>
-        <p>En ambos formatos quedan fuera del conteo de palabras el titular descriptivo (hasta 90 caracteres), la bajada propia (hasta 35 palabras), la ficha completa de fuentes con fechas de documento y revisión, esta nota metodológica y la firma editorial.</p>
-        <h2>Qué queda fuera de nuestro método</h2>
-        <p>No asignamos puntajes automáticos de «imparcialidad», no realizamos ataques personales contra periodistas ni publicamos acusaciones sin respaldo documental explícito. Cuando la evidencia disponible no alcanza para sostener un punto, lo declaramos como límite abierto.</p>
+
+        <h2>Qué hago con las citas y qué no hago</h2>
+        <p>Uso citas breves (hasta 15 palabras) siempre con enlace al original. No copio ni republico artículos ni imágenes de otros medios.</p>
+
+        <h2>Límites y errores posibles</h2>
+        <p>No salto muros de pago. Si un documento o anexo clave no pudo abrirse o comprobarse, lo declaro en el propio informe y no uso la etiqueta «Contrastado con fuentes primarias».</p>
+
+        <h2>Cómo corrijo</h2>
+        <p>Si encontrás un error factual con respaldo en un documento, escribime desde <Link href="/contacto">Contacto</Link>. Cuando corrijo un informe publicado, muestro el aviso «Corregido el [fecha]» en la propia pieza y dejo el detalle en <Link href="/correcciones">Correcciones</Link>. No prometo registro automático ni plazos fijos de respuesta.</p>
+
+        <p className="small-note"><strong>Última actualización:</strong> {updatedLabel}.</p>
         <p><Link className="text-link" href="/informes">Ver informes publicados <span aria-hidden="true">→</span></Link></p>
       </div>
     </div>

@@ -17,10 +17,10 @@ export default async function ReportOpenGraphImage({ params }: Props) {
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div style={{ display: 'flex', fontSize: 60, fontWeight: 700, lineHeight: 1.05 }}>{label}</div>
-        <div style={{ display: 'flex', fontSize: 25, color: '#6c6860' }}>Crítica periodística y documentación de fuentes</div>
+        <div style={{ display: 'flex', fontSize: 25, color: '#6c6860' }}>Contraste de noticias con documentos oficiales</div>
       </div>
       <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '2px solid #dbd5c8', paddingTop: 20, fontSize: 16, letterSpacing: 3 }}>
-        <span>CRÍTICA PERIODÍSTICA</span>
+        <span>LECTURA DE CONTRASTE</span>
         <span>ELIRONICO.COM</span>
       </div>
     </div>,

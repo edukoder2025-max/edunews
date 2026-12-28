@@ -1684,7 +1684,7 @@ describe('Pipeline de 4 etapas (100% mockeado, sin red real)', () => {
 
     // 6. Resolución de contacto por defecto configurada para /sobre y operaciones (Tareas 3-6 con cliente simulado).
     assert.equal(DEFAULT_EDITORIAL_OWNER_NAME, 'Israel Sarmiento');
-    assert.equal(resolveEditorialContactEmail({}), 'sarmientoisrael118@gmail.com');
+    assert.equal(resolveEditorialContactEmail({}), 'edukoder2025@gmail.com');
 
     const fakeDb = {
       from() {
