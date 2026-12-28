@@ -7,6 +7,22 @@ import { PageIntro } from '@/components/SiteChrome';
 export const metadata: Metadata = {
   title: 'Newsletter',
   description: 'Suscribite para recibir un correo cuando haya informes nuevos en El Irónico, con las fuentes consultadas.',
+  alternates: { canonical: '/newsletter' },
+  openGraph: {
+    type: 'website',
+    locale: 'es_AR',
+    siteName: 'El Irónico',
+    url: '/newsletter',
+    title: 'Newsletter | El Irónico',
+    description: 'Suscribite para recibir un correo cuando haya informes nuevos en El Irónico, con las fuentes consultadas.',
+    images: [{ url: '/opengraph-image', width: 1200, height: 630, alt: 'Newsletter | El Irónico' }],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Newsletter | El Irónico',
+    description: 'Suscribite para recibir un correo cuando haya informes nuevos en El Irónico, con las fuentes consultadas.',
+    images: ['/opengraph-image'],
+  },
 };
 
 export default function NewsletterPage() {

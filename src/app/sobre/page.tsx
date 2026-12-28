@@ -14,6 +14,22 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = {
   title: 'Sobre el proyecto',
   description: 'Quién hace El Irónico, cómo uso inteligencia artificial y cómo contactarme para señalar errores o correcciones.',
+  alternates: { canonical: '/sobre' },
+  openGraph: {
+    type: 'website',
+    locale: 'es_AR',
+    siteName: 'El Irónico',
+    url: '/sobre',
+    title: 'Sobre el proyecto | El Irónico',
+    description: 'Quién hace El Irónico, cómo uso inteligencia artificial y cómo contactarme para señalar errores o correcciones.',
+    images: [{ url: '/opengraph-image', width: 1200, height: 630, alt: 'Sobre el proyecto | El Irónico' }],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Sobre el proyecto | El Irónico',
+    description: 'Quién hace El Irónico, cómo uso inteligencia artificial y cómo contactarme para señalar errores o correcciones.',
+    images: ['/opengraph-image'],
+  },
 };
 
 export default function AboutPage() {

@@ -1,9 +1,9 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { CorrectionsList } from '@/components/CorrectionNotice';
 import { BreadcrumbJsonLd } from '@/components/StructuredData';
 import { PageIntro } from '@/components/SiteChrome';
 import { listPublishedCorrections } from '@/lib/public-corrections';
-import { formatReportDate } from '@/lib/public-reports';
 import { resolveEditorialContactEmail } from '@/lib/seo-config';
 
 export const revalidate = 60;
@@ -11,6 +11,22 @@ export const revalidate = 60;
 export const metadata: Metadata = {
   title: 'Correcciones',
   description: 'Cómo avisarme si encontrás un error en El Irónico y qué información publico en cada corrección.',
+  alternates: { canonical: '/correcciones' },
+  openGraph: {
+    type: 'website',
+    locale: 'es_AR',
+    siteName: 'El Irónico',
+    url: '/correcciones',
+    title: 'Correcciones | El Irónico',
+    description: 'Cómo avisarme si encontrás un error en El Irónico y qué información publico en cada corrección.',
+    images: [{ url: '/opengraph-image', width: 1200, height: 630, alt: 'Correcciones | El Irónico' }],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Correcciones | El Irónico',
+    description: 'Cómo avisarme si encontrás un error en El Irónico y qué información publico en cada corrección.',
+    images: ['/opengraph-image'],
+  },
 };
 
 export default async function CorrectionsPage() {
@@ -40,38 +56,7 @@ export default async function CorrectionsPage() {
         <p>En la página del informe afectado también muestro el aviso «Corregido el [fecha]» cuando la corrección queda publicada acá.</p>
 
         <h2>Registro de correcciones</h2>
-        {corrections.length > 0 ? (
-          <div className="corrections-table-wrap">
-            <table className="corrections-table">
-              <thead>
-                <tr>
-                  <th>Fecha</th>
-                  <th>Informe</th>
-                  <th>Qué cambió y por qué</th>
-                </tr>
-              </thead>
-              <tbody>
-                {corrections.map((item) => (
-                  <tr key={item.id} id={`corr-${item.id}`}>
-                    <td className="correction-date-cell">{formatReportDate(item.fecha)}</td>
-                    <td>
-                      {item.informeSlug ? (
-                        <Link href={`/informes/${item.informeSlug}`}>{item.informeTitulo || item.informeSlug}</Link>
-                      ) : (
-                        <span>{item.informeTitulo || 'Informe'}</span>
-                      )}
-                    </td>
-                    <td>{item.nota}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div className="notice-card" role="status">
-            Todavía no hay correcciones registradas.
-          </div>
-        )}
+        <CorrectionsList corrections={corrections} />
         <p><Link className="text-link" href="/metodologia">Ver cómo lo hago <span aria-hidden="true">→</span></Link></p>
       </div>
     </div>

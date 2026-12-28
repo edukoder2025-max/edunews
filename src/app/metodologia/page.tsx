@@ -7,6 +7,22 @@ import { formatReportDate } from '@/lib/public-reports';
 export const metadata: Metadata = {
   title: 'Metodología',
   description: 'Cómo comparo noticias con documentos oficiales, qué hace la IA, qué hago yo y qué no garantiza cada etiqueta.',
+  alternates: { canonical: '/metodologia' },
+  openGraph: {
+    type: 'website',
+    locale: 'es_AR',
+    siteName: 'El Irónico',
+    url: '/metodologia',
+    title: 'Metodología | El Irónico',
+    description: 'Cómo comparo noticias con documentos oficiales, qué hace la IA, qué hago yo y qué no garantiza cada etiqueta.',
+    images: [{ url: '/opengraph-image', width: 1200, height: 630, alt: 'Metodología | El Irónico' }],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Metodología | El Irónico',
+    description: 'Cómo comparo noticias con documentos oficiales, qué hace la IA, qué hago yo y qué no garantiza cada etiqueta.',
+    images: ['/opengraph-image'],
+  },
 };
 
 const METHODOLOGY_UPDATED_AT = new Date().toISOString();
@@ -69,7 +85,7 @@ export default function MethodPage() {
         <p>Uso citas breves (hasta 15 palabras) siempre con enlace al original. No copio ni republico artículos ni imágenes de otros medios.</p>
 
         <h2>Límites y errores posibles</h2>
-        <p>No salto muros de pago. Si un documento o anexo clave no pudo abrirse o comprobarse, lo declaro en el propio informe y no uso la etiqueta «Contrastado con fuentes primarias».</p>
+        <p>No salto muros de pago. Si no pude comprobar un dato central, lo declaro en el propio informe.</p>
 
         <h2>Cómo corrijo</h2>
         <p>Si encontrás un error factual con respaldo en un documento, escribime desde <Link href="/contacto">Contacto</Link>. Cuando corrijo un informe publicado, muestro el aviso «Corregido el [fecha]» en la propia pieza y dejo el detalle en <Link href="/correcciones">Correcciones</Link>. No prometo registro automático ni plazos fijos de respuesta.</p>

@@ -10,6 +10,22 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = {
   title: 'Apoyar',
   description: 'Cómo podés apoyar El Irónico con un aporte voluntario a través de Google.',
+  alternates: { canonical: '/apoyar' },
+  openGraph: {
+    type: 'website',
+    locale: 'es_AR',
+    siteName: 'El Irónico',
+    url: '/apoyar',
+    title: 'Apoyar | El Irónico',
+    description: 'Cómo podés apoyar El Irónico con un aporte voluntario a través de Google.',
+    images: [{ url: '/opengraph-image', width: 1200, height: 630, alt: 'Apoyar | El Irónico' }],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Apoyar | El Irónico',
+    description: 'Cómo podés apoyar El Irónico con un aporte voluntario a través de Google.',
+    images: ['/opengraph-image'],
+  },
 };
 
 export default function ApoyarPage() {

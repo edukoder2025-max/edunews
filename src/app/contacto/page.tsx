@@ -9,6 +9,22 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = {
   title: 'Contacto',
   description: 'Cómo escribirme para señalar un error, mandar un documento oficial o hacer una consulta sobre El Irónico.',
+  alternates: { canonical: '/contacto' },
+  openGraph: {
+    type: 'website',
+    locale: 'es_AR',
+    siteName: 'El Irónico',
+    url: '/contacto',
+    title: 'Contacto | El Irónico',
+    description: 'Cómo escribirme para señalar un error, mandar un documento oficial o hacer una consulta sobre El Irónico.',
+    images: [{ url: '/opengraph-image', width: 1200, height: 630, alt: 'Contacto | El Irónico' }],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Contacto | El Irónico',
+    description: 'Cómo escribirme para señalar un error, mandar un documento oficial o hacer una consulta sobre El Irónico.',
+    images: ['/opengraph-image'],
+  },
 };
 
 export default function ContactPage() {

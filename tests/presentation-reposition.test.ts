@@ -3,7 +3,10 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { getLatestCorrectionDate } from '../src/lib/public-corrections';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { CorrectionNotice, CorrectionsList } from '../src/components/CorrectionNotice';
+import { getLatestCorrectionDate, type PublicCorrectionItem } from '../src/lib/public-corrections';
 import {
   hasAccessibleKeyDocuments,
   hasVerifiedHumanReview,
@@ -218,4 +221,77 @@ test('Correcciones: getLatestCorrectionDate ordena descendente y devuelve null e
     { id: '3', informeId: 'a', informeSlug: 'uno', informeTitulo: 'Uno', nota: 'Media', fecha: '2026-12-20T08:00:00Z' },
   ]);
   assert.equal(latest, '2026-12-26T15:30:00Z');
+});
+
+test('Correcciones SSR: borrador de prueba renderiza "Corregido el [fecha]" y tabla /correcciones, sin exponerse en DB', async () => {
+  const draftMock: PublicCorrectionItem[] = [
+    {
+      id: 'borrador-prueba-1',
+      informeId: '55555555-5555-4555-8555-555555555555',
+      informeSlug: 'informe-prueba',
+      informeTitulo: 'Informe de prueba (no publicado)',
+      nota: 'Corrección de prueba en borrador: se ajustó una referencia de fecha.',
+      fecha: '2026-12-27T15:00:00Z',
+    },
+  ];
+
+  const noticeHtml = renderToStaticMarkup(createElement(CorrectionNotice, { corrections: draftMock }));
+  assert.match(noticeHtml, /Corregido el 27 de diciembre de 2026/);
+  assert.match(noticeHtml, /href="\/correcciones#corr-borrador-prueba-1"/);
+
+  const listHtml = renderToStaticMarkup(createElement(CorrectionsList, { corrections: draftMock }));
+  assert.match(listHtml, /id="corr-borrador-prueba-1"/);
+  assert.match(listHtml, /27 de diciembre de 2026/);
+  assert.match(listHtml, /href="\/informes\/informe-prueba"/);
+  assert.match(listHtml, /Corrección de prueba en borrador: se ajustó una referencia de fecha\./);
+
+  const emptyNotice = renderToStaticMarkup(createElement(CorrectionNotice, { corrections: [] }));
+  assert.equal(emptyNotice, '');
+  const emptyList = renderToStaticMarkup(createElement(CorrectionsList, { corrections: [] }));
+  assert.match(emptyList, /Todavía no hay correcciones registradas\./);
+
+  // Confirma que la consulta pública filtra exclusivamente correcciones publicadas.
+  const querySrc = await readFile(join(root, 'src/lib/public-corrections.ts'), 'utf8');
+  const publishedFilters = querySrc.match(/\.eq\('estado',\s*'published'\)/g) || [];
+  assert.equal(publishedFilters.length, 2);
+});
+
+test('Metadatos propios y frase de límites en /metodologia', async () => {
+  const pages = [
+    'src/app/metodologia/page.tsx',
+    'src/app/correcciones/page.tsx',
+    'src/app/sobre/page.tsx',
+    'src/app/contacto/page.tsx',
+    'src/app/apoyar/page.tsx',
+    'src/app/newsletter/page.tsx',
+  ];
+  const titles = new Set<string>();
+  const ogTitles = new Set<string>();
+  const descriptions = new Set<string>();
+
+  for (const relPath of pages) {
+    const src = await readFile(join(root, relPath), 'utf8');
+    const titleMatch = src.match(/metadata:\s*Metadata\s*=\s*\{[\s\S]*?title:\s*'([^']+)'/);
+    const descMatch = src.match(/metadata:\s*Metadata\s*=\s*\{[\s\S]*?description:\s*'([^']+)'/);
+    const ogTitleMatch = src.match(/openGraph:\s*\{[\s\S]*?title:\s*'([^']+)'/);
+
+    assert.ok(titleMatch?.[1], `${relPath} debe definir title propio`);
+    assert.ok(descMatch?.[1], `${relPath} debe definir description propia`);
+    assert.ok(ogTitleMatch?.[1], `${relPath} debe definir openGraph.title propio`);
+    assert.ok(descMatch[1].length <= 155, `${relPath} description supera 155 caracteres`);
+    titles.add(titleMatch[1]);
+    descriptions.add(descMatch[1]);
+    ogTitles.add(ogTitleMatch[1]);
+
+    if (relPath === 'src/app/metodologia/page.tsx') {
+      assert.ok(
+        src.includes('Si no pude comprobar un dato central, lo declaro en el propio informe.'),
+        '/metodologia debe contener la frase exacta de Límites y errores posibles',
+      );
+    }
+  }
+
+  assert.equal(titles.size, pages.length);
+  assert.equal(descriptions.size, pages.length);
+  assert.equal(ogTitles.size, pages.length);
 });
