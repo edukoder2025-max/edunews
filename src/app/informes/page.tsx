@@ -18,6 +18,22 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = {
   title: 'Informes',
   description: 'Archivo de informes y notas breves donde comparo noticias con documentos oficiales y muestro todas las fuentes.',
+  alternates: { canonical: '/informes' },
+  openGraph: {
+    type: 'website',
+    locale: 'es_AR',
+    siteName: 'El Irónico',
+    url: '/informes',
+    title: 'Informes | El Irónico',
+    description: 'Archivo de informes y notas breves donde comparo noticias con documentos oficiales y muestro todas las fuentes.',
+    images: [{ url: '/opengraph-image', width: 1200, height: 630, alt: 'Informes | El Irónico' }],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Informes | El Irónico',
+    description: 'Archivo de informes y notas breves donde comparo noticias con documentos oficiales y muestro todas las fuentes.',
+    images: ['/opengraph-image'],
+  },
 };
 
 export default async function ReportsPage() {

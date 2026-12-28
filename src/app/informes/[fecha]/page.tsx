@@ -17,9 +17,11 @@ import {
   hasVerifiedHumanReview,
   hasVerifiedOmissions,
   hasVerifiedPrimarySources,
+  listPublishedInformes,
   partitionReportSources,
   publicGeneroLabel,
   readingMinutes,
+  reportExcerpt,
 } from '@/lib/public-reports';
 import { esNombreRevisorHumano, sourceClassLabel } from '@/lib/editorial-schemas';
 import { resolveEditorialOwnerName } from '@/lib/seo-config';
@@ -86,7 +88,11 @@ export default async function ReportPage({ params }: Props) {
     const generoLabel = publicGeneroLabel(published.genero);
     const piezaLabel = generoPiezaLabel(published.generoPieza);
     const ownerName = resolveEditorialOwnerName();
-    const corrections = await listPublishedCorrectionsForInforme(published.id);
+    const [corrections, recentReports] = await Promise.all([
+      listPublishedCorrectionsForInforme(published.id),
+      listPublishedInformes(6),
+    ]);
+    const relatedReports = recentReports.filter((item) => item.slug !== published.slug).slice(0, 3);
     const latestCorrectionDate = corrections[0]?.fecha;
     const sourceCountLabel = [
       primarySources.length > 0 ? `${primarySources.length} ${primarySources.length === 1 ? 'fuente primaria' : 'fuentes primarias'}` : null,
@@ -241,6 +247,20 @@ export default async function ReportPage({ params }: Props) {
             </p>
           </div>
           <SupportCallout publicationId={getGoogleSwgPublicationId()} />
+          {relatedReports.length > 0 && (
+            <section className="related-reports" aria-label="Otros informes recientes">
+              <h2>Otros informes recientes</h2>
+              <div className="related-reports-grid">
+                {relatedReports.map((item) => (
+                  <article className="related-report-card" key={item.id}>
+                    <p className="eyebrow">{formatReportDate(item.publishedAt)}</p>
+                    <h3><Link href={`/informes/${item.slug}`}>{item.title}</Link></h3>
+                    <p>{item.bajada || reportExcerpt(item.reportText, 120)}</p>
+                  </article>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
         <p className="small-note"><Link className="text-link" href="/informes">← Volver a todos los informes</Link></p>
       </article>

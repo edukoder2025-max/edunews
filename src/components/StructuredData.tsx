@@ -52,7 +52,7 @@ export function DemoArticleJsonLd({ headline, path }: { headline: string; path: 
     mainEntityOfPage: `${siteUrl}${path}`,
     author: { '@type': 'Person', name: ownerName },
     publisher: { '@type': 'Organization', name: 'El Irónico' },
-    image: `${siteUrl}/og-el-ironico.png`,
+    image: `${siteUrl}/opengraph-image`,
   };
   return <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, '\\u003c') }} />;
 }
@@ -78,10 +78,12 @@ export function PublishedArticleJsonLd({
     description,
     datePublished: publishedAt,
     dateModified: modifiedAt ?? publishedAt,
+    inLanguage: 'es-AR',
+    isAccessibleForFree: true,
     mainEntityOfPage: `${siteUrl}${path}`,
     author: { '@type': 'Person', name: ownerName },
     publisher: { '@type': 'Organization', name: 'El Irónico' },
-    image: `${siteUrl}/og-el-ironico.png`,
+    image: `${siteUrl}${path}/opengraph-image`,
   };
   return <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, '\\u003c') }} />;
 }

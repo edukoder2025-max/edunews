@@ -304,3 +304,39 @@ test('Página /correcciones lee en vivo (force-dynamic) y documenta los informes
   assert.match(src, /Comunicación «P» 51247/);
   assert.match(src, /Clint Eastwood en Perfil/);
 });
+
+test('SEO técnico: JSON-LD sin 404, canonicals explícitos, RSS válido y enlazado interno', async () => {
+  const structured = await readFile(join(root, 'src/components/StructuredData.tsx'), 'utf8');
+  assert.doesNotMatch(structured, /og-el-ironico\.png/);
+  assert.match(structured, /\/opengraph-image/);
+  assert.match(structured, /isAccessibleForFree:\s*true/);
+
+  const layout = await readFile(join(root, 'src/app/layout.tsx'), 'utf8');
+  assert.match(layout, /application\/rss\+xml/);
+  assert.match(layout, /\/feed\.xml/);
+
+  for (const relPath of ['src/app/page.tsx', 'src/app/informes/page.tsx', 'src/app/privacidad/page.tsx', 'src/app/terminos/page.tsx']) {
+    const src = await readFile(join(root, relPath), 'utf8');
+    assert.match(src, /canonical:\s*'\/[^']*'/, `${relPath} debe declarar canonical explícito`);
+  }
+
+  const reportPage = await readFile(join(root, 'src/app/informes/[fecha]/page.tsx'), 'utf8');
+  assert.match(reportPage, /Otros informes recientes/);
+
+  const { buildRssFeedXml } = await import('../src/lib/rss-feed');
+  const sampleReport = parsePublishedInforme({
+    id: '66666666-6666-4666-8666-666666666666',
+    slug: 'informe-rss-test',
+    titulo: 'Informe <A> & "B"',
+    bajada: 'Resumen con & y <signos>.',
+    analisis: JSON.stringify({ parrafos: ['Texto de prueba.'] }),
+    publicado_en: '2026-12-27T15:00:00Z',
+    creado_en: '2026-12-27T14:00:00Z',
+  });
+  const xml = buildRssFeedXml([sampleReport]);
+  assert.match(xml, /^<\?xml version="1\.0" encoding="UTF-8"\?>/);
+  assert.match(xml, /<rss version="2\.0"/);
+  assert.match(xml, /<title>Informe &lt;A&gt; &amp; &quot;B&quot;<\/title>/);
+  assert.match(xml, /<description>Resumen con &amp; y &lt;signos&gt;\.<\/description>/);
+  assert.match(xml, /\/informes\/informe-rss-test/);
+});

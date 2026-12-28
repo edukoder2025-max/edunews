@@ -16,6 +16,7 @@ export function generateMetadata(): Metadata {
     metadataBase: new URL(siteUrl),
     title: { default: SITE_TITLE_DEFAULT, template: '%s | El Irónico' },
     description: SITE_META_DESCRIPTION,
+    alternates: { types: { 'application/rss+xml': '/feed.xml' } },
     openGraph: {
       type: 'website', locale: 'es_AR', siteName: 'El Irónico',
       title: SITE_TITLE_DEFAULT,

@@ -13,6 +13,22 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = {
   title: 'Privacidad',
   description: 'Cómo trato tus datos, el newsletter, el correo de contacto, los aportes y el uso de inteligencia artificial en El Irónico.',
+  alternates: { canonical: '/privacidad' },
+  openGraph: {
+    type: 'website',
+    locale: 'es_AR',
+    siteName: 'El Irónico',
+    url: '/privacidad',
+    title: 'Privacidad | El Irónico',
+    description: 'Cómo trato tus datos, el newsletter, el correo de contacto, los aportes y el uso de inteligencia artificial en El Irónico.',
+    images: [{ url: '/opengraph-image', width: 1200, height: 630, alt: 'Privacidad | El Irónico' }],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Privacidad | El Irónico',
+    description: 'Cómo trato tus datos, el newsletter, el correo de contacto, los aportes y el uso de inteligencia artificial en El Irónico.',
+    images: ['/opengraph-image'],
+  },
 };
 
 export default function PrivacyPage() {

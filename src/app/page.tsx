@@ -4,6 +4,7 @@ import { ContrastBadge } from '@/components/ContrastBadge';
 import { NewsletterSubscribeForm } from '@/components/NewsletterSubscribeForm';
 import { BreadcrumbJsonLd } from '@/components/StructuredData';
 import { ADS_ENABLED } from '@/lib/ads';
+import { SITE_META_DESCRIPTION, SITE_TITLE_DEFAULT } from '@/lib/seo-config';
 import {
   buildMetaDescription,
   formatReportDate,
@@ -19,10 +20,17 @@ import {
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
-  description: buildMetaDescription(
-    'Un lector compara lo que dicen las noticias con los documentos oficiales. Con ayuda de inteligencia artificial declarada y todas las fuentes enlazadas.',
-    '',
-  ),
+  description: buildMetaDescription(SITE_META_DESCRIPTION, ''),
+  alternates: { canonical: '/' },
+  openGraph: {
+    type: 'website',
+    locale: 'es_AR',
+    siteName: 'El Irónico',
+    url: '/',
+    title: SITE_TITLE_DEFAULT,
+    description: SITE_META_DESCRIPTION,
+    images: [{ url: '/opengraph-image', width: 1200, height: 630, alt: SITE_TITLE_DEFAULT }],
+  },
 };
 
 const criticalQuestions = [

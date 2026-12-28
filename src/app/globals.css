@@ -1843,3 +1843,43 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
     white-space: normal;
   }
 }
+
+/* Enlazado interno al pie de cada informe */
+.related-reports {
+  margin-top: 32px;
+  padding-top: 24px;
+  border-top: 1px solid var(--rule-light);
+}
+.related-reports h2 {
+  margin: 0 0 14px;
+  font: 700 20px/1.25 var(--serif);
+}
+.related-reports-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.related-report-card {
+  padding: 14px;
+  border: 1px solid var(--rule-light);
+  border-radius: 6px;
+  background: var(--white);
+  display: grid;
+  gap: 6px;
+  align-content: start;
+}
+.related-report-card h3 {
+  margin: 0;
+  font: 700 16px/1.3 var(--serif);
+}
+.related-report-card p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: #4f4b42;
+}
+@media (max-width: 780px) {
+  .related-reports-grid {
+    grid-template-columns: 1fr;
+  }
+}

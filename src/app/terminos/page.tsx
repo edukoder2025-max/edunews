@@ -13,6 +13,22 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = {
   title: 'Términos de uso',
   description: 'Condiciones de uso, atribución de fuentes y alcance de los informes publicados en El Irónico.',
+  alternates: { canonical: '/terminos' },
+  openGraph: {
+    type: 'website',
+    locale: 'es_AR',
+    siteName: 'El Irónico',
+    url: '/terminos',
+    title: 'Términos de uso | El Irónico',
+    description: 'Condiciones de uso, atribución de fuentes y alcance de los informes publicados en El Irónico.',
+    images: [{ url: '/opengraph-image', width: 1200, height: 630, alt: 'Términos de uso | El Irónico' }],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Términos de uso | El Irónico',
+    description: 'Condiciones de uso, atribución de fuentes y alcance de los informes publicados en El Irónico.',
+    images: ['/opengraph-image'],
+  },
 };
 
 export default function TermsPage() {
