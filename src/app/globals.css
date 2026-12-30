@@ -2929,3 +2929,217 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
   .worker-status-grid { grid-template-columns: 1fr 1fr; }
   .worker-cli-grid { grid-template-columns: 1fr; }
 }
+
+/* ==========================================================================
+   Admin Dashboard — capa 2: diseño unificado para el interior del sistema
+   (pestañas, KPIs, listas, detalle de pieza, ajustes, formularios, avisos)
+   ========================================================================== */
+
+.admin-main { display: grid; gap: 18px; align-content: start; }
+.admin-main > * { min-width: 0; }
+
+/* Pestañas segmentadas */
+.admin-main .pipeline-tabs {
+  gap: 4px;
+  padding: 5px;
+  background: #ebe6d8;
+  border: 0;
+  border-radius: 12px;
+  box-shadow: inset 0 1px 2px rgba(24, 22, 16, 0.08);
+}
+.admin-main .pipeline-tabs button {
+  min-height: 40px;
+  border-radius: 9px;
+  color: #5a564b;
+  font-weight: 600;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+.admin-main .pipeline-tabs button:hover { background: rgba(255, 255, 255, 0.65); color: var(--ink); }
+.admin-main .pipeline-tabs button.active {
+  background: #fff;
+  color: var(--ink);
+  border-color: transparent;
+  box-shadow: 0 1px 3px rgba(24, 22, 16, 0.16), 0 0 0 1px #ddd6c4;
+}
+
+/* KPIs */
+.admin-main .hybrid-kpi-grid { gap: 14px; }
+.admin-main .hybrid-kpi {
+  position: relative;
+  padding: 16px 18px;
+  border: 1px solid #e4dfd1;
+  border-left: 1px solid #e4dfd1;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: var(--adm-shadow);
+  overflow: hidden;
+}
+.admin-main .hybrid-kpi::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: #b9b19d;
+}
+.admin-main .hybrid-kpi.kpi-ready::before { background: #1b7a3e; }
+.admin-main .hybrid-kpi.is-active::before { background: var(--adm-accent); }
+.admin-main .hybrid-kpi:hover { border-color: #cfc8b6; box-shadow: 0 6px 18px rgba(24, 22, 16, 0.1); transform: translateY(-1px); }
+.admin-main .hybrid-kpi.is-active { border-color: #1c1a17; box-shadow: 0 6px 18px rgba(24, 22, 16, 0.12); }
+.admin-main .hybrid-kpi strong { font: 700 30px/1.05 var(--serif); letter-spacing: -0.02em; }
+
+/* Bloque hero híbrido y banners */
+.admin-main .hybrid-hero,
+.admin-main .pipeline-banner,
+.admin-main .pipeline-quotas,
+.admin-main .pipeline-form,
+.admin-main .hybrid-cycle-card {
+  background: #fff;
+  border: 1px solid #e4dfd1;
+  border-radius: 14px;
+  padding: 20px 22px;
+  box-shadow: var(--adm-shadow);
+}
+.admin-main .pipeline-quota-card {
+  border-radius: 12px;
+  border: 1px solid #e4dfd1;
+  background: #faf8f2;
+  padding: 12px 14px;
+}
+.admin-main .pipeline-quota-card.warning { background: #fff6e6; border-color: #e6c07a; }
+.admin-main .pipeline-quota-card.exhausted { background: #fdeeeb; border-color: #e3a79b; }
+
+/* Medidores y barras */
+.admin-main .concentration-meter-track,
+.admin-main .pipeline-score-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: #ebe6d8;
+  overflow: hidden;
+}
+.admin-main .concentration-meter-fill,
+.admin-main .pipeline-score-bar span {
+  border-radius: 999px;
+  background: linear-gradient(90deg, #1b7a3e, #3aa862);
+}
+.admin-main .concentration-meter-item.is-warn .concentration-meter-fill { background: linear-gradient(90deg, #c57600, #e5a23a); }
+.admin-main .concentration-meter-item.is-danger .concentration-meter-fill { background: linear-gradient(90deg, #a42312, #d4452a); }
+
+/* Listas y tarjetas de pieza */
+.admin-main .admin-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.admin-main .admin-summary article {
+  background: #fff;
+  border: 1px solid #e4dfd1;
+  border-radius: 14px;
+  padding: 14px 16px;
+  box-shadow: var(--adm-shadow);
+}
+.admin-main .admin-summary strong { font: 700 28px/1.1 var(--serif); }
+.admin-main .admin-list { gap: 12px; }
+.admin-main .admin-item {
+  background: #fff;
+  border: 1px solid #e4dfd1;
+  border-radius: 14px;
+  padding: 16px 18px;
+  box-shadow: var(--adm-shadow);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+.admin-main .admin-item:hover { border-color: #b9b19d; box-shadow: 0 8px 22px rgba(24, 22, 16, 0.1); transform: translateY(-1px); }
+.admin-main .admin-item h3 { font: 700 18px/1.3 var(--serif); }
+.admin-main .admin-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #f1ede1;
+  border: 1px solid #ddd6c4;
+  font: 600 11.5px/1.3 var(--sans);
+}
+
+/* Desplegables */
+.admin-main .pipeline-details {
+  background: #faf8f2;
+  border: 1px solid #e4dfd1;
+  border-radius: 12px;
+  padding: 12px 16px;
+}
+.admin-main .pipeline-details[open] { background: #fff; box-shadow: var(--adm-shadow); }
+.admin-main .pipeline-details summary { font-weight: 700; }
+
+/* Formularios (campos del pipeline) */
+.admin-main .pipeline-field label { color: #5a564b; }
+.admin-main .pipeline-field input,
+.admin-main .pipeline-field select,
+.admin-main .pipeline-field textarea {
+  border: 1px solid #d6cfbd;
+  border-radius: 10px;
+  background: #fffefb;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.admin-main .pipeline-field input:focus,
+.admin-main .pipeline-field select:focus,
+.admin-main .pipeline-field textarea:focus {
+  outline: none;
+  border-color: var(--adm-accent);
+  box-shadow: 0 0 0 3px rgba(184, 51, 26, 0.14);
+}
+
+/* Avisos de validación y checklists */
+.admin-main .validator-panel { border-radius: 12px; padding: 14px 16px; }
+.admin-main .editor-checklist,
+.admin-main .pipeline-notes-box,
+.admin-main .pipeline-decision-box,
+.admin-main .pipeline-audit-box {
+  background: #faf8f2;
+  border: 1px solid #e4dfd1;
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+.admin-main .admin-draft-compare { border-radius: 12px; background: #fdf1ee; border-left: 4px solid var(--adm-accent); }
+
+/* Vista de detalle de pieza */
+.admin-main .admin-detail {
+  background: #fff;
+  border: 1px solid #e4dfd1;
+  border-radius: 16px;
+  padding: 24px 26px;
+  box-shadow: var(--adm-shadow);
+  gap: 16px;
+}
+.admin-main .admin-detail > a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: #f4f1e8;
+  border: 1px solid #ddd6c4;
+  color: #1c1a17;
+  text-decoration: none;
+}
+.admin-main .admin-detail > a:hover { background: #ebe6d8; }
+.admin-main .admin-detail h1, .admin-main .admin-detail h2 { font-family: var(--serif); letter-spacing: -0.01em; }
+.admin-main .admin-draft-body { font: 400 16px/1.7 var(--serif); max-width: 72ch; }
+.admin-main .admin-draft-bajada { font: italic 400 17px/1.55 var(--serif); color: #46433c; }
+.admin-main .admin-draft-preview { background: #faf8f2; border: 1px solid #e4dfd1; border-radius: 12px; padding: 16px 18px; }
+.admin-main .admin-edit-form { display: grid; gap: 12px; }
+
+/* Ajustes del sistema */
+.admin-main .admin-settings { background: #fff; border: 1px solid #e4dfd1; border-radius: 16px; padding: 22px 24px; box-shadow: var(--adm-shadow); }
+.admin-main .admin-settings dl { border-top: 1px solid #e4dfd1; border-radius: 0; }
+.admin-main .admin-settings dt { border-bottom-color: #efeadc; }
+.admin-main .admin-settings dd { border-bottom-color: #efeadc; }
+
+/* Mensajes de estado */
+.admin-main .admin-error { background: #fdebe7; border: 1px solid #f0c2b9; color: #8a1d0e; border-radius: 12px; padding: 12px 16px; }
+
+@media (max-width: 1023px) {
+  .admin-main .hybrid-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .admin-main .hybrid-hero, .admin-main .pipeline-quotas, .admin-main .pipeline-form, .admin-main .hybrid-cycle-card,
+  .admin-main .admin-detail, .admin-main .admin-settings { padding: 16px; border-radius: 14px; }
+  .admin-main .pipeline-tabs { overflow-x: auto; display: flex; scrollbar-width: none; }
+  .admin-main .pipeline-tabs button { flex: 0 0 auto; padding: 8px 14px; }
+  .admin-main .admin-settings dl { grid-template-columns: 1fr; }
+  .admin-main .admin-settings dt { border-bottom: 0; padding-bottom: 2px; }
+  .admin-main .admin-draft-body { font-size: 15.5px; }
+}
