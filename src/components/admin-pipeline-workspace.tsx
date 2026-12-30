@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { OutletConcentrationSummary } from '../lib/editorial-concentration';
+import { CHECKLIST_EDITOR } from '../lib/editorial-validator';
 
 type PipelineRol = 'ANALISTA' | 'VERIFICADOR' | 'REDACTOR' | 'AUDITOR';
 
@@ -309,19 +310,148 @@ function buildAntigravityPrompt(snap: ExecutionSnapshot): string {
     .join('\n');
 }
 
-export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Promise<void> | void }) {
+export type AdminSection = 'aprobaciones' | 'taller' | 'antigravity' | 'salud' | 'publicados' | 'settings';
+
+export interface AdminPipelineWorkspaceProps {
+  activeSection?: AdminSection;
+  onSectionChange?: (section: AdminSection) => void;
+  onCountsUpdate?: (counts: {
+    candidatas: number;
+    cola: number;
+    revision: number;
+    operaciones: number;
+    publicados: number;
+    archivados: number;
+    hasConcentrationWarning: boolean;
+  }) => void;
+  onPublished?: () => Promise<void> | void;
+}
+
+export const SCHEDULED_TASKS_INFO = [
+  {
+    id: 'T1',
+    nombre: 'Tarea 1 · Radar Diario',
+    horario: 'Lun a Sáb 06:00 ART',
+    frecuencia: 'Diaria (madrugada)',
+    objetivo: 'Releva medios curados y genera 0–5 candidatas con documento oficial',
+    comando: 'npx tsx scripts/antigravity-queue.ts radar',
+  },
+  {
+    id: 'T2',
+    nombre: 'Tarea 2 · Redacción y Verificación',
+    horario: '10:00 y 16:00 ART',
+    frecuencia: 'A demanda / 2x día',
+    objetivo: 'Procesa piezas en aprobada_por_humano y redacta borrador estructurado',
+    comando: 'npx tsx scripts/antigravity-queue.ts run <id>',
+  },
+  {
+    id: 'T3',
+    nombre: 'Tarea 3 · Salud del Sitio Web',
+    horario: 'Lun a Vie 07:30 ART',
+    frecuencia: 'Días hábiles',
+    objetivo: 'Auditoría de solo lectura sobre rutas, metadatos y sitemaps',
+    comando: 'npx tsx scripts/antigravity-queue.ts site_health',
+  },
+  {
+    id: 'T4',
+    nombre: 'Tarea 4 · Vigía de Correcciones',
+    horario: 'Mié y Sáb 14:00 ART',
+    frecuencia: '2 veces / semana',
+    objetivo: 'Audita fe de erratas y evalúa regla de bajada automática a 1/día',
+    comando: 'npx tsx scripts/antigravity-queue.ts vigia',
+  },
+  {
+    id: 'T5',
+    nombre: 'Tarea 5 · Equilibrio Semanal',
+    horario: 'Domingos 18:00 ART',
+    frecuencia: 'Semanal (Fase 16)',
+    objetivo: 'Calcula métricas 4 semanas, sesgo de selección y ritmo vigente',
+    comando: 'npx tsx scripts/antigravity-queue.ts balance',
+  },
+  {
+    id: 'T6',
+    nombre: 'Tarea 6 · Resumen Semanal',
+    horario: 'Domingos 19:30 ART',
+    frecuencia: 'Semanal',
+    objetivo: 'Genera borrador de resumen semanal para revisión humana',
+    comando: 'npx tsx scripts/antigravity-queue.ts weekly_draft',
+  },
+];
+
+export const CLI_CHEAT_SHEET = [
+  {
+    key: 'list',
+    label: 'Listar cola y estado',
+    cmd: 'npx tsx scripts/antigravity-queue.ts list',
+    desc: 'Muestra todas las ejecuciones, etapas y conteos actuales.',
+  },
+  {
+    key: 'radar',
+    label: 'Tarea 1 · Radar Diario',
+    cmd: 'npx tsx scripts/antigravity-queue.ts radar',
+    desc: 'Releva medios curados y carga candidatas con documento oficial.',
+  },
+  {
+    key: 'show',
+    label: 'Inspeccionar encargo',
+    cmd: 'npx tsx scripts/antigravity-queue.ts show <id>',
+    desc: 'Descarga detalles completos, fuentes, citas y libro de evidencias.',
+  },
+  {
+    key: 'balance',
+    label: 'Tarea 5 · Equilibrio y Métricas',
+    cmd: 'npx tsx scripts/antigravity-queue.ts balance',
+    desc: 'Calcula métricas semanales (Fase 16) y guarda en editorial_operaciones.',
+  },
+  {
+    key: 'site_health',
+    label: 'Tarea 3 · Salud del sitio',
+    cmd: 'npx tsx scripts/antigravity-queue.ts site_health',
+    desc: 'Auditoría de solo lectura sobre rutas, metadatos y sitemaps.',
+  },
+  {
+    key: 'vigia',
+    label: 'Tarea 4 · Vigía correcciones',
+    cmd: 'npx tsx scripts/antigravity-queue.ts vigia',
+    desc: 'Monitorea correcciones, erratas y regla de desaceleración.',
+  },
+  {
+    key: 'submit',
+    label: 'Enviar entrega del Redactor',
+    cmd: 'npx tsx scripts/antigravity-queue.ts submit payload.json',
+    desc: 'Valida las 14 pruebas de robustez y pasa a pendiente_humano.',
+  },
+];
+
+export function AdminPipelineWorkspace({
+  activeSection,
+  onSectionChange,
+  onCountsUpdate,
+  onPublished,
+}: AdminPipelineWorkspaceProps = {}) {
   const [data, setData] = useState<PipelineDashboardPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [activeTab, setActiveTab] = useState<'candidatas' | 'cola' | 'revision' | 'archivados' | 'operaciones' | 'publicados'>('candidatas');
+  const [aprobacionesTab, setAprobacionesTab] = useState<'candidatas' | 'revision'>('candidatas');
+  const [publicadosTab, setPublicadosTab] = useState<'publicados' | 'archivados'>('publicados');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [cliCopied, setCliCopied] = useState<string | null>(null);
   const [showPromptId, setShowPromptId] = useState<string | null>(null);
   const [originFilter, setOriginFilter] = useState<'all' | 'radar_diario' | 'manual'>('all');
   const [inlineObsById, setInlineObsById] = useState<Record<string, string>>({});
   const [missingSourceUrlById, setMissingSourceUrlById] = useState<Record<string, string>>({});
   const [missingSourceOrgById, setMissingSourceOrgById] = useState<Record<string, string>>({});
+
+  function copyCli(cmd: string, key: string) {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      void navigator.clipboard.writeText(cmd);
+      setCliCopied(key);
+      setTimeout(() => setCliCopied((prev) => (prev === key ? null : prev)), 2500);
+    }
+  }
 
   // Encargo profesional (Etapa 0)
   const [urlPieza, setUrlPieza] = useState('');
@@ -359,12 +489,29 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
           payload.curatedOutlets.some((o) => o.name === prev) ? prev : payload.curatedOutlets[0]!.name,
         );
       }
+      const execs = payload.executions ?? [];
+      const candidatas = execs.filter((s) => CANDIDATE_STATES.has(s.execution.estado) && !s.execution.pausa_clave_rol).length;
+      const cola = execs.filter((s) => QUEUE_STATES.has(s.execution.estado) || Boolean(s.execution.pausa_clave_rol)).length;
+      const revision = execs.filter((s) => READY_STATES.has(s.execution.estado) && !s.execution.pausa_clave_rol).length;
+      const archivados = execs.filter((s) => ARCHIVED_STATES.has(s.execution.estado)).length;
+      const publicados = execs.filter((s) => s.execution.estado === 'publicado').length;
+      const operaciones = (payload.operations ?? []).length;
+      const hasConcentrationWarning = Boolean(payload.concentration?.warnings && payload.concentration.warnings.length > 0);
+      onCountsUpdate?.({
+        candidatas,
+        cola,
+        revision,
+        operaciones,
+        publicados,
+        archivados,
+        hasConcentrationWarning,
+      });
     } catch {
       setErrorMsg('No se pudo conectar con /api/admin/pipeline.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [onCountsUpdate]);
 
   useEffect(() => {
     void loadPipeline();
@@ -930,9 +1077,178 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
   const visibleQueueItems = queueItems.filter(matchesOriginFilter);
   const visibleReadyItems = readyItems.filter(matchesOriginFilter);
 
+  const effectiveTab = activeSection === 'aprobaciones'
+    ? aprobacionesTab
+    : activeSection === 'taller'
+      ? 'cola'
+      : activeSection === 'antigravity'
+        ? 'operaciones'
+        : activeSection === 'salud'
+          ? 'salud'
+          : activeSection === 'publicados'
+            ? publicadosTab
+            : activeTab;
+
+  const sinHallazgosCount = archivedItems.filter((a) => a.execution.estado === 'sin_hallazgos').length;
+  const conHallazgosCount = publishedItems.length + readyItems.length;
+  const totalAnalyzed = sinHallazgosCount + conHallazgosCount;
+  const hallazgosPct = totalAnalyzed > 0 ? Math.round((conHallazgosCount / totalAnalyzed) * 100) : 0;
+  const isSelectionBiasAlert = hallazgosPct > 50;
+
   return (
     <section className="pipeline-shell" aria-label="Panel editorial híbrido">
-      <div className="panel hybrid-hero">
+      {activeSection === 'aprobaciones' && (
+        <div className="admin-section-hero">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <p className="eyebrow" style={{ margin: 0 }}>Mesa de Aprobaciones Humanas · Control Editorial Soberano</p>
+              <h2>{aprobacionesTab === 'candidatas' ? 'Propuestas de Radar (Candidatas)' : 'Cola de Aprobación Humana (Listos para Publicar)'}</h2>
+              <p>
+                {aprobacionesTab === 'candidatas'
+                  ? 'Piezas detectadas y puntuadas por Tarea 1 (Radar Diario). Elegí cuáles pasan al taller de redacción o descartá sin costo.'
+                  : 'Informes con borrador finalizado que superaron controles y auditoría. Revisá el libro de evidencias, verificá la cuarentena de 3h y firmá la publicación.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="secondary refresh-btn"
+              disabled={loading || busy}
+              onClick={() => void loadPipeline()}
+            >
+              {loading ? 'Actualizando…' : '↻ Actualizar'}
+            </button>
+          </div>
+          <div className="admin-subnav-pills" role="tablist">
+            <button
+              type="button"
+              className={aprobacionesTab === 'candidatas' ? 'is-active' : ''}
+              onClick={() => setAprobacionesTab('candidatas')}
+            >
+              <span>📋 Propuestas de Radar</span>
+              <span className="pill-counter">{candidateItems.length}</span>
+            </button>
+            <button
+              type="button"
+              className={aprobacionesTab === 'revision' ? 'is-active' : ''}
+              onClick={() => setAprobacionesTab('revision')}
+            >
+              <span>⚖️ Cola de Aprobación Humana</span>
+              <span className="pill-counter">{readyItems.length}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {activeSection === 'taller' && (
+        <div className="admin-section-hero">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <p className="eyebrow" style={{ margin: 0 }}>Taller de Redacción · Pipeline Híbrido</p>
+              <h2>Encargos y Piezas en Proceso</h2>
+              <p>
+                Cargá nuevos encargos profesionales o procesá piezas aprobadas a través de las 4 etapas del pipeline. Podés copiarlas para resolver en Antigravity Mobile/PC o correr paso a paso en Vercel.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="secondary refresh-btn"
+              disabled={loading || busy}
+              onClick={() => void loadPipeline()}
+            >
+              {loading ? 'Actualizando…' : '↻ Actualizar'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {activeSection === 'antigravity' && (
+        <div className="admin-section-hero">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <p className="eyebrow" style={{ margin: 0 }}>Consola Operativa · Antigravity Worker & Protocolo Maestro</p>
+              <h2>Estado del Worker, Cronograma y Tareas T1–T6</h2>
+              <p>
+                Supervisá la cadencia editorial autónoma (1/día), la regla de desaceleración automática, dispará auditorías manuales en 1 clic y copiá comandos de terminal para operar desde tu equipo.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="secondary refresh-btn"
+              disabled={loading || busy}
+              onClick={() => void loadPipeline()}
+            >
+              {loading ? 'Actualizando…' : '↻ Actualizar'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {activeSection === 'salud' && (
+        <div className="admin-section-hero">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <p className="eyebrow" style={{ margin: 0 }}>Vigía Editorial y Calidad · Control Constitucional</p>
+              <h2>Salud del Sitio y Concentración de Medios</h2>
+              <p>
+                Monitoreo continuo de concentración por medio (límite del 40 % en 30 días), fe de erratas y estado de las rutas públicas.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="secondary refresh-btn"
+              disabled={loading || busy}
+              onClick={() => void loadPipeline()}
+            >
+              {loading ? 'Actualizando…' : '↻ Actualizar'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {activeSection === 'publicados' && (
+        <div className="admin-section-hero">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <p className="eyebrow" style={{ margin: 0 }}>Catálogo Editorial · Transparencia y Archivo</p>
+              <h2>{publicadosTab === 'publicados' ? 'Informes Publicados en Vivo' : 'Archivo Histórico de Salidas Laterales'}</h2>
+              <p>
+                {publicadosTab === 'publicados'
+                  ? 'Informes que pasaron los 14 controles y están visibles para la ciudadanía en /informes.'
+                  : 'Piezas que salieron lateralmente por falta de base primaria, ausencia de hallazgos verificables o exclusión de género.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="secondary refresh-btn"
+              disabled={loading || busy}
+              onClick={() => void loadPipeline()}
+            >
+              {loading ? 'Actualizando…' : '↻ Actualizar'}
+            </button>
+          </div>
+          <div className="admin-subnav-pills" role="tablist">
+            <button
+              type="button"
+              className={publicadosTab === 'publicados' ? 'is-active' : ''}
+              onClick={() => setPublicadosTab('publicados')}
+            >
+              <span>📰 Publicados en Vivo</span>
+              <span className="pill-counter">{publishedItems.length}</span>
+            </button>
+            <button
+              type="button"
+              className={publicadosTab === 'archivados' ? 'is-active' : ''}
+              onClick={() => setPublicadosTab('archivados')}
+            >
+              <span>📦 Salidas Laterales & Descartes</span>
+              <span className="pill-counter">{archivedItems.length}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!activeSection && (
+        <div className="panel hybrid-hero">
         <div className="pipeline-banner-top">
           <div>
             <p className="eyebrow">Consola Operativa · Antigravity + Control Humano</p>
@@ -1082,7 +1398,9 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
           </div>
         </details>
       </div>
+      )}
 
+      {(activeSection === 'taller' || !activeSection) && (
       <form className="panel pipeline-form" onSubmit={(e) => void handleEnqueueHybrid(e)}>
         <div className="hybrid-form-head">
           <div>
@@ -1276,10 +1594,12 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
           </button>
         </div>
       </form>
+      )}
 
       {statusMsg && <p className="admin-status" role="status">{statusMsg}</p>}
       {errorMsg && <p className="admin-error" role="alert">{errorMsg}</p>}
 
+      {!activeSection && (
       <nav className="pipeline-tabs hybrid-tabs-6" aria-label="Bandejas del sistema editorial">
         <button
           type="button"
@@ -1324,10 +1644,278 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
           Publicados ({publishedItems.length})
         </button>
       </nav>
+      )}
+
+      {activeSection === 'antigravity' && (
+        <div className="worker-console-grid">
+          <div className="worker-status-grid">
+            <div className="worker-status-card ok">
+              <span className="worker-status-kicker">Ritmo Vigente · Fase 16</span>
+              <span className="worker-status-value">1 informe / día</span>
+              <p className="worker-status-detail">
+                Publicación estándar. Subida a 2/día (12:00 y 18:00 ART) requiere 0 correcciones en 7 días y confirmación humana. Nunca de madrugada.
+              </p>
+            </div>
+            <div className="worker-status-card ok">
+              <span className="worker-status-kicker">Desaceleración Automática</span>
+              <span className="worker-status-value">Regla Activa</span>
+              <p className="worker-status-detail">
+                Si se registra &gt; 1 corrección o cualquier error de gravedad alta en 7 días, el ritmo baja a 1/día automáticamente.
+              </p>
+            </div>
+            <div className={`worker-status-card ${isSelectionBiasAlert ? 'alert' : 'ok'}`}>
+              <span className="worker-status-kicker">Sesgo de Selección</span>
+              <span className="worker-status-value">{hallazgosPct} % Críticos</span>
+              <p className="worker-status-detail">
+                {isSelectionBiasAlert
+                  ? '⚠️ ALERTA DE SESGO DE SELECCIÓN: > 50 % de las piezas analizadas son críticas. Se exige equilibrar con piezas consistentes.'
+                  : '✓ Proporción equilibrada (≤ 50 % con hallazgos críticos). Muestreo consistente.'}
+              </p>
+            </div>
+            <div className="worker-status-card">
+              <span className="worker-status-kicker">Operaciones Guardadas</span>
+              <span className="worker-status-value">{operations.length} reportes</span>
+              <p className="worker-status-detail">
+                Auditorías T3, T4, T5 y T6 persistidas en Supabase sin modificar publicaciones.
+              </p>
+            </div>
+          </div>
+
+          <div className="panel">
+            <h3 style={{ margin: '0 0 10px', font: '700 18px/1.25 var(--serif)' }}>
+              Cronograma Oficial de Tareas Programadas (Protocolo Maestro)
+            </h3>
+            <div className="worker-cron-table-wrap">
+              <table className="worker-cron-table">
+                <thead>
+                  <tr>
+                    <th>Tarea</th>
+                    <th>Horario (ART)</th>
+                    <th>Frecuencia</th>
+                    <th>Objetivo</th>
+                    <th>Comando CLI</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {SCHEDULED_TASKS_INFO.map((task) => (
+                    <tr key={task.id}>
+                      <td><strong>{task.nombre}</strong></td>
+                      <td><code>{task.horario}</code></td>
+                      <td>{task.frecuencia}</td>
+                      <td>{task.objetivo}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="worker-cli-btn"
+                          onClick={() => copyCli(task.comando, task.id)}
+                        >
+                          {cliCopied === task.id ? '✓ Copiado' : 'Copiar'}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="panel">
+            <h3 style={{ margin: '0 0 6px', font: '700 18px/1.25 var(--serif)' }}>
+              Disparadores Manuales de Operaciones (Tareas T3–T6 en 1 Clic)
+            </h3>
+            <p className="source-meta" style={{ margin: '0 0 12px' }}>
+              Ejecutan auditorías de solo lectura y guardan el resultado en <code>editorial_operaciones</code> para tu revisión humana. No alteran ningún informe público.
+            </p>
+            <div className="admin-actions">
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                onClick={() => void handleRunOperation('site_health')}
+              >
+                Tarea 3 · Salud del sitio
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                onClick={() => void handleRunOperation('vigia')}
+              >
+                Tarea 4 · Vigía de correcciones 30d
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                onClick={() => void handleRunOperation('balance')}
+              >
+                Tarea 5 · Equilibrio y métricas
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                onClick={() => void handleRunOperation('weekly_draft')}
+              >
+                Tarea 6 · Borrador resumen semanal
+              </button>
+            </div>
+          </div>
+
+          <div className="panel">
+            <h3 style={{ margin: '0 0 6px', font: '700 18px/1.25 var(--serif)' }}>
+              Comandos de Terminal para Antigravity Worker (Cheat-Sheet)
+            </h3>
+            <p className="source-meta" style={{ margin: '0 0 12px' }}>
+              Ejecutá estos comandos desde tu terminal o Antigravity Mobile para operar el protocolo maestro sin consumir API de Vercel.
+            </p>
+            <div className="worker-cli-grid">
+              {CLI_CHEAT_SHEET.map((item) => (
+                <div key={item.key} className="worker-cli-block">
+                  <div>
+                    <div style={{ fontSize: 11, color: '#9c978b', textTransform: 'uppercase', marginBottom: 2 }}>{item.label}</div>
+                    <code>{item.cmd}</code>
+                  </div>
+                  <button
+                    type="button"
+                    className="worker-cli-btn"
+                    onClick={() => copyCli(item.cmd, item.key)}
+                  >
+                    {cliCopied === item.key ? '✓ Copiado' : 'Copiar'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <details className="pipeline-details" open={anyQuotaWarning}>
+            <summary>Estado de claves API Gemini en Vercel (solo respaldo directo)</summary>
+            <p className="source-meta">
+              Si usás la cola de Antigravity no consumís estas claves. Se muestran solo por si elegís el botón secundario &ldquo;Ejecutar con API&rdquo;.
+            </p>
+            <div className="pipeline-quota-grid">
+              {(data?.quotas ?? []).map((q) => (
+                <article
+                  key={q.rol}
+                  className={`pipeline-quota-card ${q.exhausted ? 'exhausted' : q.warning ? 'warning' : ''}`}
+                >
+                  <div className="pipeline-quota-head">
+                    <strong>{q.rol}</strong>
+                    <span>{q.usedToday}/{q.dailyLimit} hoy</span>
+                  </div>
+                  <small>{q.model}</small>
+                  <small>{q.configured ? `${q.envVar} OK` : `Falta ${q.envVar}`}</small>
+                </article>
+              ))}
+            </div>
+          </details>
+
+          <div className="panel">
+            <h3 style={{ margin: '0 0 12px', font: '700 18px/1.25 var(--serif)' }}>
+              Registro de Operaciones Guardadas ({operations.length})
+            </h3>
+            {operations.length === 0 ? (
+              <p>No hay reportes operativos guardados todavía.</p>
+            ) : (
+              operations.map((op) => (
+                <article key={op.id} className="panel pipeline-card" style={{ marginBottom: 12 }}>
+                  <div className="admin-pill-row">
+                    <span className="admin-pill formato">{op.tipo}</span>
+                    <span className={`admin-pill ${op.estado === 'aprobado' ? 'approved' : op.estado === 'descartado' ? 'rejected' : 'pending'}`}>
+                      {op.estado}
+                    </span>
+                    <span className="source-meta">{op.creado_en.slice(0, 16).replace('T', ' ')}</span>
+                  </div>
+                  <h4 style={{ margin: '4px 0', font: '700 16px/1.2 var(--serif)' }}>{op.titulo}</h4>
+                  {op.resumen && <p style={{ fontSize: 13.5, margin: '4px 0 8px' }}>{op.resumen}</p>}
+                  <details className="pipeline-details">
+                    <summary>Ver detalle completo JSON</summary>
+                    <pre style={{ overflowX: 'auto', fontSize: 12, margin: 0 }}>{JSON.stringify(op.payload, null, 2)}</pre>
+                  </details>
+                  {op.estado === 'pendiente_humano' && (
+                    <div className="admin-actions" style={{ marginTop: 8 }}>
+                      <button type="button" className="publish" disabled={busy} onClick={() => void handleDecideOperation(op.id, 'aprobado')}>
+                        Marcar revisado ({defaultOwner})
+                      </button>
+                      <button type="button" className="danger" disabled={busy} onClick={() => void handleDecideOperation(op.id, 'descartado')}>
+                        Descartar
+                      </button>
+                    </div>
+                  )}
+                </article>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {activeSection === 'salud' && (
+        <div style={{ display: 'grid', gap: 16 }}>
+          {concentration && (
+            <div className="panel hybrid-concentration-bar">
+              <div className="hybrid-conc-head">
+                <strong>Cupo 30 días por medio · límite {Math.round(concentration.limit * 100)} %</strong>
+                <span>{concentration.totalPublished} publicados en ventana</span>
+              </div>
+              {concentration.warnings.length > 0 && (
+                <p className="pipeline-quota-alert">{concentration.warnings.join(' · ')}</p>
+              )}
+              <div className="concentration-meter-grid">
+                {concentration.outlets.length > 0 ? (
+                  concentration.outlets.map((o) => {
+                    const fillWidth = Math.min(100, Math.round((o.percentage / 40) * 100));
+                    return (
+                      <div
+                        key={o.clave}
+                        className={`concentration-meter-item ${o.exceedsCap ? 'is-danger' : o.wouldExceedIfAdded ? 'is-warn' : ''}`}
+                      >
+                        <div className="concentration-meter-top">
+                          <strong>{o.medio}</strong>
+                          <span>{o.count}/{concentration.totalPublished} ({o.percentage} %)</span>
+                        </div>
+                        <div className="concentration-meter-track" aria-hidden="true">
+                          <div className="concentration-meter-fill" style={{ width: `${fillWidth}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })
+                ) : (
+                  <span className="source-meta">Sin publicaciones en los últimos {concentration.windowDays} días.</span>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="panel">
+            <h3 style={{ margin: '0 0 8px', font: '700 18px/1.25 var(--serif)' }}>Auditoría y Fe de Erratas (Vigía)</h3>
+            <p className="source-meta" style={{ margin: '0 0 12px' }}>
+              El Vigía inspecciona fe de erratas en medios auditados. Si se detecta más de 1 corrección en 7 días o cualquier error con gravedad alta, se dispara la bajada automática a 1 informe/día hasta que el Editor General confirme la subida.
+            </p>
+            <div className="admin-actions">
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                onClick={() => void handleRunOperation('vigia')}
+              >
+                Ejecutar Tarea 4 · Vigía de correcciones ahora
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                onClick={() => void handleRunOperation('site_health')}
+              >
+                Ejecutar Tarea 3 · Salud del sitio ahora
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {loading && <p className="panel">Cargando estado del sistema híbrido…</p>}
 
-      {(activeTab === 'candidatas' || activeTab === 'cola' || activeTab === 'revision') && (
+      {(effectiveTab === 'candidatas' || effectiveTab === 'cola' || effectiveTab === 'revision') && (activeSection === 'aprobaciones' || activeSection === 'taller' || !activeSection) && (
         <div className="hybrid-filter-row" role="group" aria-label="Filtrar por origen">
           <span className="source-meta">Origen:</span>
           <button
@@ -1354,7 +1942,7 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
         </div>
       )}
 
-      {activeTab === 'candidatas' && (
+      {(effectiveTab === 'candidatas') && (activeSection === 'aprobaciones' || !activeSection) && (
         <div className="pipeline-card-list">
           {visibleCandidateItems.length === 0 ? (
             <p className="panel">
@@ -1514,7 +2102,7 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
         </div>
       )}
 
-      {activeTab === 'cola' && (
+      {(effectiveTab === 'cola') && (activeSection === 'taller' || !activeSection) && (
         <div className="pipeline-card-list">
           {visibleQueueItems.length === 0 ? (
             <p className="panel">
@@ -1670,7 +2258,7 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
         </div>
       )}
 
-      {activeTab === 'revision' && (
+      {(effectiveTab === 'revision') && (activeSection === 'aprobaciones' || !activeSection) && (
         <div className="pipeline-card-list">
           {visibleReadyItems.length === 0 ? (
             <p className="panel">
@@ -1797,6 +2385,17 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
                           : `⏳ Cuarentena 3 h hasta ${cuarentenaVenceEn.slice(11, 16)} UTC`}
                       </span>
                     )}
+                  </div>
+
+                  <div
+                    className={`quarantine-strip ${cuarentenaCumplida ? 'ready' : 'active'}`}
+                    role="status"
+                  >
+                    <span>
+                      {cuarentenaCumplida
+                        ? '✓ Cuarentena de 3h superada · Aprobación habilitada para firma humana'
+                        : `⏳ Cuarentena preventiva activa (${cuarentenaVenceEn ? `vence: ${cuarentenaVenceEn.slice(11, 16)} UTC / ART -3` : 'en curso'})`}
+                    </span>
                   </div>
 
                   {ex.motivo_cierre && <p className="admin-error">{ex.motivo_cierre}</p>}
@@ -2061,6 +2660,15 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
                       />
                     </div>
 
+                    <div className="checklist-editor-card">
+                      <strong>Checklist editorial previo a la firma (Protocolo Maestro Fase 14)</strong>
+                      <ol>
+                        {CHECKLIST_EDITOR.map((item, idx) => (
+                          <li key={idx}>{item}</li>
+                        ))}
+                      </ol>
+                    </div>
+
                     <div className="admin-actions">
                       <button
                         type="button"
@@ -2103,7 +2711,7 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
         </div>
       )}
 
-      {activeTab === 'archivados' && (
+      {(effectiveTab === 'archivados') && (activeSection === 'publicados' || !activeSection) && (
         <div className="pipeline-card-list">
           {archivedItems.length === 0 ? (
             <p className="panel">No hay ejecuciones archivadas.</p>
@@ -2136,7 +2744,7 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
         </div>
       )}
 
-      {activeTab === 'operaciones' && (
+      {(effectiveTab === 'operaciones') && !activeSection && (
         <div className="pipeline-card-list">
           <div className="panel">
             <h3>Operaciones editoriales y auditorías (Tareas 3, 4, 5 y 6 · sin modificar publicaciones)</h3>
@@ -2190,7 +2798,7 @@ export function AdminPipelineWorkspace({ onPublished }: { onPublished?: () => Pr
         </div>
       )}
 
-      {activeTab === 'publicados' && (
+      {(effectiveTab === 'publicados') && (activeSection === 'publicados' || !activeSection) && (
         <div className="pipeline-card-list">
           {publishedItems.length === 0 ? (
             <p className="panel">Todavía no hay informes publicados desde el sistema híbrido.</p>

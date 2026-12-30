@@ -34,7 +34,7 @@ import {
   type Formato,
 } from '../lib/editorial-validator';
 import { AdminPwa } from './admin-pwa';
-import { AdminPipelineWorkspace } from './admin-pipeline-workspace';
+import { AdminPipelineWorkspace, type AdminSection } from './admin-pipeline-workspace';
 import {
   DEFAULT_EDITORIAL_OWNER_NAME,
   DEFAULT_PUBLIC_CONTACT_EMAIL,
@@ -291,6 +291,17 @@ export function AdminWorkspace({ view, itemId }: Props) {
   const [editReport, setEditReport] = useState('');
   const [editComparison, setEditComparison] = useState('');
   const [editStructured, setEditStructured] = useState(false);
+  const [activeSection, setActiveSection] = useState<AdminSection>('aprobaciones');
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [pipelineCounts, setPipelineCounts] = useState({
+    candidatas: 0,
+    cola: 0,
+    revision: 0,
+    operaciones: 0,
+    publicados: 0,
+    archivados: 0,
+    hasConcentrationWarning: false,
+  });
   const pending = useMemo(() => items.filter((item) => item.status === 'pending'), [items]);
 
   async function load() {
@@ -544,32 +555,405 @@ export function AdminWorkspace({ view, itemId }: Props) {
     }
   }
 
-  return <main id="contenido" className="admin-shell">
-    <AdminPwa />
-    <header className="admin-top">
-      <div className="admin-top-brand">
-        <div className="admin-desk-tag">
-          <span className="admin-desk-mark" aria-hidden="true">EI</span>
-          <p className="eyebrow">Mesa de Redacción · Modo Híbrido Profesional</p>
+  return (
+    <div className="admin-dashboard">
+      <AdminPwa />
+
+      {/* Desktop Sidebar */}
+      <aside className="admin-sidebar" aria-label="Navegación lateral de redacción">
+        <div className="admin-sidebar-brand">
+          <div className="admin-sidebar-logo">
+            <span className="admin-sidebar-monogram" aria-hidden="true">EI</span>
+            <div className="admin-sidebar-title">
+              <strong>El Irónico</strong>
+              <small>Mesa de Redacción</small>
+            </div>
+          </div>
+          <div className="admin-sidebar-status">
+            <span className="admin-status-dot" aria-hidden="true" />
+            <span>Fase 16 · Israel Sarmiento</span>
+          </div>
         </div>
-        <h1>Control editorial</h1>
-        <p className="lead">Cargá encargos en cola para Antigravity Mobile o PC, auditá cada prueba documental y decidí con tu firma qué se publica.</p>
+
+        <nav className="admin-sidebar-nav" aria-label="Secciones editoriales">
+          <div className="admin-sidebar-group-label">Mesa de Control</div>
+          <button
+            type="button"
+            className={`admin-sidebar-link ${activeSection === 'aprobaciones' && view !== 'detail' && view !== 'settings' ? 'is-active' : ''}`}
+            onClick={() => { setActiveSection('aprobaciones'); if (view !== 'dashboard') window.location.href = '/admin'; }}
+          >
+            <span className="admin-sidebar-link-icon">⚖️</span>
+            <span className="admin-sidebar-link-text">
+              <span>Aprobaciones Humanas</span>
+              <small className="admin-sidebar-link-subtext">Propuestas y listos para firma</small>
+            </span>
+            {(pipelineCounts.candidatas + pipelineCounts.revision > 0) && (
+              <span className={`admin-sidebar-link-badge ${pipelineCounts.revision > 0 ? 'highlight' : ''}`}>
+                {pipelineCounts.revision > 0 ? `${pipelineCounts.revision} listos` : pipelineCounts.candidatas}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className={`admin-sidebar-link ${activeSection === 'taller' && view !== 'detail' && view !== 'settings' ? 'is-active' : ''}`}
+            onClick={() => { setActiveSection('taller'); if (view !== 'dashboard') window.location.href = '/admin'; }}
+          >
+            <span className="admin-sidebar-link-icon">✍️</span>
+            <span className="admin-sidebar-link-text">
+              <span>Taller de Redacción</span>
+              <small className="admin-sidebar-link-subtext">Encargos y piezas en proceso</small>
+            </span>
+            {pipelineCounts.cola > 0 && (
+              <span className="admin-sidebar-link-badge">{pipelineCounts.cola}</span>
+            )}
+          </button>
+
+          <div className="admin-sidebar-group-label" style={{ marginTop: 8 }}>Antigravity & Sistema</div>
+          <button
+            type="button"
+            className={`admin-sidebar-link ${activeSection === 'antigravity' && view !== 'detail' && view !== 'settings' ? 'is-active' : ''}`}
+            onClick={() => { setActiveSection('antigravity'); if (view !== 'dashboard') window.location.href = '/admin'; }}
+          >
+            <span className="admin-sidebar-link-icon">🤖</span>
+            <span className="admin-sidebar-link-text">
+              <span>Consola Antigravity</span>
+              <small className="admin-sidebar-link-subtext">Tareas T1–T6 · Cadencia 1/día</small>
+            </span>
+            <span className="admin-sidebar-link-badge">1/día</span>
+          </button>
+
+          <button
+            type="button"
+            className={`admin-sidebar-link ${activeSection === 'salud' && view !== 'detail' && view !== 'settings' ? 'is-active' : ''}`}
+            onClick={() => { setActiveSection('salud'); if (view !== 'dashboard') window.location.href = '/admin'; }}
+          >
+            <span className="admin-sidebar-link-icon">📊</span>
+            <span className="admin-sidebar-link-text">
+              <span>Salud & Concentración</span>
+              <small className="admin-sidebar-link-subtext">Cupo 30d (≤40%) · Vigía</small>
+            </span>
+            {pipelineCounts.hasConcentrationWarning && (
+              <span className="admin-sidebar-link-badge highlight">ALERTA</span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className={`admin-sidebar-link ${activeSection === 'publicados' && view !== 'detail' && view !== 'settings' ? 'is-active' : ''}`}
+            onClick={() => { setActiveSection('publicados'); if (view !== 'dashboard') window.location.href = '/admin'; }}
+          >
+            <span className="admin-sidebar-link-icon">📰</span>
+            <span className="admin-sidebar-link-text">
+              <span>Catálogo Editorial</span>
+              <small className="admin-sidebar-link-subtext">En vivo y salidas laterales</small>
+            </span>
+            {pipelineCounts.publicados > 0 && (
+              <span className="admin-sidebar-link-badge">{pipelineCounts.publicados}</span>
+            )}
+          </button>
+
+          <div className="admin-sidebar-group-label" style={{ marginTop: 8 }}>Configuración</div>
+          <Link
+            href="/admin/settings"
+            className={`admin-sidebar-link ${view === 'settings' ? 'is-active' : ''}`}
+            onClick={() => setActiveSection('settings')}
+          >
+            <span className="admin-sidebar-link-icon">⚙️</span>
+            <span className="admin-sidebar-link-text">
+              <span>Ajustes del Sistema</span>
+              <small className="admin-sidebar-link-subtext">Brevo · GSC · Persistencia</small>
+            </span>
+          </Link>
+        </nav>
+
+        <div className="admin-sidebar-footer">
+          <div className="admin-sidebar-user">
+            <span className="admin-user-avatar" aria-hidden="true">IS</span>
+            <div className="admin-user-info">
+              <strong>Israel Sarmiento</strong>
+              <small>Editor General</small>
+            </div>
+          </div>
+          <div className="admin-sidebar-external-links">
+            <a href="/" target="_blank" rel="noreferrer noopener">Abrir Portada ↗</a>
+            <a href="/informes" target="_blank" rel="noreferrer noopener">Ver Informes ↗</a>
+          </div>
+        </div>
+      </aside>
+
+      {/* Mobile Sticky Header */}
+      <header className="admin-mobile-header">
+        <button
+          type="button"
+          className="admin-hamburger"
+          aria-label="Abrir menú de navegación lateral"
+          onClick={() => setMobileDrawerOpen(true)}
+        >
+          ☰
+        </button>
+        <div className="admin-mobile-header-title">
+          <span className="admin-desk-mark" style={{ width: 22, height: 22, fontSize: 10 }}>EI</span>
+          <span>El Irónico · {view === 'settings' ? 'Ajustes' : activeSection === 'aprobaciones' ? 'Aprobaciones' : activeSection === 'taller' ? 'Taller' : activeSection === 'antigravity' ? 'Antigravity' : activeSection === 'salud' ? 'Salud' : activeSection === 'publicados' ? 'Publicados' : 'Ajustes'}</span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {pipelineCounts.revision > 0 && (
+            <span className="admin-pill approved" style={{ fontSize: 11, padding: '3px 7px' }}>
+              {pipelineCounts.revision} listos
+            </span>
+          )}
+        </div>
+      </header>
+
+      {/* Mobile Slide-Over Drawer */}
+      <div
+        className={`admin-mobile-drawer ${mobileDrawerOpen ? 'is-open' : ''}`}
+        aria-hidden={!mobileDrawerOpen}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Menú de secciones"
+      >
+        <div
+          className="admin-mobile-backdrop"
+          onClick={() => setMobileDrawerOpen(false)}
+        />
+        <div className="admin-mobile-drawer-content">
+          <div className="admin-mobile-drawer-head">
+            <div className="admin-sidebar-logo">
+              <span className="admin-sidebar-monogram" aria-hidden="true">EI</span>
+              <div className="admin-sidebar-title">
+                <strong>El Irónico</strong>
+                <small>Mesa de Redacción</small>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="admin-drawer-close"
+              aria-label="Cerrar menú"
+              onClick={() => setMobileDrawerOpen(false)}
+            >
+              ✕
+            </button>
+          </div>
+
+          <nav className="admin-sidebar-nav" style={{ padding: '16px 14px' }}>
+            <div className="admin-sidebar-group-label">Mesa de Control</div>
+            <button
+              type="button"
+              className={`admin-sidebar-link ${activeSection === 'aprobaciones' && view !== 'detail' && view !== 'settings' ? 'is-active' : ''}`}
+              onClick={() => { setActiveSection('aprobaciones'); setMobileDrawerOpen(false); if (view !== 'dashboard') window.location.href = '/admin'; }}
+            >
+              <span className="admin-sidebar-link-icon">⚖️</span>
+              <span className="admin-sidebar-link-text">
+                <span>Aprobaciones Humanas</span>
+                <small className="admin-sidebar-link-subtext">Propuestas y listos para firma</small>
+              </span>
+              {(pipelineCounts.candidatas + pipelineCounts.revision > 0) && (
+                <span className={`admin-sidebar-link-badge ${pipelineCounts.revision > 0 ? 'highlight' : ''}`}>
+                  {pipelineCounts.revision > 0 ? `${pipelineCounts.revision} listos` : pipelineCounts.candidatas}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              className={`admin-sidebar-link ${activeSection === 'taller' && view !== 'detail' && view !== 'settings' ? 'is-active' : ''}`}
+              onClick={() => { setActiveSection('taller'); setMobileDrawerOpen(false); if (view !== 'dashboard') window.location.href = '/admin'; }}
+            >
+              <span className="admin-sidebar-link-icon">✍️</span>
+              <span className="admin-sidebar-link-text">
+                <span>Taller de Redacción</span>
+                <small className="admin-sidebar-link-subtext">Encargos y piezas en proceso</small>
+              </span>
+              {pipelineCounts.cola > 0 && (
+                <span className="admin-sidebar-link-badge">{pipelineCounts.cola}</span>
+              )}
+            </button>
+
+            <div className="admin-sidebar-group-label" style={{ marginTop: 8 }}>Antigravity & Sistema</div>
+            <button
+              type="button"
+              className={`admin-sidebar-link ${activeSection === 'antigravity' && view !== 'detail' && view !== 'settings' ? 'is-active' : ''}`}
+              onClick={() => { setActiveSection('antigravity'); setMobileDrawerOpen(false); if (view !== 'dashboard') window.location.href = '/admin'; }}
+            >
+              <span className="admin-sidebar-link-icon">🤖</span>
+              <span className="admin-sidebar-link-text">
+                <span>Consola Antigravity</span>
+                <small className="admin-sidebar-link-subtext">Tareas T1–T6 · Cadencia 1/día</small>
+              </span>
+              <span className="admin-sidebar-link-badge">1/día</span>
+            </button>
+
+            <button
+              type="button"
+              className={`admin-sidebar-link ${activeSection === 'salud' && view !== 'detail' && view !== 'settings' ? 'is-active' : ''}`}
+              onClick={() => { setActiveSection('salud'); setMobileDrawerOpen(false); if (view !== 'dashboard') window.location.href = '/admin'; }}
+            >
+              <span className="admin-sidebar-link-icon">📊</span>
+              <span className="admin-sidebar-link-text">
+                <span>Salud & Concentración</span>
+                <small className="admin-sidebar-link-subtext">Cupo 30d (≤40%) · Vigía</small>
+              </span>
+              {pipelineCounts.hasConcentrationWarning && (
+                <span className="admin-sidebar-link-badge highlight">ALERTA</span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              className={`admin-sidebar-link ${activeSection === 'publicados' && view !== 'detail' && view !== 'settings' ? 'is-active' : ''}`}
+              onClick={() => { setActiveSection('publicados'); setMobileDrawerOpen(false); if (view !== 'dashboard') window.location.href = '/admin'; }}
+            >
+              <span className="admin-sidebar-link-icon">📰</span>
+              <span className="admin-sidebar-link-text">
+                <span>Catálogo Editorial</span>
+                <small className="admin-sidebar-link-subtext">En vivo y salidas laterales</small>
+              </span>
+              {pipelineCounts.publicados > 0 && (
+                <span className="admin-sidebar-link-badge">{pipelineCounts.publicados}</span>
+              )}
+            </button>
+
+            <div className="admin-sidebar-group-label" style={{ marginTop: 8 }}>Configuración</div>
+            <Link
+              href="/admin/settings"
+              className={`admin-sidebar-link ${view === 'settings' ? 'is-active' : ''}`}
+              onClick={() => { setActiveSection('settings'); setMobileDrawerOpen(false); }}
+            >
+              <span className="admin-sidebar-link-icon">⚙️</span>
+              <span className="admin-sidebar-link-text">
+                <span>Ajustes del Sistema</span>
+                <small className="admin-sidebar-link-subtext">Brevo · GSC · Persistencia</small>
+              </span>
+            </Link>
+          </nav>
+        </div>
       </div>
-      <nav aria-label="Navegación de administración" className="admin-nav">
-        <Link href="/admin" aria-current={view === 'dashboard' ? 'page' : undefined}>Bandeja</Link>
-        <Link href="/admin/settings" aria-current={view === 'settings' ? 'page' : undefined}>Ajustes</Link>
-      </nav>
-    </header>
-    <p className="admin-status" role="status">{message}</p>
-    {error && <p className="admin-error" role="alert">{error}</p>}
-    {publishErrors.length > 0 && (
-      <div className="validator-panel error" role="alert">
-        <strong>Errores del validador editorial que bloquearon la publicación:</strong>
-        <ul>{publishErrors.map((err, i) => <li key={i}>{err}</li>)}</ul>
-      </div>
-    )}
-    {view === 'dashboard' && <>
-      <AdminPipelineWorkspace onPublished={load} />
+
+      {/* Main Content Area */}
+      <main id="contenido" className="admin-main admin-shell">
+        {/* Rapid Horizontal Pill Strip on Mobile */}
+        <div className="admin-mobile-subnav-strip" role="tablist" aria-label="Cambio rápido de sección">
+          <button
+            type="button"
+            className={`admin-mobile-strip-item ${activeSection === 'aprobaciones' && view !== 'detail' && view !== 'settings' ? 'is-active' : ''}`}
+            onClick={() => { setActiveSection('aprobaciones'); if (view !== 'dashboard') window.location.href = '/admin'; }}
+          >
+            <span>⚖️ Aprobaciones</span>
+            {(pipelineCounts.candidatas + pipelineCounts.revision > 0) && (
+              <span className="admin-mobile-strip-badge">
+                {pipelineCounts.revision > 0 ? `! ${pipelineCounts.revision}` : pipelineCounts.candidatas}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            className={`admin-mobile-strip-item ${activeSection === 'taller' && view !== 'detail' && view !== 'settings' ? 'is-active' : ''}`}
+            onClick={() => { setActiveSection('taller'); if (view !== 'dashboard') window.location.href = '/admin'; }}
+          >
+            <span>✍️ Taller</span>
+            {pipelineCounts.cola > 0 && (
+              <span className="admin-mobile-strip-badge">{pipelineCounts.cola}</span>
+            )}
+          </button>
+          <button
+            type="button"
+            className={`admin-mobile-strip-item ${activeSection === 'antigravity' && view !== 'detail' && view !== 'settings' ? 'is-active' : ''}`}
+            onClick={() => { setActiveSection('antigravity'); if (view !== 'dashboard') window.location.href = '/admin'; }}
+          >
+            <span>🤖 Antigravity</span>
+          </button>
+          <button
+            type="button"
+            className={`admin-mobile-strip-item ${activeSection === 'salud' && view !== 'detail' && view !== 'settings' ? 'is-active' : ''}`}
+            onClick={() => { setActiveSection('salud'); if (view !== 'dashboard') window.location.href = '/admin'; }}
+          >
+            <span>📊 Salud</span>
+          </button>
+          <button
+            type="button"
+            className={`admin-mobile-strip-item ${activeSection === 'publicados' && view !== 'detail' && view !== 'settings' ? 'is-active' : ''}`}
+            onClick={() => { setActiveSection('publicados'); if (view !== 'dashboard') window.location.href = '/admin'; }}
+          >
+            <span>📰 Catálogo</span>
+            {pipelineCounts.publicados > 0 && (
+              <span className="admin-mobile-strip-badge">{pipelineCounts.publicados}</span>
+            )}
+          </button>
+          <Link
+            href="/admin/settings"
+            className={`admin-mobile-strip-item ${view === 'settings' ? 'is-active' : ''}`}
+            onClick={() => setActiveSection('settings')}
+          >
+            <span>⚙️ Ajustes</span>
+          </Link>
+        </div>
+
+        {/* Topbar */}
+        <header className="admin-topbar">
+          <div className="admin-topbar-left">
+            <div className="admin-breadcrumb">
+              <span>EL IRÓNICO</span>
+              <span>/</span>
+              <span>MESA EDITORIAL</span>
+              <span>/</span>
+              <span>
+                {view === 'detail'
+                  ? 'DETALLE BORRADOR'
+                  : view === 'settings'
+                    ? 'AJUSTES'
+                    : activeSection === 'aprobaciones'
+                      ? 'APROBACIONES'
+                      : activeSection === 'taller'
+                        ? 'TALLER DE REDACCIÓN'
+                        : activeSection === 'antigravity'
+                          ? 'CONSOLA ANTIGRAVITY'
+                          : activeSection === 'salud'
+                            ? 'SALUD Y VIGÍA'
+                            : 'CATÁLOGO EDITORIAL'}
+              </span>
+            </div>
+            <h1>
+              {view === 'detail'
+                ? 'Revisión y Edición de Borrador'
+                : view === 'settings'
+                  ? 'Ajustes e Integraciones'
+                  : activeSection === 'aprobaciones'
+                    ? 'Mesa de Aprobaciones Humanas'
+                    : activeSection === 'taller'
+                      ? 'Taller de Redacción y Encargos'
+                      : activeSection === 'antigravity'
+                        ? 'Consola Antigravity Worker & Tareas T1–T6'
+                        : activeSection === 'salud'
+                          ? 'Vigía Editorial y Calidad'
+                          : 'Catálogo de Informes y Archivo'}
+            </h1>
+          </div>
+          <div className="admin-topbar-actions">
+            <span className="admin-pill approved" style={{ fontSize: 11 }}>
+              ● Redacción Activa
+            </span>
+            <a href="/informes" target="_blank" rel="noreferrer noopener" className="secondary" style={{ padding: '6px 12px', fontSize: 12.5, borderRadius: 6, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              Ver sitio público ↗
+            </a>
+          </div>
+        </header>
+
+        {message && <p className="admin-status" role="status">{message}</p>}
+        {error && <p className="admin-error" role="alert">{error}</p>}
+        {publishErrors.length > 0 && (
+          <div className="validator-panel error" role="alert">
+            <strong>Errores del validador editorial que bloquearon la publicación:</strong>
+            <ul>{publishErrors.map((err, i) => <li key={i}>{err}</li>)}</ul>
+          </div>
+        )}
+        {view === 'dashboard' && <>
+          <AdminPipelineWorkspace
+            activeSection={activeSection}
+            onSectionChange={setActiveSection}
+            onCountsUpdate={setPipelineCounts}
+            onPublished={load}
+          />
       <details className="panel pipeline-details">
         <summary>
           Archivo histórico y notas previas al pipeline híbrido ({items.length} elementos · {pending.length} pendientes · {items.filter((item) => item.status === 'published').length} publicados)
@@ -989,9 +1373,7 @@ export function AdminWorkspace({ view, itemId }: Props) {
         : searchConsoleConfigured
           ? 'Cuenta de servicio configurada'
           : 'Pendiente de configuración';
-      return (
-        <>
-          <section className="panel admin-settings"><h2>Estado de integraciones</h2><p>Comprobación en vivo de solo lectura sobre la configuración de Preview; los secretos no se muestran ni editan aquí.</p><dl><dt>Autenticación</dt><dd>Sesión verificada; requiere coincidencia exacta con el correo administrador configurado.</dd><dt>Identidad administradora</dt><dd>Se comprueba en servidor contra la identidad verificada y el correo administrador configurado.</dd><dt>Persistencia / auditoría</dt><dd>{persistenceSummary.status}</dd><dt>Publicación</dt><dd>Manual en 1 clic por informe tras superar el validador editorial y de género; sin publicación automática.</dd><dt>Newsletter (Brevo)</dt><dd>{newsletterStatus}</dd><dt>Donaciones (Google)</dt><dd>{donationsStatus}</dd><dt>Google Search Console</dt><dd>{searchConsoleStatus}</dd><dt>RSS / IA automática / push</dt><dd>Desactivados.</dd><dt>Variables requeridas</dt><dd>{secretsConfigured === null ? 'Comprobación pendiente' : requiredVariablesStatus(secretsConfigured)}</dd></dl><p>{persistenceSummary.note}</p><p>{secretsConfigured === null ? REQUIRED_VARIABLES_STATUS_NOTE : requiredVariablesNote(secretsConfigured, persistenceState, runtimeCheck)}</p><div className="admin-actions"><button type="button" className="secondary" disabled={busy} onClick={() => void load()}>Volver a comprobar en vivo</button><button type="button" className="secondary" disabled={busy || newsletterConfigured !== true} onClick={() => void triggerNewsletter('test')}>Enviar correo de prueba</button><button type="button" disabled={busy || newsletterConfigured !== true} onClick={() => void triggerNewsletter('send')}>Enviar boletín ahora</button><button type="button" className="secondary" disabled={busy || searchConsoleConfigured !== true} onClick={() => void runSearchConsole('submit_sitemap')}>Enviar sitemap a Google</button><button type="button" className="secondary" disabled={busy || searchConsoleConfigured !== true} onClick={() => void runSearchConsole('list')}>Ver sitemaps en Google</button></div>{gscSitemaps.length > 0 && <div className="admin-draft-sources" style={{ marginTop: 18 }}><strong>Sitemaps registrados en Google Search Console</strong><ul>{gscSitemaps.map((entry) => <li key={entry.path}>{entry.path}{entry.lastSubmitted ? ` · enviado: ${entry.lastSubmitted}` : ''} · errores: {entry.errors}{gscCanonicalSitemap && entry.path !== gscCanonicalSitemap && <> · <button type="button" className="link-reset" disabled={busy} onClick={() => void runSearchConsole('delete_sitemap', entry.path)}>Quitar</button></>}</li>)}</ul></div>}</section>
+      return <><section className="panel admin-settings"><h2>Estado de integraciones</h2><p>Comprobación en vivo de solo lectura sobre la configuración de Preview; los secretos no se muestran ni editan aquí.</p><dl><dt>Autenticación</dt><dd>Sesión verificada; requiere coincidencia exacta con el correo administrador configurado.</dd><dt>Identidad administradora</dt><dd>Se comprueba en servidor contra la identidad verificada y el correo administrador configurado.</dd><dt>Persistencia / auditoría</dt><dd>{persistenceSummary.status}</dd><dt>Publicación</dt><dd>Manual en 1 clic por informe tras superar el validador editorial y de género; sin publicación automática.</dd><dt>Newsletter (Brevo)</dt><dd>{newsletterStatus}</dd><dt>Donaciones (Google)</dt><dd>{donationsStatus}</dd><dt>Google Search Console</dt><dd>{searchConsoleStatus}</dd><dt>RSS / IA automática / push</dt><dd>Desactivados.</dd><dt>Variables requeridas</dt><dd>{secretsConfigured === null ? 'Comprobación pendiente' : requiredVariablesStatus(secretsConfigured)}</dd></dl><p>{persistenceSummary.note}</p><p>{secretsConfigured === null ? REQUIRED_VARIABLES_STATUS_NOTE : requiredVariablesNote(secretsConfigured, persistenceState, runtimeCheck)}</p><div className="admin-actions"><button type="button" className="secondary" disabled={busy} onClick={() => void load()}>Volver a comprobar en vivo</button><button type="button" className="secondary" disabled={busy || newsletterConfigured !== true} onClick={() => void triggerNewsletter('test')}>Enviar correo de prueba</button><button type="button" disabled={busy || newsletterConfigured !== true} onClick={() => void triggerNewsletter('send')}>Enviar boletín ahora</button><button type="button" className="secondary" disabled={busy || searchConsoleConfigured !== true} onClick={() => void runSearchConsole('submit_sitemap')}>Enviar sitemap a Google</button><button type="button" className="secondary" disabled={busy || searchConsoleConfigured !== true} onClick={() => void runSearchConsole('list')}>Ver sitemaps en Google</button></div>{gscSitemaps.length > 0 && <div className="admin-draft-sources" style={{ marginTop: 18 }}><strong>Sitemaps registrados en Google Search Console</strong><ul>{gscSitemaps.map((entry) => <li key={entry.path}>{entry.path}{entry.lastSubmitted ? ` · enviado: ${entry.lastSubmitted}` : ''} · errores: {entry.errors}{gscCanonicalSitemap && entry.path !== gscCanonicalSitemap && <> · <button type="button" className="link-reset" disabled={busy} onClick={() => void runSearchConsole('delete_sitemap', entry.path)}>Quitar</button></>}</li>)}</ul></div>}</section>
           <section className="panel admin-settings" style={{ marginTop: 18 }}>
             <h2>Pendientes del editor (solo visible en /admin)</h2>
             <p>Estas notas no se muestran en el sitio público. La identidad pública se centraliza en <code>src/lib/seo-config.ts</code>.</p>
@@ -1008,9 +1390,10 @@ export function AdminWorkspace({ view, itemId }: Props) {
               ))}
             </dl>
           </section>
-        </>
-      );
+</>;
     })()}
     <p className="admin-footnote">El contenido de demostración es sintético. El service worker no almacena páginas privadas ni respuestas de API.</p>
-  </main>;
+      </main>
+    </div>
+  );
 }
